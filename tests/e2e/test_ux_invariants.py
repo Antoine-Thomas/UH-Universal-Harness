@@ -92,17 +92,22 @@ def test_e3_two_instances_do_not_kill_each_other(browser, make_server) -> None:
     """
     first = make_server("first")
     context, page = open_app(browser, first)
+    try:
+        second = make_server("second")
+        probe = context.new_page()
+        probe.goto(second.url, wait_until="domcontentloaded")
+        probe.wait_for_selector("#input", timeout=30000)
+        probe.wait_for_timeout(1000)
+        probe.close()
 
-    second = make_server("second")
-    probe = context.new_page()
-    probe.goto(second.url, wait_until="domcontentloaded")
-    probe.wait_for_selector("#input", timeout=30000)
-    probe.wait_for_timeout(1000)
-    probe.close()
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_timeout(1500)
+        assert page.locator("#input").count() == 1, "the first tab lost its interface"
 
-    page.reload(wait_until="domcontentloaded")
-    page.wait_for_timeout(1500)
-    assert page.locator("#input").count() == 1, "the first tab lost its interface"
-
-    status = page.evaluate("async () => (await fetch('/api/status')).status")
-    assert status == 200, json.dumps({"first_http_status": status})
+        status = page.evaluate("async () => (await fetch('/api/status')).status")
+        assert status == 200, json.dumps({"first_http_status": status})
+    finally:
+        # Sans cette fermeture, les serveurs meurent au démontage alors que la page
+        # vit encore : elle interroge un port fermé et laisse des
+        # `TypeError: Failed to fetch` dans la console. La garde pageerror l'a vu.
+        context.close()

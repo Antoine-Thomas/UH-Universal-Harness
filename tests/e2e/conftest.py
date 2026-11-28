@@ -256,6 +256,31 @@ def browser():
             instance.close()
 
 
+# --- erreurs JavaScript non attrapées --------------------------------------- #
+# Un identifiant disparu à l'extraction (`ReferenceError`) ne casse pas toujours ce
+# que le test regarde : il casse la page, ailleurs. Une erreur est donc collectée
+# ici, sur **chaque** page ouverte par les e2e, et le test échoue à la fin.
+_PAGE_ERRORS: list[str] = []
+
+#: Une erreur de console qui signale un vrai défaut de code (pas un `console.log`).
+_JAVASCRIPT_FAILURES = ("ReferenceError", "TypeError", "SyntaxError", "is not defined")
+
+
+def _record(error: object) -> None:
+    """Collecte les erreurs qui signalent un défaut de code, pas un refus assumé.
+
+    Mesuré en posant cette garde : un 401 réel lève volontairement
+    `new Error("jeton périmé…")` dans `transport.js`, et le rejet n'est pas toujours
+    attendu — la page le signale comme « Uncaught (in promise) ». Ce n'est pas un
+    identifiant disparu, c'est un refus qui s'annonce : on ne fait pas échouer un
+    test pour ça, on le note. Ce que la garde cherche, ce sont les noms qui
+    n'existent plus.
+    """
+    text = str(error)
+    if any(marker in text for marker in _JAVASCRIPT_FAILURES):
+        _PAGE_ERRORS.append(text)
+
+
 def open_app(browser, server: Server, *, timezone_id: str | None = None):
     """A page on the app, with its own cookie jar, waiting for the composer.
 
@@ -266,12 +291,45 @@ def open_app(browser, server: Server, *, timezone_id: str | None = None):
     """
     context = browser.new_context(timezone_id=timezone_id) if timezone_id else browser.new_context()
     page = context.new_page()
+    page.on("pageerror", _record)
+
+    def _console(message: object) -> None:
+        if getattr(message, "type", "") != "error":
+            return
+        text = getattr(message, "text", "") or ""
+        if any(marker in text for marker in _JAVASCRIPT_FAILURES):
+            _record(text)
+
+    page.on("console", _console)
     page.goto(server.url, wait_until="domcontentloaded")
     page.wait_for_selector("#input", timeout=30000)
     # The shell wires itself after the first paint: give boot() a moment so the
     # composer is the wired one, not just the markup.
     page.wait_for_timeout(1500)
     return context, page
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_uncaught_page_error(request: pytest.FixtureRequest):
+    """Une erreur JavaScript non attrapée fait échouer le test.
+
+    Les trois défauts trouvés par Codex sur l'extraction de `app.js` étaient des
+    `ReferenceError` : la page levait, la fonction appelante s'arrêtait, et le test
+    regardait ailleurs. Rien ne les signalait, parce qu'aucun test ne lisait la
+    console.
+
+    Un test qui **provoque** l'erreur le déclare :
+    `@pytest.mark.pageerror_ok("le 401 est le sujet du test")`.
+    """
+    start = len(_PAGE_ERRORS)
+    yield
+    allowed = request.node.get_closest_marker("pageerror_ok")
+    raised = _PAGE_ERRORS[start:]
+    if allowed is None and raised:
+        pytest.fail(
+            "erreur JavaScript non attrapée dans la page :\n"
+            + "\n".join(f"  • {line}" for line in raised)
+        )
 
 
 # --- fournisseur factice (G8, phase 5) -------------------------------------- #
