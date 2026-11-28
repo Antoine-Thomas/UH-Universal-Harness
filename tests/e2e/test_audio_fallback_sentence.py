@@ -142,6 +142,8 @@ def test_the_fallback_sentence_comes_from_the_server(browser, server) -> None:
             "la phrase de bascule du serveur n'a jamais été affichée : " + repr(seen)
         )
         assert any("voix du navigateur indisponible" in line for line in seen), seen
-        assert page.evaluate("() => window.__spoken.length") >= 1, "la voix du navigateur a bien été tentée"
+        assert page.evaluate("() => window.__spoken.length") >= 1, (
+            "la voix du navigateur a bien été tentée"
+        )
     finally:
         context.close()
