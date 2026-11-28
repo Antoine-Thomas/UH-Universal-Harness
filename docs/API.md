@@ -163,7 +163,7 @@ come back", which nothing else in the product could.
 | POST | `/api/system/alive` | `{visible?: bool}` | `{alive: true, window, ttl_s}` — renews the lease of the window this server opened: the page sends it every 10 s, and only with `uh web --app` does the server stop UHB and exit after the lease goes quiet (45 s visible, 300 s hidden so a minimised window is not killed) · `401` without the token · `403` a cross-site caller |
 | POST | `/api/uhb/start` | — | starts UHB from the panel (off the event loop, 25 s budget): `{connected: true, …status}` · `{connected: false, reason, log, checkout}` when it still does not answer · `400` `UH_UHB_URL` disabled · `503` the spawn itself failed |
 | POST | `/api/uhb/stop` | — | stops the UHB this process started: `{connected: false, stopped}` |
-| POST | `/api/machine/pull` | `{name}` | `{started, name}` · `400` no name · `429` two pulls already running |
+| POST | `/api/machine/pull` | `{entry_id, accept: true}` | `{started: true, id, mode, status_url, entry}` — the catalogue path: UH sends the entry and the explicit consent to UHB, which asks Ollama to pull it · `400` no `entry_id` · `403` without `accept: true` (nothing is even sent to UHB) · `409`/`502` UHB refuses or is unreachable |
 | GET | `/api/search` | `?q=&limit=` | `{query, hits: [{…, short_id}]}` |
 | GET | `/api/models` | — | `{provider, model, current, choices: [{id, provider, local, note}], ollama, providers, pulling}` — an API provider appears only when it holds a key |
 | POST | `/api/model` | `{model, provider?, session_id?}` | `{model, provider, note, persisted}` — the pair is **written to `config.toml`** (`default_provider`, `default_model`), so the next `uh web` starts on it; `persisted: false` means the file refused the write (a hand-edited config with a table) and the switch only holds for this process · `400` when the pair does not fit (a local id with an API provider, an uninstalled Ollama model, an unknown provider) |
@@ -352,8 +352,9 @@ d'un caractère d'une adresse de résultat d'outil n'hérite donc pas de sa prov
 | Méthode | Route | Ce qu'elle fait |
 | --- | --- | --- |
 | POST | `/api/machine/scan` | Profil matériel, catalogue et recommandation, calculés par UHB (`POST /machine/scan`). Échec de mesure = champ `null` **et** nom dans `unknown`, jamais une valeur supposée. |
-| POST | `/api/models/pull` | Le seul chemin de téléchargement. Exige `{"entry_id": "...", "accept": true}` : sans `accept`, 403 et **aucune** requête vers UHB. |
-| GET | `/api/machine/pull/{run_id}` | Où en est ce téléchargement, lu depuis UHB. |
+| POST | `/api/machine/pull` | Le seul chemin de téléchargement **passant par le catalogue**. Exige `{"entry_id": "...", "accept": true}` : sans `accept`, 403 et **aucune** requête vers UHB. Répond `{started, id, mode, status_url, entry}` — `id` est ce que le panneau suit. |
+| GET | `/api/machine/pull/{run_id}` | Où en est ce téléchargement, lu depuis UHB : `{state: starting\|downloading\|done\|failed, completed?, total?, error?, result?}`. Le panneau l'interroge toutes les 1,2 s jusqu'à un état final, réarme le bouton, et s'arrête si le panneau disparaît. |
+| POST | `/api/models/pull` | Chemin **historique**, sans catalogue : `{"name": "qwen2.5:7b"}`. `{started, name}` · `400` sans `name` · `429` deux téléchargements déjà en cours. Il ne connaît ni VRAM, ni licence, ni accord : le panneau Machine ne l'utilise pas. |
 
 ## Router API (`uh router serve`)
 
