@@ -1233,6 +1233,44 @@ measured throughput on the operator's 8 GB card exist. The `à vérifier` badge 
 the unticked consent box are not decoration: they are the current truth.
 
 
+## G12 — voice: what is left open (measured 2026-11-28)
+
+G12 is merged (#83), but two points were listed as done in the report while they are
+not. They are written here so they stop being invisible.
+
+### (a) The client still invents one fallback sentence — `OPEN`
+
+`uh/audio/__init__.py:172-178` publishes the fallback decision from the server
+(`capabilities.fallback = {engine, info}`), and `uh/web/static/audio.js:138` and
+`:208-212` already read it — the browser-voice path says *why* it is falling back
+using `fallback.info`.
+
+One place still writes its own sentence: `uh/web/static/audio.js:257`,
+`status.textContent = "voix du navigateur indisponible : repli serveur"`. When the
+server publishes a different `FALLBACK_INFO`, the screen contradicts the policy —
+which is exactly the de-duplication P2-10 asked for, applied to audio.
+
+What closes it: the error path reads `capabilities.fallback.info` instead of a
+literal, with an e2e that sets `FALLBACK_INFO` to a distinctive sentence and asserts
+it appears (counter-proof: literal restored -> the e2e reads the literal and fails).
+
+### (b) Nothing proves `~/.uh` is out of reach of the agent's own tools — `OPEN`
+
+`~/.uh/voice.toml` holds the cloud-audio policy (`ask`/`never`/`always`), and every
+file under `~/.uh` holds state the agent must not rewrite: a `write_file` into
+`~/.uh/voice.toml` would let the agent grant itself the right to send text to a
+cloud provider.
+
+Measured today: no test asserts it. `tests/test_audio_policy_file.py` exercises the
+policy file **through the server**, which is the correct entry point for the
+product, but it says nothing about the *tools*.
+
+What closes it: one test per tool, through the real entry point —
+`write_file("~/.uh/voice.toml", ...)`, `patch(...)`, `read_file(...)` — each refused
+with a named French error, plus a `terminal` case whose command the sandbox refuses
+to run against `~/.uh`. Red/green: remove the guard from `uh/sandbox.py` and all
+four must fail.
+
 ## P4 - Target: one product, packaged (opened 2026-11-16, restated 2026-11-17)
 
 The end state is **not** two repositories on GitHub. It is one product the operator can
