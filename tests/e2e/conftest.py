@@ -260,13 +260,16 @@ def browser():
 # Un identifiant disparu à l'extraction (`ReferenceError`) ne casse pas toujours ce
 # que le test regarde : il casse la page, ailleurs. Une erreur est donc collectée
 # ici, sur **chaque** page ouverte par les e2e, et le test échoue à la fin.
-_PAGE_ERRORS: list[str] = []
+#: L'évier du test en cours. Chaque page capture celui qui est ouvert au moment de
+#: sa création : une erreur tardive d'une page d'un test précédent tombe donc dans
+#: l'évier de CE test-là, et n'est pas imputée au suivant.
+_CURRENT_SINK: list[str] | None = None
 
 #: Une erreur de console qui signale un vrai défaut de code (pas un `console.log`).
 _JAVASCRIPT_FAILURES = ("ReferenceError", "TypeError", "SyntaxError", "is not defined")
 
 
-def _record(error: object) -> None:
+def _record_into(sink: list[str], error: object) -> None:
     """Collecte les erreurs qui signalent un défaut de code, pas un refus assumé.
 
     Mesuré en posant cette garde : un 401 réel lève volontairement
@@ -278,7 +281,7 @@ def _record(error: object) -> None:
     """
     text = str(error)
     if any(marker in text for marker in _JAVASCRIPT_FAILURES):
-        _PAGE_ERRORS.append(text)
+        sink.append(text)
 
 
 def open_app(browser, server: Server, *, timezone_id: str | None = None):
@@ -291,14 +294,15 @@ def open_app(browser, server: Server, *, timezone_id: str | None = None):
     """
     context = browser.new_context(timezone_id=timezone_id) if timezone_id else browser.new_context()
     page = context.new_page()
-    page.on("pageerror", _record)
+    sink = _CURRENT_SINK if _CURRENT_SINK is not None else []
+    page.on("pageerror", lambda error: _record_into(sink, error))
 
     def _console(message: object) -> None:
         if getattr(message, "type", "") != "error":
             return
         text = getattr(message, "text", "") or ""
         if any(marker in text for marker in _JAVASCRIPT_FAILURES):
-            _record(text)
+            sink.append(text)
 
     page.on("console", _console)
     page.goto(server.url, wait_until="domcontentloaded")
@@ -321,10 +325,15 @@ def _fail_on_uncaught_page_error(request: pytest.FixtureRequest):
     Un test qui **provoque** l'erreur le déclare :
     `@pytest.mark.pageerror_ok("le 401 est le sujet du test")`.
     """
-    start = len(_PAGE_ERRORS)
-    yield
+    global _CURRENT_SINK
+    sink: list[str] = []
+    _CURRENT_SINK = sink
+    try:
+        yield
+    finally:
+        _CURRENT_SINK = None
     allowed = request.node.get_closest_marker("pageerror_ok")
-    raised = _PAGE_ERRORS[start:]
+    raised = list(sink)
     if allowed is None and raised:
         pytest.fail(
             "erreur JavaScript non attrapée dans la page :\n"
