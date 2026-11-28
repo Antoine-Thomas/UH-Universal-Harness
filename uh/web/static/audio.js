@@ -251,10 +251,16 @@ export function createAudio({
           reset();
           status.textContent = "";
         },
-        onError: () => {
+        onError: async () => {
           // La voix du navigateur a échoué : on le dit, et on bascule sur le serveur.
+          // La phrase de bascule appartient au serveur (`capabilities.fallback`) :
+          // écrite ici, elle contredisait la politique dès que `FALLBACK_INFO`
+          // changeait — le même défaut que P2-10 a corrigé sur le routage.
           reset();
-          status.textContent = "voix du navigateur indisponible : repli serveur";
+          const caps = await audioCapabilities();
+          const fallback = (caps && caps.fallback) || {};
+          const why = fallback.info ? ` — ${fallback.info}` : "";
+          status.textContent = `voix du navigateur indisponible : repli serveur${why}`;
           speakOnServer();
         },
       });
