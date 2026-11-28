@@ -180,7 +180,16 @@ def allowed_paths(
     resolved: list[Path] = []
     seen: set[str] = set()
     for item in candidates:
+        # `$UH_HOME` n'est jamais une destination d'écriture, même demandé
+        # explicitement : il porte `keys.toml`, `mcp-secrets.toml`, `web-token` et
+        # `voice.toml` (la politique cloud de la voix). Mesuré : sans ce filtre,
+        # `UH_ALLOWED_PATHS=$UH_HOME` laissait l'agent réécrire `voice.toml`, donc
+        # s'accorder le droit d'envoyer du texte à un fournisseur distant. Une
+        # protection qui dépend de ce que l'utilisateur n'a pas mis dans une
+        # variable n'est pas une protection.
         try:
+            if is_uh_home(item):
+                continue
             path = Path(item).expanduser().resolve()
         except OSError:  # pragma: no cover - exotic paths only
             continue
