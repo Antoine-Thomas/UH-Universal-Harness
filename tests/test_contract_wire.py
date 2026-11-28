@@ -217,3 +217,54 @@ def test_the_toolset_calls_a_version_one_uhb() -> None:
 
     assert uhb.posts == ["/tools/read_file"], "le contrat compatible laisse passer"
     assert answer.get("ok") is True
+
+
+# -- une version publiée mais illisible n'est pas « un vieux UHB » ------------- #
+
+
+@pytest.mark.parametrize(
+    "published",
+    [
+        "2",  # chaîne sans mineure : le contrat publie un entier
+        "x.y",  # ni l'un ni l'autre
+        1.5,  # un flottant n'est pas une majeure
+        True,  # booléen : `isinstance(True, int)` est vrai en Python, pas ici
+        None,  # publié explicitement, donc pas absent
+    ],
+)
+def test_a_malformed_version_is_refused_not_presumed_compatible(published: Any) -> None:
+    """Codex : « 2 » ou « x.y » tombait dans « présumé v1 ». C'est un refus nommé.
+
+    Absence de bloc = UHB antérieur au contrat, on suppose v1 (un vieux UHB qui
+    marche n'est pas une panne). Publication illisible = on ne sait pas ce que
+    l'autre parle : on refuse, et la phrase cite la valeur telle qu'elle est arrivée.
+    """
+    state, sentence = wire.check({"contract": {"name": wire.WIRE_NAME, "version": published}})
+    assert state == wire.STATE_INCOMPATIBLE, (published, state, sentence)
+    assert "illisible" in sentence
+    assert repr(published) in sentence, "la phrase doit citer la valeur publiée"
+    assert wire.incompatible({"contract": {"name": wire.WIRE_NAME, "version": published}})
+
+
+def test_a_block_without_any_version_stays_a_previous_uhb() -> None:
+    """Un bloc de contrat sans version, c'est encore l'absence : présumé v1."""
+    state, sentence = wire.check({"contract": {"name": wire.WIRE_NAME}})
+    assert state == wire.STATE_UNKNOWN
+    assert "présumée compatible" in sentence
+
+
+def test_the_toolset_refuses_a_uhb_publishing_an_unreadable_version() -> None:
+    """La preuve par l'entrée réelle : aucune requête POST ne part."""
+    uhb = FakeUHB({"name": "uh-uhb", "version": "2"})
+    try:
+        tools = Uhbtoolset(uhb.url, timeout=2.0)
+        tools.remote = {"read_file"}
+
+        refusal = tools.call("read_file", {"path": "x"})
+
+        assert refusal["reason"] == "contract_mismatch"
+        assert refusal["status"] == 409
+        assert "illisible" in refusal["error"]
+        assert uhb.posts == [], "un contrat illisible doit refuser avant tout POST"
+    finally:
+        uhb.close()

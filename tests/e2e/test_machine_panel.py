@@ -145,6 +145,14 @@ def test_nothing_downloads_without_a_click_then_exactly_one_does(browser, server
                 },
             )
 
+        # Le panneau suit maintenant le téléchargement : sans réponse d'état, il
+        # afficherait un échec de suivi — ce n'est pas ce test mesure.
+        page.route(
+            "**/api/machine/pull/run-1",
+            lambda route: route.fulfill(
+                status=200, json={"id": "run-1", "state": "done", "result": {"status": "success"}}
+            ),
+        )
         page.route("**/api/machine/pull", pull)
         open_panel(page)
         page.wait_for_selector("#machine-panel .machine-entry", timeout=20000)
@@ -158,7 +166,17 @@ def test_nothing_downloads_without_a_click_then_exactly_one_does(browser, server
         page.wait_for_selector("#machine-panel .machine-progress", timeout=20000)
 
         assert calls == [{"entry_id": "qwen2.5:7b", "accept": True}]
-        assert "Téléchargement lancé (4.7 Go)" in page.locator("#machine-panel").inner_text()
+        # Un seul POST, et l'écran atteint un état final (le suivi interroge l'état).
+        page.wait_for_function(
+            "() => { const el = document.querySelector('#machine-panel .machine-progress');"
+            " return el && el.textContent.includes('terminé'); }",
+            timeout=20000,
+        )
+        assert len(calls) == 1, f"un clic, un téléchargement : {calls}"
+        button = page.locator(
+            '.machine-entry[data-entry-id="qwen2.5:7b"] button[data-machine-download]'
+        )
+        assert button.inner_text() == "Téléchargé"
     finally:
         context.close()
 

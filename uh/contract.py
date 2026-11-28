@@ -45,24 +45,40 @@ def parse(payload: dict) -> tuple[int, int] | None:
             return int(major), int(minor or 0)
         except ValueError:
             return None
+    if isinstance(raw, bool):
+        # `isinstance(True, int)` est vrai en Python : un booléen publié à la place
+        # d'une majeure n'est pas une version, c'est une valeur illisible.
+        return None
     if isinstance(raw, int):
         raw_minor = block.get("minor")
+        if isinstance(raw_minor, bool):
+            return None
         return raw, raw_minor if isinstance(raw_minor, int) else 0
     return None
 
 
 def check(payload: dict) -> tuple[str, str]:
     """(état, phrase). Trois états, et la phrase dit quoi faire."""
+    block = payload.get("contract")
+    if isinstance(block, dict) and block.get("name") not in (None, WIRE_NAME):
+        return (
+            STATE_INCOMPATIBLE,
+            f"Second cerveau : contrat {block.get('name')!r} au lieu de "
+            f"{WIRE_NAME!r} — UH ne sait pas lui parler.",
+        )
+
     version = parse(payload)
     if version is None:
-        if isinstance(payload.get("contract"), dict) and payload["contract"].get("name") not in (
-            None,
-            WIRE_NAME,
-        ):
+        # Ce qui est publié mais illisible n'est pas « ancien » : c'est cassé. Le
+        # supposer compatible reviendrait à deviner, et à faire tomber des champs
+        # manquants loin de leur cause. Seule l'absence vaut « UHB antérieur ».
+        if isinstance(block, dict) and ("version" in block or "major" in block):
+            raw = block.get("version", block.get("major"))
             return (
                 STATE_INCOMPATIBLE,
-                f"Second cerveau : contrat {payload['contract'].get('name')!r} au lieu de "
-                f"{WIRE_NAME!r} — UH ne sait pas lui parler.",
+                f"Second cerveau : version de contrat illisible ({raw!r}) — UH parle "
+                f"{WIRE_NAME} v{WIRE_VERSION}, et refuse de supposer le reste. "
+                "Vérifiez ce que UHB publie dans GET /status.",
             )
         return (
             STATE_UNKNOWN,

@@ -156,6 +156,7 @@ export function createMachinePanel({ apiResult, $ }) {
   async function loadMachinePanel() {
     const host = $("machine-panel");
     if (!host) return;
+    stopPullPolling();
     host.setAttribute("aria-busy", "true");
     host.textContent = "";
     host.appendChild(machineLine("Lecture de la machine par UHB…", "machine-reason"));
@@ -176,9 +177,92 @@ export function createMachinePanel({ apiResult, $ }) {
     renderMachinePanel(result.body);
   }
 
+  // -- suivi d'un téléchargement ----------------------------------------- #
+  // Lancer un téléchargement et n'afficher que son URL, c'est laisser
+  // l'utilisateur devant un identifiant : il ne sait ni si ça avance, ni si c'est
+  // fini, ni si ça a échoué. On interroge donc UH (qui interroge UHB) jusqu'à un
+  // état final, et on s'arrête dès que le panneau n'est plus là.
+
+  const PULL_POLL_MS = 1200;
+  const PULL_LIMIT_MS = 30 * 60 * 1000;
+
+  let pullToken = 0;
+  let pullTimer = null;
+
+  function stopPullPolling() {
+    pullToken += 1; // invalide le tour en cours, quoi qu'il arrive ensuite
+    if (pullTimer !== null) {
+      clearTimeout(pullTimer);
+      pullTimer = null;
+    }
+  }
+
+  function percentOf(status) {
+    const total = Number(status.total);
+    const done = Number(status.completed);
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(done)) return null;
+    return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+  }
+
+  function pullSentence(status) {
+    const percent = percentOf(status);
+    if (percent !== null) return `Téléchargement en cours — ${percent} %`;
+    const step = typeof status.status === "string" ? status.status.trim() : "";
+    if (step === "pulling manifest") return "Téléchargement en cours — préparation";
+    return "Téléchargement en cours";
+  }
+
+  async function followPull(runId, info, button, previous) {
+    const token = ++pullToken;
+    const started = Date.now();
+
+    const finish = (text, label) => {
+      info.textContent = text;
+      button.textContent = label;
+      button.disabled = false;
+      pullTimer = null;
+    };
+
+    const step = async () => {
+      if (token !== pullToken) return; // arrêt demandé (autre téléchargement, panneau rouvert)
+      if (!info.isConnected) {
+        stopPullPolling(); // le panneau a été refermé : plus rien à suivre
+        return;
+      }
+      const result = await apiResult(`/api/machine/pull/${encodeURIComponent(runId)}`);
+      if (token !== pullToken) return;
+      if (!result.ok) {
+        const body = result.body || {};
+        const detail = typeof body.detail === "string" ? body.detail : "suivi impossible";
+        finish(`Échec du suivi : ${detail}`, previous);
+        return;
+      }
+      const status = result.body || {};
+      const state = String(status.state || "");
+      if (state === "done") {
+        finish(`Téléchargement terminé (${info.dataset.machineEntry || "modèle"}).`, "Téléchargé");
+        return;
+      }
+      if (state === "failed") {
+        const reason = typeof status.error === "string" && status.error ? status.error : "raison non transmise par UHB";
+        finish(`Téléchargement échoué : ${reason}`, "Réessayer");
+        return;
+      }
+      info.textContent = pullSentence(status);
+      if (Date.now() - started > PULL_LIMIT_MS) {
+        finish("Suivi interrompu après 30 minutes : le téléchargement continue peut-être côté UHB.", "Réessayer");
+        return;
+      }
+      pullTimer = setTimeout(step, PULL_POLL_MS);
+    };
+
+    await step();
+  }
+
   async function machineDownload(entry, button) {
     // Le clic EST le consentement : le corps porte `accept: true`, et le serveur
     // refuse sans lui. Rien ne part d'un chargement de page.
+    stopPullPolling();
     button.disabled = true;
     const previous = button.textContent;
     button.textContent = "Demande envoyée…";
@@ -197,10 +281,18 @@ export function createMachinePanel({ apiResult, $ }) {
     const info = document.createElement("div");
     info.className = "machine-progress";
     info.dataset.machineRun = result.body.id || "";
-    info.textContent = `Téléchargement lancé (${entry.file_gb} Go). Suivi : ${result.body.status_url || "UHB"}`;
+    info.dataset.machineEntry = entry.id;
+    info.textContent = `Téléchargement lancé (${entry.file_gb} Go). Préparation…`;
     if (host) host.appendChild(info);
-    button.textContent = "Téléchargement lancé";
+    button.textContent = "Téléchargement en cours";
+    if (!result.body.id) {
+      info.textContent = "Lancé, mais UHB n'a pas donné d'identifiant de suivi.";
+      button.textContent = previous;
+      button.disabled = false;
+      return;
+    }
+    await followPull(result.body.id, info, button, previous);
   }
 
-  return { loadMachinePanel, renderMachinePanel, machineEntryCard };
+  return { loadMachinePanel, renderMachinePanel, machineEntryCard, stopPullPolling };
 }
