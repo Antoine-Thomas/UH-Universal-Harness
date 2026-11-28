@@ -8,6 +8,7 @@ part sur le réseau.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,11 @@ from .conftest import Server, open_app
 
 pytestmark = pytest.mark.e2e
 
-CAPTURES = Path("uh-g8-captures")
+# Les captures vont dans un dossier temporaire, jamais dans le dépôt : écrites à
+# la racine, elles modifiaient deux fichiers suivis par git à chaque exécution
+# (`uh-g8-captures/*.png`), et la porte de pré-push refusait alors tout envoi avec
+# « files were modified by this hook ». Un test ne doit pas changer l'arbre.
+CAPTURES = Path(tempfile.mkdtemp(prefix="uh-g8-captures-"))
 
 RENDER = """async (links) => {
     const { linkCards } = await import("/static/links.js");
@@ -51,7 +56,7 @@ def test_the_card_reads_the_same_in_both_themes(browser, server: Server) -> None
     _context, page = open_app(browser, server)
     page.evaluate(RENDER, LINKS)
     expect(page.locator("#probe .link-card")).to_have_count(2)
-    CAPTURES.mkdir(exist_ok=True)
+    print(f"\nCaptures de thème : {CAPTURES}")
 
     # La page démarre en sombre (`<html data-theme="dark">`) : régler le thème
     # explicitement pour chaque prise, sinon les deux captures sont identiques —
