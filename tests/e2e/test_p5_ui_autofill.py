@@ -141,6 +141,31 @@ def test_save_stays_disabled_until_a_key_is_typed(browser, server: Server) -> No
         context.close()
 
 
+def open_custom_form(page):
+    """Ouvre le formulaire « fournisseur personnalisé » et rend son premier champ.
+
+    Le clic sur `<summary>` déplie le bloc, mais le navigateur n'y place pas le focus
+    au même instant : sous charge (runner windows-latest), `document.activeElement`
+    était encore le `<summary>` quand le test lisait le champ suivant. On attend donc
+    que le dépliage soit fait **et** que le premier champ ait le focus — sinon le test
+    mesure l'ouverture, pas le formulaire.
+    """
+    page.click("#keys-view .provider-custom summary")
+    page.wait_for_selector("#keys-view .provider-custom input", timeout=10000)
+    page.wait_for_function(
+        """() => {
+            const block = document.querySelector('#keys-view .provider-custom');
+            const first = block && block.querySelector('input');
+            if (!block || !first) return false;
+            if (!block.open) return false;
+            if (document.activeElement !== first) first.focus();
+            return document.activeElement === first;
+        }""",
+        timeout=10000,
+    )
+    return page.locator("#keys-view .provider-custom input").first
+
+
 def test_enter_in_a_text_field_still_saves(browser, server: Server) -> None:
     """Sans <form>, Entrée doit continuer d'envoyer : c'est un geste acquis."""
     context, page = open_keys_tab(browser, server)
@@ -152,12 +177,14 @@ def test_enter_in_a_text_field_still_saves(browser, server: Server) -> None:
 
     page.route("**/api/providers/**", capture)
     try:
-        page.click("#keys-view .provider-custom summary")
-        page.wait_for_selector("#keys-view .provider-custom input", timeout=10000)
-        first = page.locator("#keys-view .provider-custom input").first
+        first = open_custom_form(page)
         first.fill("monserveur")
         first.press("Enter")
-        page.wait_for_timeout(600)
+        # L'envoi est asynchrone : on attend la requête elle-même, pas un délai fixe.
+        for _ in range(60):
+            if any(entry["url"].endswith("/api/providers/custom") for entry in sent):
+                break
+            page.wait_for_timeout(100)
         posts = [entry for entry in sent if entry["url"].endswith("/api/providers/custom")]
         assert posts, f"Entrée n'a rien envoyé (requêtes vues : {[e['url'] for e in sent]})"
         assert "monserveur" in (posts[0]["body"] or "")
@@ -168,10 +195,7 @@ def test_enter_in_a_text_field_still_saves(browser, server: Server) -> None:
 def test_tab_follows_the_visible_order(browser, server: Server) -> None:
     context, page = open_keys_tab(browser, server)
     try:
-        page.click("#keys-view .provider-custom summary")
-        page.wait_for_selector("#keys-view .provider-custom input", timeout=10000)
-        inputs = page.locator("#keys-view .provider-custom input")
-        inputs.first.focus()
+        first = open_custom_form(page)
         page.keyboard.press("Tab")
         focused = page.evaluate(
             """() => {
@@ -183,7 +207,7 @@ def test_tab_follows_the_visible_order(browser, server: Server) -> None:
         assert "https" in focused["placeholder"], f"Tab saute ailleurs : {focused}"
         page.keyboard.press("Shift+Tab")
         back = page.evaluate("() => document.activeElement.placeholder || ''")
-        assert back == inputs.first.get_attribute("placeholder"), f"Maj+Tab revient sur {back!r}"
+        assert back == first.get_attribute("placeholder"), f"Maj+Tab revient sur {back!r}"
     finally:
         context.close()
 
