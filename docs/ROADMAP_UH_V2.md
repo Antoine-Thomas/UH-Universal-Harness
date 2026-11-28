@@ -1209,6 +1209,30 @@ be a defect, even if it worked.
 - Then the **Gate D** campaign: the automated checks and end-to-end tests added by P3-16,
   run together, before P4-1.
 
+## G19 — Machine panel: measured profile, catalogue, consent (opened 2026-11-28)
+
+**State: UH side merged (`#86`), UHB side NOT merged.** Measured on 2026-11-28:
+
+- UH `main` (`9acaef6`) calls `POST /machine/scan` and `POST /models/pull` from
+  `uh/machine_client.py`; the panel lives in `uh/web/static/machine.js` (P2-11) and
+  refuses to download without `accept: true`.
+- UHB `main` (`3ea361d`) has **no** `/machine/*` route and **no** catalogue:
+  `POST /machine/scan` answers `404 {"error":{"message":"not found"}}` while
+  `/status` answers 200. So a UH+UHB pair built from `main` shows `not found` in
+  the panel. The README says so explicitly since this commit.
+- The UHB work exists on local branches only: `feat/g19-machine-profile`
+  (`79877c2`: profile probes, catalogue `uhb/core/model_catalog.json` with
+  `inkling-2-mini:26b-a5b-iq4_NL` marked `verified: false`, pure recommendation,
+  consent gate) and `feat/p2-9-wire-contract` (`7de3960`: wire contract published
+  in `/status`). Neither is pushed, neither has a pull request.
+
+What remains, in order: push and merge the UHB branch; then re-run the UH panel
+e2e against a **real** UHB (today they run against a fake one); then decide the
+inkling entry's fate — `verified` stays `false` until a real download and a
+measured throughput on the operator's 8 GB card exist. The `à vérifier` badge and
+the unticked consent box are not decoration: they are the current truth.
+
+
 ## P4 - Target: one product, packaged (opened 2026-11-16, restated 2026-11-17)
 
 The end state is **not** two repositories on GitHub. It is one product the operator can

@@ -532,6 +532,13 @@ use `%USERPROFILE%`.
 
 ![The Machine panel: the measured profile (RTX 3070 Ti, 5.6 GB of VRAM free out of 8), the recommended model with its download button, and the inkling-2-mini alternative with its « à vérifier » badge, its warning and an unticked consent box](https://raw.githubusercontent.com/Antoine-Thomas/UH-Universal-Harness/main/docs/assets/machine.png)
 
+> **This panel needs a UHB that ships the catalogue, which is not merged yet.** The
+> UHB side (machine profile, model catalogue, `POST /machine/scan` and
+> `POST /models/pull`) lives on local branches (`feat/g19-machine-profile`,
+> `feat/p2-9-wire-contract`) and has no pull request at the time of writing. With a
+> UHB built from `main`, the panel answers **`not found`**: that is the honest
+> state, not a bug in your install.
+
 UH does not guess what your machine can run: the **Machine** panel asks UHB for the
 measured profile, then shows the largest catalogue entry that fits with a 0.8 GB
 margin. On the capture above only 5.6 GB of VRAM were free, so `lfm3` (2.1 GB) is
