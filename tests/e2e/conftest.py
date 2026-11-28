@@ -264,9 +264,40 @@ def browser():
 #: sa création : une erreur tardive d'une page d'un test précédent tombe donc dans
 #: l'évier de CE test-là, et n'est pas imputée au suivant.
 _CURRENT_SINK: list[str] | None = None
+_CURRENT_TEST: str = "-"
 
 #: Une erreur de console qui signale un vrai défaut de code (pas un `console.log`).
 _JAVASCRIPT_FAILURES = ("ReferenceError", "TypeError", "SyntaxError", "is not defined")
+
+#: Une requête interrompue n'est pas un défaut de code. Sur Windows, une navigation
+#: qui remplace le document pendant que `boot` interroge `/api/status` produit un
+#: `TypeError: Failed to fetch` parfaitement légitime (`test_link_card_theme.py`
+#: recharge la page pour lire ses en-têtes). Ces messages sont comptés et affichés
+#: en fin de session — un test qui laisse mourir son serveur sous une page vivante
+#: reste visible — mais ils ne font pas échouer un test : ils ne disent rien sur
+#: le code de la page.
+_TRANSPORT_FAILURES = (
+    "Failed to fetch",
+    "NetworkError",
+    "Load failed",
+    "net::ERR_",
+    "ERR_ABORTED",
+)
+
+#: Messages de transport vus pendant la session, par test (affichés, non fatals).
+_TRANSPORT_NOTES: dict[str, list[str]] = {}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _report_transport_notes():
+    """Affiche les requêtes interrompues : visibles, jamais fatales."""
+    yield
+    if not _TRANSPORT_NOTES:
+        return
+    total = sum(len(v) for v in _TRANSPORT_NOTES.values())
+    print(f"\n{total} requête(s) interrompue(s) pendant la session (non fatales) :")
+    for node, texts in sorted(_TRANSPORT_NOTES.items()):
+        print(f"  - {node} : {len(texts)}")
 
 
 def _record_into(sink: list[str], error: object) -> None:
@@ -280,6 +311,9 @@ def _record_into(sink: list[str], error: object) -> None:
     n'existent plus.
     """
     text = str(error)
+    if any(marker in text for marker in _TRANSPORT_FAILURES):
+        _TRANSPORT_NOTES.setdefault(_CURRENT_TEST, []).append(text)
+        return
     if any(marker in text for marker in _JAVASCRIPT_FAILURES):
         sink.append(text)
 
@@ -325,9 +359,10 @@ def _fail_on_uncaught_page_error(request: pytest.FixtureRequest):
     Un test qui **provoque** l'erreur le déclare :
     `@pytest.mark.pageerror_ok("le 401 est le sujet du test")`.
     """
-    global _CURRENT_SINK
+    global _CURRENT_SINK, _CURRENT_TEST
     sink: list[str] = []
     _CURRENT_SINK = sink
+    _CURRENT_TEST = request.node.nodeid
     try:
         yield
     finally:
