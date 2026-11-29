@@ -25,6 +25,7 @@ import httpx
 import pytest
 
 from .fake_openai import FAKE_KEY
+from .page_guard import guard_context
 
 ROOT = Path(__file__).resolve().parents[2]
 #: Which interpreter runs `uh web`, and from where. Default: this checkout's venv,
@@ -51,6 +52,11 @@ def free_port() -> int:
 #: Le journal du serveur, ecrit DANS le depot : l artefact CI ne cherche que la.
 LOG_DIR = Path(__file__).resolve().parents[2] / ".pytest-e2e"
 LOG_NAME = "uh-web.log"
+
+# --- pageerror, au niveau du CONTEXTE -------------------------------------- #
+#: Le journal du test en cours. ``None`` hors test : une page qui survit à son
+#: test ne doit pas écrire dans le suivant.
+_GUARD_SINK: "list[str] | None" = None
 
 
 class Server:
@@ -272,6 +278,60 @@ def open_app(browser, server: Server, *, timezone_id: str | None = None):
     # composer is the wired one, not just the markup.
     page.wait_for_timeout(1500)
     return context, page
+
+
+@pytest.fixture(autouse=True)
+def page_error_guard(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Une erreur JavaScript non attrapée fait échouer le test qui l'a produite.
+
+    Branchée sur le CONTEXTE, pas dans ``open_app`` : neuf pages d'application
+    sont ouvertes par un ``context.new_page()`` direct dans cinq fichiers, et une
+    garde dans ``open_app`` n'en couvrait aucune. Les erreurs de transport
+    (« Failed to fetch ») sont notées, jamais fatales : un 401 est le sujet de
+    certains tests.
+    """
+    global _GUARD_SINK
+    sink: list[str] = []
+    _GUARD_SINK = sink
+
+    from playwright.sync_api import Browser
+
+    original_context = Browser.new_context
+    original_page = Browser.new_page
+
+    def guarded_context(self, *args, **kwargs):
+        context = original_context(self, *args, **kwargs)
+        guard_context(context, sink)
+        return context
+
+    def guarded_page(self, *args, **kwargs):
+        page = original_page(self, *args, **kwargs)
+        guard_context(page.context, sink)
+        return page
+
+    monkeypatch.setattr(Browser, "new_context", guarded_context)
+    monkeypatch.setattr(Browser, "new_page", guarded_page)
+    yield
+    _GUARD_SINK = None
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
+    """L'échec est un vrai ``FAILED``, pas une ``ERROR at teardown``.
+
+    Mesuré sur #94 : la garde y remontait en erreur de démontage, ce qui se lit
+    comme un problème d'infrastructure et se trie comme tel. Une erreur de la page
+    est un échec du test qui l'a provoquée.
+    """
+    outcome = yield
+    report = outcome.get_result()
+    if report.when != "call" or report.failed or report.skipped:
+        return
+    if not _GUARD_SINK or item.get_closest_marker("pageerror_ok") is not None:
+        return
+    errors = "\n  ".join(_GUARD_SINK[-5:])
+    report.outcome = "failed"
+    report.longrepr = f"erreur JavaScript non attrapée dans une page du test :\n  {errors}"
 
 
 # --- fournisseur factice (G8, phase 5) -------------------------------------- #
