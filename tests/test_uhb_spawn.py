@@ -8,6 +8,8 @@ is a missing binary, which is exactly how a broken spawn fails in practice.
 from __future__ import annotations
 
 import argparse
+import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -179,8 +181,7 @@ def test_the_child_is_started_with_the_right_command(
     ], "the server module drops --port and --mode; the CLI honours them"
     # A cold start is read-only: nothing runs until the operator clicks Agent.
     assert uhb_spawn.MODE == "chat", "the default must not be able to write"
-    if sys.version_info >= (3, 11):
-        assert uhb_spawn._supports_uhb(command[0]), "the spawned interpreter must import UHB"
+    assert uhb_spawn._supports_uhb(command[0], root), "the spawned interpreter must import UHB"
     assert cwd == root
     assert log.name == uhb_spawn.LOG_NAME
     assert uhb_spawn.running() is started
@@ -481,3 +482,183 @@ def test_the_command_carries_the_mode_it_was_given() -> None:
     assert "run" in command and "--host" in command
     assert uhb_spawn.build_command(8101, mode="dev")[-2:] == ["--mode", "dev"]
     assert uhb_spawn.build_command(8101)[-2:] == ["--mode", uhb_spawn.MODE], "default unchanged"
+
+
+# --------------------------------------------------------------------------- #
+# E2 - the probe and the installed package
+# --------------------------------------------------------------------------- #
+def _hide_module(monkeypatch: pytest.MonkeyPatch, name: str, tmp_path: Path) -> None:
+    """Make ``name`` unimportable in every child interpreter, without touching the venv.
+
+    A directory in ``PYTHONPATH`` comes before ``site-packages``, so a module that
+    raises ``ImportError`` at import time is what the child sees. This is how a Python
+    that has ``httpx`` but not ``fastapi`` is reproduced for real, instead of being
+    asserted on a string.
+    """
+    shim = tmp_path / f"shim-{name}"
+    shim.mkdir()
+    (shim / f"{name}.py").write_text("raise ImportError('absent on purpose')\n", encoding="utf-8")
+    current = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv("PYTHONPATH", str(shim) + (os.pathsep + current if current else ""))
+
+
+def test_the_probe_does_not_require_what_uhb_does_not_declare(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UHB declares ``httpx`` and nothing else; the probe must ask for nothing else.
+
+    Measured 2026-11-29: ``uhb/pyproject.toml`` has ``dependencies = ["httpx>=0.25"]``
+    while the probe imported ``fastapi``, a dependency of the optional RAG service and
+    of UH's own ``dev`` extra. The UHB checkout's own virtualenv therefore failed the
+    probe, and the spawn only worked because ``cwd=checkout`` let a 3.10 interpreter
+    import the tree.
+    """
+    root = checkout(tmp_path)
+    _hide_module(monkeypatch, "fastapi", tmp_path)
+    uhb_spawn._INTERPRETERS.clear()
+
+    assert uhb_spawn._supports_uhb(sys.executable, root) is True
+
+
+def test_the_probe_accepts_the_python_floor_uhb_declares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The floor is UHB's floor: 3.10, not 3.11.
+
+    ``uhb/pyproject.toml`` says ``requires-python = ">=3.10"``, the UHB CI matrix runs
+    3.10 to 3.13, and ``uhb/entrypoints/memory_routes.py`` deliberately uses
+    ``timezone.utc`` because ``datetime.UTC`` only exists from 3.11. A guard stricter
+    than the product refuses a backend that would have run.
+    """
+    root = checkout(tmp_path)
+    assert uhb_spawn.MIN_UBH_PYTHON == (3, 10), "UHB declares >=3.10"
+    assert uhb_spawn._supports_uhb(sys.executable, root) is True, "this venv is 3.10 and has httpx"
+
+
+def test_without_a_checkout_the_installed_package_is_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pip-installed UHB has no checkout: `uh web` must still start it.
+
+    ``pip install uh-harness[web] uhb-harness`` is the documented installation, and it
+    produces no folder containing ``uhb/entrypoints/server.py``. Before this lot the
+    spawn raised "no UHB checkout found" on such a machine, for ever.
+    """
+    monkeypatch.setattr(uhb_spawn, "port_open", lambda *a, **k: False)
+    monkeypatch.setattr(uhb_spawn, "candidate_checkouts", lambda: [])
+    monkeypatch.setattr(uhb_spawn, "installed_interpreter", lambda: sys.executable)
+    seen: list = []
+
+    def runner(command, cwd, log):
+        seen.append((command, cwd))
+        return FakeProc()
+
+    started = uhb_spawn.ensure(runner=runner, checker=lambda url, timeout: True)
+
+    assert started is not None, "an importable `uhb` is a backend, checkout or not"
+    command, cwd = seen[0]
+    assert command == [
+        sys.executable,
+        "-m",
+        "uhb.entrypoints.cli",
+        "run",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8101",
+        "--mode",
+        "chat",
+    ]
+    assert started.checkout is None, "nothing to record as a checkout"
+    assert cwd == uhb_spawn.spawn_cwd(), "an installed package runs from the dedicated empty folder"
+    assert uhb_spawn.running() is started
+
+
+def test_the_neutral_folder_holds_nothing_importable() -> None:
+    """The child's cwd must not put anybody's modules ahead of the interpreter's.
+
+    Two folders were wrong: the operator's current folder (a neighbouring ``uhb/``
+    or ``tools.py`` wins) and UH's own package folder (on an installed copy that is
+    ``site-packages/uh``, and ``import httpx`` could then load something else).
+    """
+    folder = uhb_spawn.spawn_cwd()
+    package = Path(uhb_spawn.__file__).resolve().parent
+
+    assert folder.is_dir()
+    assert folder.resolve() != package, "never start from site-packages/uh"
+    assert list(folder.rglob("*.py")) == [], "nothing importable is written here"
+    assert list(folder.rglob("*.pth")) == [], "a .pth here would shadow the interpreter's paths"
+
+
+def test_a_fake_uhb_in_the_current_folder_does_not_fool_the_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``find_spec('uhb')`` must answer about the interpreter, not about the cwd.
+
+    A ``uhb/__init__.py`` next to the files the operator is working on made the
+    probe accept an interpreter that has no package installed; the spawn then died
+    further away, on a message that named neither the cause nor the folder.
+    """
+    fake = tmp_path / "projet"
+    (fake / "uhb").mkdir(parents=True)
+    (fake / "uhb" / "__init__.py").write_text("VERSION = 'faux'\n", encoding="utf-8")
+    monkeypatch.chdir(fake)
+
+    assert uhb_spawn._supports_uhb(sys.executable) is False, (
+        "this interpreter has no installed uhb: a fake folder in the cwd must not count"
+    )
+
+
+def test_when_nothing_is_findable_the_error_names_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """« UHB unreachable » is not a cause. The error says what was looked for.
+
+    Three distinct causes, three names: no checkout, no importable ``uhb``, and the
+    interpreters that were tried. Without them the operator reads a symptom.
+    """
+    monkeypatch.setattr(uhb_spawn, "port_open", lambda *a, **k: False)
+    monkeypatch.setattr(uhb_spawn, "candidate_checkouts", lambda: [])
+    monkeypatch.setattr(uhb_spawn, "installed_interpreter", lambda: None)
+    monkeypatch.setattr(
+        uhb_spawn, "interpreter_candidates", lambda checkout=None: ["/opt/python3.10"]
+    )
+    monkeypatch.delenv(uhb_spawn.ENV_PATH, raising=False)
+
+    with pytest.raises(uhb_spawn.SpawnError) as caught:
+        uhb_spawn.ensure()
+
+    message = str(caught.value)
+    assert "checkout" in message.lower()
+    assert uhb_spawn.ENV_PATH in message, "the way out is named"
+    assert "uhb-harness" in message, "what to install is named"
+    assert "/opt/python3.10" in message, "what was tried is named"
+    assert "Traceback" not in message
+
+
+def test_every_child_capture_is_decoded_explicitly() -> None:
+    """``text=True`` without ``encoding=`` decodes with the machine's codec.
+
+    On a French Windows that is cp850/cp1252 and the PowerShell command line comes back
+    mangled; the rule of this repository is a declared encoding on every child capture.
+    """
+    tree = ast.parse(Path(uhb_spawn.__file__).read_text(encoding="utf-8"))
+    aliases = {"subprocess"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "subprocess":
+                    aliases.add(alias.asname or "subprocess")
+    offenders = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "run" or not isinstance(node.func.value, ast.Name):
+            continue
+        if node.func.value.id not in aliases:
+            continue
+        keywords = {k.arg: k.value for k in node.keywords}
+        text = keywords.get("text")
+        if isinstance(text, ast.Constant) and text.value is True and "encoding" not in keywords:
+            offenders.append(node.lineno)
+    assert offenders == [], f"subprocess.run(text=True) sans encoding= aux lignes {offenders}"

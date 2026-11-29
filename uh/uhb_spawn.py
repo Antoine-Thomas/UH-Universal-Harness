@@ -2,7 +2,9 @@
 
 The cockpit is not useful without the second brain, and asking a user to open a
 terminal and type ``python -m uhb.entrypoints.server`` defeats the desktop
-shortcut. So ``uh web`` starts UHB itself when it can find a checkout.
+shortcut. So ``uh web`` starts UHB itself when it can find a backend: a source
+checkout (``uhb/entrypoints/server.py``), or, on an installed pair
+(``pip install uh-*``), an interpreter that can import the ``uhb`` package.
 
 Guard rails, because this spawns a process the user did not name:
 
@@ -164,6 +166,23 @@ def find_checkout() -> Optional[Path]:
     return None
 
 
+def spawn_cwd() -> Path:
+    """The folder the installed package (and the probe that accepts it) runs from.
+
+    A child started from the operator's current folder puts their files at the
+    head of ``sys.path``: a neighbouring ``uhb/`` or ``tools.py`` wins over the
+    standard library and over the installed package. UH's own package folder is
+    worse - it would put ``uh``'s modules first, and on an installed copy that
+    folder lives in site-packages. This dedicated folder is created empty and
+    nothing importable is ever written into it.
+    """
+    from .toolsets.memory import uh_home
+
+    path = uh_home() / "spawn"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def _log_path() -> Path:
     from .toolsets.memory import uh_home
 
@@ -172,10 +191,10 @@ def _log_path() -> Path:
     return home / LOG_NAME
 
 
-def _command(checkout: Optional[Path], port: int, mode: Optional[str] = None) -> List[str]:
+def _command(python: str, port: int, mode: Optional[str] = None) -> List[str]:
     """The child command line, with the execution mode made explicit."""
     return [
-        interpreter(checkout),
+        python,
         "-m",
         MODULE,
         "run",
@@ -189,32 +208,64 @@ def _command(checkout: Optional[Path], port: int, mode: Optional[str] = None) ->
 
 
 def build_command(
-    port: int, checkout: Optional[Path] = None, mode: Optional[str] = None
+    port: int,
+    checkout: Optional[Path] = None,
+    mode: Optional[str] = None,
+    python: Optional[str] = None,
 ) -> List[str]:
     """The child command: a UHB-capable interpreter, the same checkout, the port.
 
+    ``python`` is named by the caller when it already knows which interpreter can
+    run UHB (the installed-package case has no checkout to derive it from).
     ``mode`` is the execution profile UHB starts with - it is a property of the
     PROCESS, not a per-request setting, which is why the interface has to restart
     it to change it (and why "just switch to dev" used to lead nowhere). Defaults
     to the module constant ``MODE``.
     """
-    return _command(checkout, port, mode)
+    return _command(python or interpreter(checkout), port, mode)
 
 
-#: UHB imports ``datetime.UTC`` (3.11+) and needs ``httpx``/``fastapi``. UH
-#: still ships for 3.10, and the interpreter running UH is not always one that
-#: can import UHB - a 3.10 child dies on ``datetime.UTC``, a bare 3.12 dies on
-#: ``httpx``, and the cockpit then says "uhb unreachable" with no reason.
-MIN_UBH_PYTHON = (3, 11)
+#: UHB's own floor, not a stricter one of ours: ``uhb/pyproject.toml`` declares
+#: ``requires-python = ">=3.10"``, its CI runs 3.10 to 3.13 on three systems, and
+#: ``uhb/entrypoints/memory_routes.py`` deliberately uses ``timezone.utc`` because
+#: ``datetime.UTC`` only exists from 3.11 - the alias UHB used to need is gone.
+#: The interpreter running UH is not always one that can run UHB: a bare 3.12
+#: without ``httpx`` dies at import, and the cockpit then says "uhb unreachable"
+#: with no reason. So the probe asks for what UHB actually depends on - ``httpx``
+#: and nothing else - and never for a development extra.
+MIN_UBH_PYTHON = (3, 10)
 _ENV_PYTHON = "UH_UHB_PYTHON"
-_PROBE = "import sys\nif sys.version_info < (3, 11): raise SystemExit(1)\nimport httpx, fastapi\n"
+#: With a checkout, the marker file is the proof of provenance and ``cwd`` makes
+#: the package importable: only the version and ``httpx`` have to be checked.
+_PROBE = "import sys\nif sys.version_info < (3, 10): raise SystemExit(1)\nimport httpx\n"
+#: Without one, the installed package is the only provenance, so it is required
+#: to be importable from that interpreter - this is the pip-installed case.
+_PROBE_INSTALLED = _PROBE + (
+    "import importlib.util\nraise SystemExit(0 if importlib.util.find_spec('uhb') else 1)\n"
+)
 _INTERPRETERS: dict = {}
 
 
-def _supports_uhb(executable: str) -> bool:
-    """Ask the interpreter instead of guessing from its name."""
+def _supports_uhb(executable: str, checkout: Optional[Path] = None) -> bool:
+    """Ask the interpreter instead of guessing from its name.
+
+    ``checkout`` decides what counts as proof: a checkout is a folder UHB runs
+    from (``cwd`` puts it on ``sys.path``), an installed package has to be
+    importable by that interpreter. Both need UHB's floor and ``httpx``.
+
+    Without a checkout the probe runs from :func:`spawn_cwd`, never from the
+    caller's folder: a ``uhb/`` sitting next to the operator's files would make
+    ``find_spec`` succeed for an interpreter that has no package installed, and
+    the spawn would then fail somewhere else with a worse message.
+    """
+    code = _PROBE if checkout is not None else _PROBE_INSTALLED
     try:
-        result = subprocess.run([executable, "-c", _PROBE], capture_output=True, timeout=15)
+        result = subprocess.run(
+            [executable, "-c", code],
+            capture_output=True,
+            cwd=str(checkout) if checkout is not None else str(spawn_cwd()),
+            timeout=15,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0
@@ -272,17 +323,59 @@ def interpreter_candidates(checkout: Optional[Path] = None) -> List[str]:
 
 
 def interpreter(checkout: Optional[Path] = None) -> str:
-    """The interpreter UHB will run under: 3.11+, with UHB's imports, if one exists."""
+    """The interpreter UHB will run under: UHB's floor, with ``httpx``, if one exists.
+
+    Falls back to the running interpreter on purpose: the caller that must decide
+    "is there a backend at all" asks :func:`installed_interpreter`, which returns
+    the absence instead of a stand-in.
+    """
     key = str(checkout) if checkout is not None else ""
     cached = _INTERPRETERS.get(key)
     if cached is not None:
         return str(cached)
     for candidate in interpreter_candidates(checkout):
-        if _supports_uhb(candidate):
+        if _supports_uhb(candidate, checkout):
             _INTERPRETERS[key] = candidate
             return candidate
     _INTERPRETERS[key] = sys.executable  # nothing better: the log will say why
     return sys.executable
+
+
+_INSTALLED: dict[str, Optional[str]] = {}
+
+
+def installed_interpreter() -> Optional[str]:
+    """The first interpreter that can import the installed ``uhb``, or ``None``.
+
+    ``pip install uh-harness[web] uhb-harness`` is the documented installation and
+    it creates no checkout. This is that case: the package is the proof.
+    """
+    if "answer" in _INSTALLED:
+        return _INSTALLED["answer"]
+    for candidate in interpreter_candidates(None):
+        if _supports_uhb(candidate, None):
+            _INSTALLED["answer"] = candidate
+            return candidate
+    _INSTALLED["answer"] = None
+    return None
+
+
+def _no_backend_message() -> str:
+    """Three causes, three names, and the two ways out: what to install, where.
+
+    "UHB unreachable" is a symptom. Without the paths that were looked at and the
+    interpreters that were tried, the operator has nothing to act on.
+    """
+    looked = ", ".join(str(path) for path in candidate_checkouts()) or "(aucun chemin)"
+    tried = ", ".join(interpreter_candidates(None)) or "(aucun)"
+    configured = f" ni dans {ENV_PATH}" if os.environ.get(ENV_PATH) else ""
+    return (
+        "aucun backend UHB utilisable : aucun checkout (uhb/entrypoints/server.py) "
+        f"trouvé dans {looked}{configured}, et aucun interpréteur ne peut importer "
+        f"le paquet uhb (essayés : {tried}). Installe uhb-harness dans "
+        "l'interpréteur d'UH (`pip install uhb-harness`), ou pose "
+        f"{ENV_PATH} vers un checkout de UHB."
+    )
 
 
 def _log_tail(log: Path, lines: int = 3) -> str:
@@ -307,7 +400,10 @@ class Spawned:
     process: subprocess.Popen
     url: str
     log: Path
-    checkout: Path
+    #: ``None`` when UHB runs from an installed package instead of a checkout:
+    #: there is no folder to name, and pretending otherwise would be a lie in the
+    #: status panel.
+    checkout: Optional[Path]
 
     @property
     def pid(self) -> int:
@@ -395,6 +491,8 @@ def _command_line(pid: int) -> str:
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=10,
             )
             return (out.stdout or "").strip()
@@ -476,7 +574,8 @@ def ensure(
     or something already listens on the port. ``checker`` answers the *other*
     question - "is the child ready yet" - and is never used as the pre-check:
     a slow UHB must not be mistaken for a running one. Only a real attempt that fails raises
-    :class:`SpawnError`, so the caller can print one line and keep going.
+    :class:`SpawnError`, so the caller can print one line and keep going; that
+    error names what was looked for (paths, interpreters) rather than a symptom.
     """
     global _RUNNING
     if not enabled:
@@ -505,16 +604,22 @@ def ensure(
         return None  # do not fight it
 
     checkout = find_checkout()
-    if checkout is None:
-        raise SpawnError(
-            "no UHB checkout found (looked for uhb/entrypoints/server.py); "
-            f"set {ENV_PATH} to its folder to start it with the UI"
-        )
-
     log = _log_path()
-    command = build_command(_port(target), checkout, mode)
+    if checkout is None:
+        # No source tree. The documented installation is two wheels, and a wheel
+        # has no folder containing ``uhb/entrypoints/server.py``: the installed
+        # package being importable is the proof, and the child then runs from a
+        # dedicated empty folder (see spawn_cwd) so neither the operator's files
+        # nor UH's own package can come first on sys.path.
+        python = installed_interpreter()
+        if python is None:
+            raise SpawnError(_no_backend_message())
+    else:
+        python = interpreter(checkout)
+    command = build_command(_port(target), checkout, mode, python=python)
+    cwd = checkout if checkout is not None else spawn_cwd()
     spawn = runner or _spawn
-    process = spawn(command, checkout, log)
+    process = spawn(command, cwd, log)
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -622,12 +727,12 @@ def _close_job(handle: int) -> None:
         pass
 
 
-def _spawn(command: List[str], checkout: Path, log: Path) -> subprocess.Popen:
+def _spawn(command: List[str], cwd: Path, log: Path) -> subprocess.Popen:
     handle = open(log, "ab")
     try:
         process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
             command,
-            cwd=str(checkout),
+            cwd=str(cwd),
             stdout=handle,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -750,6 +855,7 @@ __all__ = [
     "candidate_checkouts",
     "ensure",
     "find_checkout",
+    "installed_interpreter",
     "port_open",
     "request_shutdown",
     "running",
