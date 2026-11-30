@@ -121,5 +121,6 @@ testpaths = ["tests"]
 markers = [
     "e2e: end-to-end tests that start a server and drive a real browser",
     "network: touches the real internet; skipped unless UH_NETWORK_TESTS=1",
+    "pageerror_ok: the test deliberately lets the page raise a JavaScript error",
 ]
 addopts = "-m 'not e2e'"
