@@ -71,6 +71,11 @@ uh --version
 uh doctor
 ```
 
+Windows, step by step, every command marked `[verified]` or `[not run]`:
+[docs/INSTALL_POWERSHELL.md](docs/INSTALL_POWERSHELL.md). It covers the failure this
+section cannot: two Pythons on `PATH`, where `python -m pip install` lands in a different
+interpreter than the one `uh` runs on.
+
 ## Upgrading without breaking the install (Windows)
 
 `uh upgrade` does the whole pass by itself: it stops the other UH processes (they
@@ -379,8 +384,58 @@ them spends a token.
 *Two components, no third. The cockpit owns the conversation and the rendering; the
 backend owns the policy — modes, permissions, model choice, execution — and everything
 that leaves the machine passes through it. The lower band is one turn, step by step:
-what each step costs, and where it can fail. The vector source is
-[`docs/assets/uh-architecture.svg`](https://raw.githubusercontent.com/Antoine-Thomas/UH-Universal-Harness/main/docs/assets/uh-architecture.svg).*
+what each step costs, and where it can fail.*
+
+What one turn actually assembles, in the code:
+
+```mermaid
+flowchart LR
+    subgraph Cockpit["Cockpit — your machine"]
+        CON["uh console / TUI"]
+        WEB["uh web<br/>127.0.0.1:8765"]
+    end
+
+    LOOP["Agent loop<br/>run_turn(messages, provider, toolsets)"]
+
+    subgraph Toolsets["Toolsets (uh/toolsets)"]
+        F["file"]
+        T["terminal"]
+        M["memory"]
+        W["web_search"]
+        U["uhb — read-only"]
+        X["mcp__server__tool<br/>one toolset per MCP server"]
+    end
+
+    subgraph Chain["Provider chain — first that answers"]
+        O["Ollama<br/>local"]
+        C["Cloudflare<br/>free"]
+        D["DeepSeek<br/>paid, safety valve"]
+        R["OmniRoute<br/>127.0.0.1:20128"]
+        FR["Free router<br/>keys only"]
+    end
+
+    UHB["UHB control plane<br/>127.0.0.1:8101<br/>modes · router · guard"]
+    MCPS["MCP servers<br/>child processes, stdio JSON-RPC"]
+    API["Cloud model APIs"]
+
+    CON --> LOOP
+    WEB --> LOOP
+    LOOP --> F & T & M & W & U & X
+    U -->|"uhb_status · uhb_modes · uhb_route"| UHB
+    X --> MCPS
+    LOOP --> O
+    O -.->|"no local model ≥ 3B"| C
+    C -.->|"no key, or failure"| D
+    D -.-> R
+    R -.->|"no key"| FR
+    D --> API
+    R --> API
+    FR --> API
+```
+
+Read it as two rules the code keeps: a provider whose key is absent is **skipped, never
+called**, and UHB is only reachable over loopback — the `uhb` toolset is not built at all
+when `GET /modes` does not answer within a second.
 
 ```bash
 # terminal 1 - the control plane, default port 8101
