@@ -35,6 +35,19 @@ function cardNote(container, text) {
   container.appendChild(node("p", "card-note", text));
 }
 
+// Un résultat d'outil porte `failed` en **liste** (« brave: HTTP 429 »), la
+// commande `/web` en **objet** (moteur → raison). Les deux disent la même chose
+// et sont rendus de la même façon ; une clé « 0 » n'apprend rien à personne.
+function failedNotes(container, failed) {
+  if (Array.isArray(failed)) {
+    for (const reason of failed) cardNote(container, `moteur en échec — ${String(reason)}`);
+    return;
+  }
+  for (const [engine, reason] of Object.entries(failed || {})) {
+    cardNote(container, `moteur en échec — ${engine} : ${reason}`);
+  }
+}
+
 function webCards(payload) {
   const wrap = node("div", "cards web-cards");
   const results = Array.isArray(payload.results) ? payload.results : [];
@@ -49,9 +62,7 @@ function webCards(payload) {
     wrap.appendChild(card);
   }
   if (payload.engine) cardNote(wrap, `moteur : ${payload.engine}`);
-  for (const [engine, reason] of Object.entries(payload.failed || {})) {
-    cardNote(wrap, `moteur en échec — ${engine} : ${reason}`);
-  }
+  failedNotes(wrap, payload.failed);
   return wrap;
 }
 
@@ -92,9 +103,7 @@ function imageGallery(payload, session) {
     figure.appendChild(caption);
     wrap.appendChild(figure);
   }
-  for (const [engine, reason] of Object.entries(payload.failed || {})) {
-    cardNote(wrap, `moteur en échec — ${engine} : ${reason}`);
-  }
+  failedNotes(wrap, payload.failed);
   return wrap;
 }
 
@@ -131,6 +140,63 @@ export function drawCards(container, payload, { session = "" } = {}) {
   else if (kind === "video") element = videoCard(payload, session);
   if (element) container.appendChild(element);
   return element;
+}
+
+// Un tour de chat reçoit le résultat d'outil en texte JSON, avec les noms de
+// champs de l'outil (`image`, `thumbnail`, `url`) ; `/web` produit déjà la forme
+// des cartes (`thumb`, `page`, `kind`). La traduction se fait ici, une fois,
+// pour que les deux chemins ne divergent pas — c'est le trou laissé ouvert par
+// G11 : la galerie existait, le tour de chat ne la dessinait pas.
+const TOOL_KINDS = { web_search: "web", web_image_search: "images" };
+
+export function cardsFromToolResult(name, content) {
+  const kind = TOOL_KINDS[String(name || "")];
+  if (!kind) return null;
+  let payload = content;
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch (error) {
+      return null;
+    }
+  }
+  // Un refus ou une panne n'est pas une carte vide : le texte d'outil le dit
+  // déjà, et inventer un résultat serait pire que ne rien dessiner.
+  if (!payload || typeof payload !== "object" || payload.error) return null;
+  if (!Array.isArray(payload.results) || !payload.results.length) return null;
+  if (kind === "images") {
+    const results = [];
+    for (const item of payload.results) {
+      if (!item || typeof item !== "object") continue;
+      const thumb = item.thumb || item.thumbnail || item.image || "";
+      if (!thumb) continue;
+      results.push({
+        title: item.title || "",
+        thumb,
+        page: item.page || item.url || "",
+        domain: item.domain || "",
+        licence: item.licence || "",
+        author: item.author || "",
+        provider: item.provider || "",
+      });
+    }
+    if (!results.length) return null;
+    return { kind, query: payload.query || "", results, failed: payload.failed || {} };
+  }
+  return {
+    kind,
+    query: payload.query || "",
+    engine: payload.engine || "",
+    results: payload.results,
+    failed: payload.failed || {},
+  };
+}
+
+/** Dessine le résultat d'un outil web dans `container` ; null si rien à dessiner. */
+export function drawToolCards(container, name, content, { session = "" } = {}) {
+  const payload = cardsFromToolResult(name, content);
+  if (!payload) return null;
+  return drawCards(container, payload, { session });
 }
 
 // Une adresse YouTube dans une réponse devient une carte, une seule fois, et

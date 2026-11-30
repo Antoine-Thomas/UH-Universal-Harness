@@ -8,6 +8,7 @@ prouve, requête par requête.
 
 from __future__ import annotations
 
+import json
 from urllib.parse import unquote
 
 import pytest
@@ -205,5 +206,117 @@ def test_a_video_card_has_no_iframe_and_says_what_it_lacks(browser, server: Serv
         expect(open_link).to_have_text("Ouvrir sur YouTube")
         expect(open_link).to_have_attribute("href", "https://www.youtube.com/watch?v=jNQXAC9IVRw")
         expect(open_link).to_have_attribute("rel", "noopener noreferrer")
+    finally:
+        context.close()
+
+
+# Un tour de chat n'est pas la commande `/web` : le résultat d'outil arrive en
+# texte JSON. Sans ce branchement, la galerie existe mais personne ne la dessine
+# et l'opérateur ne voit que la charge utile (constat G11 du 24/11).
+TOOL_RENDER = """async ([name, content]) => {
+    const { drawToolCards } = await import("/static/cards.js");
+    const card = document.createElement("details");
+    card.id = "probe-tool";
+    document.getElementById("messages").appendChild(card);
+    drawToolCards(card, name, content, { session: "e2e" });
+}"""
+
+IMAGE_TOOL_RESULT = {
+    "query": "chat",
+    "results": [
+        {
+            "title": "un chat",
+            "url": "https://commons.wikimedia.org/wiki/File:Cat.jpg",
+            "image": "https://upload.wikimedia.org/wikipedia/commons/cat.jpg",
+            "thumbnail": "https://thumb.wikimedia.org/cat.jpg",
+            "licence": "by-sa 4.0",
+            "author": "Alice",
+            "domain": "commons.wikimedia.org",
+            "provider": "commons",
+        }
+    ],
+    "count": 1,
+    "engine": "openverse, commons",
+}
+
+WEB_TOOL_RESULT = {
+    "query": "chat",
+    "results": [
+        {
+            "title": "Un article",
+            "url": "https://exemple.fr/article",
+            "snippet": "Un extrait lisible.",
+            "domain": "exemple.fr",
+        }
+    ],
+    "count": 1,
+    "engine": "duckduckgo",
+    "failed": ["brave: HTTP 429"],
+}
+
+
+def test_an_image_search_in_a_turn_becomes_a_gallery(browser, server: Server) -> None:
+    context, page = open_app(browser, server)
+    seen: list[str] = []
+    page.on("request", lambda request: seen.append(request.url))
+    try:
+        page.evaluate(TOOL_RENDER, ["web_image_search", json.dumps(IMAGE_TOOL_RESULT)])
+
+        gallery = page.locator("#probe-tool .gallery")
+        expect(gallery).to_have_count(1, timeout=20000)
+        image = gallery.locator("img.gallery-img")
+        expect(image).to_have_count(1)
+        source = image.get_attribute("src") or ""
+        assert source.startswith("/api/media/thumb?"), source
+        # L'URL distante est un paramètre de la route de UH, jamais une requête
+        # partie du navigateur. La vignette (`thumbnail`) est préférée à l'original.
+        assert "wikimedia.org" in unquote(source)
+        expect(gallery.locator(".card-licence")).to_have_text(
+            "licence : by-sa 4.0 — auteur : Alice"
+        )
+        # La route porte l'adresse distante : on l'écarte avant de chercher une
+        # requête réellement partie chez un tiers.
+        elsewhere = [url for url in seen if "/api/media/thumb" not in url]
+        assert not [url for url in elsewhere if "wikimedia.org" in url]
+    finally:
+        context.close()
+
+
+def test_a_web_search_in_a_turn_becomes_cards(browser, server: Server) -> None:
+    context, page = open_app(browser, server)
+    try:
+        page.evaluate(TOOL_RENDER, ["web_search", json.dumps(WEB_TOOL_RESULT)])
+
+        cards = page.locator("#probe-tool .web-card")
+        expect(cards).to_have_count(1)
+        title = cards.locator("a.card-title")
+        expect(title).to_have_text("Un article")
+        expect(title).to_have_attribute("href", "https://exemple.fr/article")
+        # `failed` est une liste dans un résultat d'outil : chaque moteur en
+        # échec est nommé, pas enterré sous une clé « 0 ».
+        expect(page.locator("#probe-tool .card-note").nth(1)).to_contain_text("brave")
+        expect(page.locator("#probe-tool img")).to_have_count(0)
+    finally:
+        context.close()
+
+
+def test_an_errored_search_in_a_turn_draws_nothing(browser, server: Server) -> None:
+    context, page = open_app(browser, server)
+    try:
+        page.evaluate(
+            TOOL_RENDER,
+            [
+                "web_search",
+                json.dumps(
+                    {
+                        "error": "no engine answered: brave: HTTP 401",
+                        "type": "tool_error",
+                        "tool": "web_search",
+                    }
+                ),
+            ],
+        )
+        expect(page.locator("#probe-tool .cards")).to_have_count(0)
+        expect(page.locator("#probe-tool .gallery")).to_have_count(0)
     finally:
         context.close()
