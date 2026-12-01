@@ -2,7 +2,7 @@
 // Served under a strict CSP: no inline script, no inline style, no eval.
 
 import { renderMarkdown } from "./markdown.js";
-import { drawCards, maybeVideoCard } from "./cards.js";
+import { drawCards, drawToolCards, maybeVideoCard } from "./cards.js";
 import { linkCards } from "./links.js";
 import { createAudio } from "./audio.js";
 import { createDecisionView } from "./decision.js";
@@ -569,6 +569,10 @@ function classifyToolResult(content) {
 
 function toolCard(name, args, result) {
   const card = el("details", "tool-card");
+  //: Le nom voyage avec la carte : au moment où le résultat arrive, c'est lui qui
+  //: décide si la charge utile se dessine (galerie d'images, cartes de liens) ou
+  //: reste un bloc JSON.
+  card.dataset.tool = name || "tool";
   const summary = el("summary");
   summary.appendChild(document.createTextNode(name || "tool"));
   const stateLabel = el("span", "state");
@@ -939,6 +943,15 @@ function fillToolCard(card, content) {
   card.querySelector("pre").textContent = content;
   setToolState(card, classifyToolResult(content));
   renderArtifacts(card, content);
+  // Un résultat de recherche se lit, il ne se déchiffre pas : la carte texte
+  // reste (la charge utile est la preuve), les cartes se dessinent au-dessus.
+  const drawn = drawToolCards(card, card.dataset.tool || "", content, {
+    session: state.sessionId,
+  });
+  if (drawn) {
+    card.insertBefore(drawn, card.querySelector("pre"));
+    card.open = true;
+  }
 }
 
 function renderHistory(messages) {
