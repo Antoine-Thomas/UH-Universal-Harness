@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import os
 import subprocess
 import sys
@@ -609,9 +610,26 @@ def test_a_fake_uhb_in_the_current_folder_does_not_fool_the_probe(
     (fake / "uhb" / "__init__.py").write_text("VERSION = 'faux'\n", encoding="utf-8")
     monkeypatch.chdir(fake)
 
-    assert uhb_spawn._supports_uhb(sys.executable) is False, (
-        "this interpreter has no installed uhb: a fake folder in the cwd must not count"
-    )
+    seen: dict[str, object] = {}
+    real_run = uhb_spawn.subprocess.run
+
+    def capture(cmd, **kwargs):
+        seen["cwd"] = Path(str(kwargs.get("cwd") or ""))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(uhb_spawn.subprocess, "run", capture)
+    uhb_spawn._supports_uhb(sys.executable)
+
+    # The property: the probe runs from `spawn_cwd`, never from the operator's
+    # folder — otherwise a neighbouring `uhb/` would look like an installed
+    # package. The result assertion below only holds on an interpreter that has
+    # no `uhb` at all: this machine has one installed, so it is skipped there
+    # instead of measuring the machine (it used to fail with Python 3.10).
+    assert seen["cwd"] == uhb_spawn.spawn_cwd()
+    if importlib.util.find_spec("uhb") is None:
+        assert uhb_spawn._supports_uhb(sys.executable) is False, (
+            "this interpreter has no installed uhb: a fake folder in the cwd must not count"
+        )
 
 
 def test_when_nothing_is_findable_the_error_names_the_cause(
