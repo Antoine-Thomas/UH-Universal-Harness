@@ -91,25 +91,39 @@ Where a connection lives (and where it does not), and the pip ceilings that keep
 shared interpreter quiet, are in [docs/INSTALL.md](docs/INSTALL.md#where-to-connect-things).
 
 ```powershell
-# 1. stop every UH process: they hold uh.exe and the web port ("WinError 32")
-Get-CimInstance Win32_Process |
-  Where-Object { $_.Name -eq 'uh.exe' -or $_.CommandLine -like '*-m uh.cli*' } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# 0. Se placer dans le dossier UH
+cd C:/Users/searc/UH-Universal-Harness
 
-# 2. drop the wheel cache: it can hand back an old build
+# 1. Tuer tous les processus UH (qui bloquent les fichiers)
+Write-Host "Arrêt des processus UH..." -ForegroundColor Yellow
+Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'uh.exe' -or $_.CommandLine -like '*-m uh.cli*' -or $_.CommandLine -like '*uhb.entrypoints*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+# 2. Vider le cache pip (crucial)
+Write-Host "Purge du cache pip..." -ForegroundColor Yellow
 python -m pip cache purge
 
-# 3. uninstall, so no half-replaced file survives the reinstall
-python -m pip uninstall uh-harness -y
+# 3. Désinstaller les anciennes versions
+Write-Host "Désinstallation des anciennes versions..." -ForegroundColor Yellow
+python -m pip uninstall uh-harness uhb-harness -y
 
-# 4. reinstall the latest release, without the cache
-python -m pip install --force-reinstall --no-cache-dir uh-harness
+# 4. Réinstaller UH depuis le code local (les nouveautés !)
+Write-Host "Réinstallation de UH (depuis le code local)..." -ForegroundColor Yellow
+python -m pip install -e . --no-cache-dir
 
-# 5. rebuild the Desktop shortcut (it carries the current flags and version line)
+# 5. Réinstaller UHB depuis le code local
+Write-Host "Réinstallation de UHB (depuis le code local)..." -ForegroundColor Yellow
+cd C:/Users/searc/UHB-Universal-Harness-Backend
+python -m pip install -e . --no-cache-dir
+
+# 6. Revenir au dossier UH et reconstruire le raccourci
+cd C:/Users/searc/UH-Universal-Harness
+Write-Host "Reconstruction du raccourci..." -ForegroundColor Yellow
 uh install-shortcut
 
-# 6. prove it
+# 7. Vérifier les versions
+Write-Host "`nVérification des versions :" -ForegroundColor Cyan
 uh --version
+uhb --version
 ```
 
 Notes that save an hour:
