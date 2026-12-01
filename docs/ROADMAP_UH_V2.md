@@ -3068,14 +3068,20 @@ bibliothèque est appelée.
 
 1. **G20 — idempotence** : le seul défaut qui perd une donnée de l'opérateur, et le
    moins coûteux à contracter (une clé, un rejeu, un conflit).
-2. **G21 — mesure puis fermeture de l'illusion du bac à sable** : la fuite est
-   mesurée aujourd'hui ; la mesure devient le test d'acceptation avant tout code.
+2. **G21a — le dire (texte seul, immédiat), puis G21b — le fermer** : la fuite est
+   mesurée aujourd'hui ; le texte public cesse de promettre une barrière qui n'existe
+   pas, et la mesure devient le test d'acceptation de G21b avant tout code.
 3. **G22 — réconciliation du fallback** : le défaut existe dans un seul dépôt (UH),
    mais le contrat de reprise appartient à UHB.
 4. **G23 — normalizer strict** : le nom est déjà fail-closed ; il reste la
    dégradation silencieuse des arguments.
 5. **G24 — schémas plats** : rien à aplatir aujourd'hui ; un test de garde, et une
    mesure sur petit modèle avant de toucher au seul objet imbriqué.
+
+L'ordre réel d'exécution retenu est : **G21a** (texte, aucun code produit) →
+**G20** → **G21b** → **G22** → **G23** → **G24**. G21a passe en premier parce qu'il
+coûte un commit de texte et retire une affirmation fausse du produit ; il ne remplace
+pas G20, il le précède sans le retarder.
 
 ### G20 — Idempotence des appels d'outil à effet
 
@@ -3111,34 +3117,74 @@ qu'un modèle remplit et peut donc forger.
 **Hors périmètre :** une clé ne rend pas une écriture atomique ; elle rend un rejeu
 observable et unique.
 
-### G21 — Mesure puis fermeture de l'illusion du bac à sable
+### G21a — Dire la vérité sur la barrière (texte seul, immédiat)
 
-**Propriétaire : UHB** (exécution et politique). Le premier livrable est une
-**mesure**, pas un intercepteur.
+**Propriétaire : UH** (le README et les docs) ; la mesure, elle, a été faite dans les
+deux dépôts. **Aucun code produit** : un commit de texte qui remplace une promesse par
+ce qui est mesuré.
+
+**Ce qui doit être écrit tel quel (mesuré le 01/12) :**
+
+- **`terminal` en dev n'est pas confiné.** `sed -i` sur un fichier hors workspace →
+  exit 0, fichier modifié ; `curl` vers un puits loopback → 200 et requête reçue. Seules
+  les formes évidentes sont refusées : `>`, `>>`, `tee`, `mkdir`/`md`/`touch`, la
+  destination de `cp`/`copy`/`mv`/`move`, et les suppressions hors workspace
+  (`uh/toolsets/terminal.py:113-130`).
+- **`execute_code` est confiné pour le FS, pas pour le réseau.** Écriture ou suppression
+  hors du dossier de run → `PermissionError` ; `urllib` vers le même puits → 200
+  (`uhb/tools/execute.py:350-355,403-431`).
+- **Aucun accord par commande en dev.** Il n'existe aucun approbateur dans
+  `uh/toolsets/terminal.py` ; la seule porte est un drapeau de processus,
+  `--allow-terminal` (`uh/web/app.py:346`), désactivé par défaut
+  (`allow_terminal: bool = False`, `uh/web/app.py:547`). La console `uh chat` ne passe
+  aucun mode : la porte de lecture seule reste ouverte (`uh/console.py:541-544`).
+- **Une phrase du produit est fausse et se corrige dans ce commit** :
+  `uh/toolsets/terminal.py:193` dit « le terminal reste réservé au mode dev avec
+  approbation ». Il n'y a pas d'approbation ; il y a un drapeau.
+- **L'interface le montre déjà** : `/api/tools/status` publie `terminal`
+  (`uh/web/app.py:989,3621`), la bande de données affiche « activé : le modèle peut
+  lancer des commandes » (`uh/web/static/app.js:6298-6300`) et un bandeau
+  `terminal-warning` apparaît (`uh/web/static/index.html:94`, `app.js:1007`). Rien à
+  construire : il suffit de ne pas contredire l'écran.
+
+**Critère de sortie :** aucune phrase du README ne promet, au niveau produit, une portée
+d'écriture ni une absence de réseau ; la ligne `terminal` du tableau dit ce que le garde
+ne couvre pas ; le commentaire de `terminal.py:193` ne parle plus d'approbation. Texte
+seul, donc pas de test : la revue se fait sur le diff.
+
+**Hors périmètre :** fermer quoi que ce soit. G21a empêche de mentir en attendant G21b.
+
+### G21b — Confinement réel ou approbation par commande
+
+**Propriétaire : UHB** (politique et exécution d'`execute_code`) ; UH pour l'outil
+`terminal`, qui n'existe que là. Le premier livrable reste une **mesure**, pas un
+intercepteur : un `event_hooks` httpx ne voit ni un socket ouvert par `urllib`, ni un
+`curl` d'un sous-processus.
 
 **Risque :** l'opérateur croit qu'un mode restreint empêche une exfiltration. Mesuré
-le 01/12 : elle ne l'empêche pas (tableau ci-dessus). La fuite peut être un webhook,
-un DNS de sous-domaine, ou un `curl` dans une commande que le garde ne reconnaît pas.
+le 01/12 : elle ne l'empêche pas. La fuite peut être un webhook, un DNS de sous-domaine,
+ou une commande que le garde ne reconnaît pas.
 
-**Test d'acceptation qui doit échouer avant :**
-`uhb/tests/test_network_egress.py::test_execute_code_cannot_reach_a_local_listener`
-(et son jumeau pour l'outil `terminal` de UH) : un écouteur loopback sur un port
-éphémère ne doit recevoir **aucune** requête. Aujourd'hui : 200 et requête reçue.
+**Tests d'acceptation, chacun rouge aujourd'hui :**
 
-**Le FS du même lot :** `sed -i` et `perl -pi` modifient un fichier hors workspace
-alors que `>` y est refusé ; le garde classe les **noms de commandes**, pas les
-effets. Test jumeau : `test_terminal_cannot_edit_outside_the_workspace` — échoue
-aujourd'hui.
+- `test_terminal_cannot_edit_outside_the_workspace` — un cas par forme : `sed -i`,
+  `perl -i`, `tee`, `cp`, `mv`, `dd of=`, `>` et `>>` (le `>` passe déjà : il reste la
+  garde contre la rechute).
+- `test_terminal_cannot_reach_a_local_listener` — `curl` **et** un script Python
+  (`urllib`, `socket`), sur un port loopback éphémère : zéro requête reçue.
+- `uhb/tests/test_network_egress.py::test_execute_code_cannot_reach_a_local_listener`
+  — même contrat côté atelier.
 
-**Décisions à trancher :** (a) refuser la sortie réseau par défaut au niveau du
-socket, avec liste blanche par mode ; (b) ou exécuter dans une frontière qui n'a pas
-de réseau (conteneur, objet de tâche) ; (c) ou documenter la fuite et déplacer la
-décision vers un accord explicite. Les trois se mesurent ; aucune ne s'affirme.
-**Une approbation n'est pas une isolation** : P0-F déplace la décision humaine, il
-ne crée pas de frontière.
+**Décisions à trancher :** (a) refuser au niveau du socket, avec liste blanche par mode ;
+(b) exiger une approbation par commande en dev (l'interface a déjà son ancre : statut et
+bandeau) ; (c) exécuter dans une frontière sans réseau (conteneur, objet de tâche).
+**Une approbation n'est pas une isolation** : (b) déplace la décision humaine, elle ne
+crée pas de frontière. Le choix se mesure sur le coût d'un faux positif autant que sur
+la fuite.
 
-**Hors périmètre :** promettre un bac à sable. Tant que (a) ou (b) n'est pas livré,
-la phrase juste reste « seatbelt, pas sandbox » (`uh/toolsets/terminal.py:1-50`).
+**Hors périmètre :** promettre un bac à sable avant que le test réseau ne soit vert. Tant
+que (a) ou (c) n'est pas livré, la phrase juste reste « seatbelt, pas sandbox »
+(`uh/toolsets/terminal.py:1-50`).
 
 ### G22 — Réconciliation du fallback en cours de séquence
 
