@@ -3013,3 +3013,220 @@ G18. G6(a) (note de version 1.9.3 ou 1.10.0) reste une décision de l'opérateur
 
 Critère de sortie : `ci` et `lint` verts sans annulation, `uh` du PATH en
 éditable, et aucun point du lot 3 ouvert sans décision écrite.
+
+## Jalon 6 — lot G20 à G24 : sécurité et résilience (retours externes, ouvert 01/12)
+
+Cinq retours d'architecture reçus de la communauté ont été audités en **lecture
+seule** le 01/12 sur `main` = `03eca33` ; aucun code de correction n'a été écrit.
+Le premier numéro libre est **G20** : `G19` est déjà pris par le scan de la machine
+et le choix des modèles (`docs/API.md:350`), `G17` et `G18` sont des points du lot 3.
+Ces lots ne démarrent qu'après validation de cette page et fusion des PR en cours
+(#23 UHB, la garde e2e) ; **aucune ligne de `docs/VALIDATION_MATRIX.md` ne passe
+`DONE` ici.**
+
+Règle de propriété appliquée : **UHB possède la politique et l'exécution, UH appelle
+et affiche.** Chaque lot nomme son propriétaire ; quand le constat mesuré vit dans
+l'autre dépôt, il est écrit à sa place, pas déplacé.
+
+### Verdicts de l'audit (01/12)
+
+| # | Point | UHB | UH | Preuve principale |
+| - | ----- | --- | -- | ----------------- |
+| 1 | Normalizer fail-closed | ABSENTE | ABSENTE | `uh/agent.py:336-345` (refus typé `forbidden`/`unknown_tool`), `uh/toolsets/uhb.py:549-561`, `uhb/entrypoints/server.py:584-601` (mode vérifié avant l'implémentation). Résidu : `uh/agent.py:119-129` et `uh/providers/__init__.py:156-160` ramènent des arguments illisibles à `{}`. |
+| 2 | Timeout et idempotence | PARTIELLE | PARTIELLE | Aucune clé d'idempotence sur `write_file` (`uh/toolsets/file.py:429-443`) ni sur `POST /tools/<name>` ni sur `/tools/execute` (`uhb/entrypoints/server.py:576-632,706-768`). P0-F couvre le budget, l'accord et le nonce à usage unique, pas la reprise. |
+| 3 | Fallback en cours de séquence | ABSENTE | PRÉSENTE | UHB n'a pas de transcript : corps neuf par candidat (`uhb/hub/router/__init__.py:463-484,511-547`). UH passe le transcript complet au modèle suivant (`uh/console.py:1469-1522`, `uh/router/provider.py:159-198`), sans troncature ni point de reprise. |
+| 4 | Illusion du bac à sable | PRÉSENTE (réseau) | PRÉSENTE | Mesuré le 01/12 : `urllib` depuis `execute_code` atteint un écouteur loopback ; `curl` depuis l'outil `terminal` aussi ; `sed -i` hors workspace passe. Le confinement FS/processus d'`execute_code` tient (`uhb/tools/execute.py:350-355,403-431`). |
+| 5 | Complexité des schémas | PLAT (1 exception) | PLAT | 20 outils comptés (13 UH, 7 UHB) : profondeur 0 partout, sauf `execute_code.expect` (1, objet de 2 scalaires). Enums : 1 valeur (`desktop_open_url.target`), 3 valeurs (`memory_write.section`, `uhb_route.complexity`). |
+
+Ce que le point 2 recoupe de P0-F (`docs/VALIDATION_MATRIX.md:29`, `DONE`) : budget
+`demandé + marge` côté client, frontière du bac à sable mesurée, accord avant
+exécution, refus sans nonce émis par UHB. Ce qu'il ne couvre pas : le nonce est
+**par appel** (une reprise en obtient un neuf), aucune route ne rejoue un résultat
+déjà obtenu, et rien ne vérifie l'effet après un timeout hors `expect`.
+
+### Mesure du 01/12 — fuite réseau et contournement FS
+
+Protocole : `UH_HOME` et workspace jetables, faux serveur HTTP sur un port loopback
+éphémère comme puits, aucun réseau réel, aucun compte réel. Résultats reproductibles :
+
+| Scénario | Résultat mesuré |
+| -------- | --------------- |
+| Mode restreint (`chat`) : `terminal` demandé | non offert ; appel direct → `forbidden`, `reason: unknown_tool` |
+| Mode dev : `curl http://127.0.0.1:<port>/…` via `terminal` | HTTP 200, **le puits reçoit la requête** |
+| Mode dev : `sed -i s/a/b/ <fichier hors workspace>` | exit 0, **fichier modifié** |
+| Mode dev : `echo x > <fichier hors workspace>` | refusé (le garde ne connaît que les formes évidentes) |
+| `execute_code` (dev) : `urllib` vers le même puits | HTTP 200, **le puits reçoit la requête** |
+| `execute_code` (dev) : écriture hors du dossier de run | `PermissionError` (confinement réel) |
+| `execute_code` (dev) : `os.system`, `os.remove` hors run | `PermissionError` (refusés) |
+
+Conséquence de conception : un `event_hooks` httpx ne voit que les appels httpx du
+processus qui le pose — pas un socket ouvert par `urllib`, pas un `curl` d'un
+sous-processus. La fermeture se décide donc là où le socket naît, pas là où la
+bibliothèque est appelée.
+
+### Ordre retenu
+
+1. **G20 — idempotence** : le seul défaut qui perd une donnée de l'opérateur, et le
+   moins coûteux à contracter (une clé, un rejeu, un conflit).
+2. **G21 — mesure puis fermeture de l'illusion du bac à sable** : la fuite est
+   mesurée aujourd'hui ; la mesure devient le test d'acceptation avant tout code.
+3. **G22 — réconciliation du fallback** : le défaut existe dans un seul dépôt (UH),
+   mais le contrat de reprise appartient à UHB.
+4. **G23 — normalizer strict** : le nom est déjà fail-closed ; il reste la
+   dégradation silencieuse des arguments.
+5. **G24 — schémas plats** : rien à aplatir aujourd'hui ; un test de garde, et une
+   mesure sur petit modèle avant de toucher au seul objet imbriqué.
+
+### G20 — Idempotence des appels d'outil à effet
+
+**Propriétaire : UHB** (les routes d'exécution et la politique de rejeu). UH
+transporte la clé ; il ne la fabrique pas et ne l'invente pas côté modèle.
+
+**Risque :** un timeout, une coupure réseau ou un retry du client rejoue
+`write_file`, `execute_code` ou `desktop_*` sans que personne sache si l'effet a eu
+lieu. L'écriture d'un fichier n'est pas réparable par un second passage ; un
+`desktop_click` non plus.
+
+**Constat mesuré :** aucune clé. `write_file` écrit et rend `created`/`bytes`
+(`uh/toolsets/file.py:429-443`) ; `POST /tools/<name>` filtre les arguments sur le
+schéma et appelle (`uhb/entrypoints/server.py:576-632`) ; `/tools/execute` exige un
+nonce à usage unique mais rien n'identifie un appel (`:706-768`). La seule
+idempotence du dépôt est celle des tâches d'adaptateur (`uhb/core/executor.py:26-61`),
+sans rapport avec un outil. P0-F ne couvre pas ce cas : un nouvel appel obtient un
+nouveau nonce.
+
+**Test d'acceptation qui doit échouer avant :**
+`uhb/tests/test_tool_idempotency.py::test_same_key_same_arguments_replays_without_executing`
+— deux `POST /tools/execute` portant la même clé et le même corps produisent **un**
+effet (compteur de fichiers du run, mtime) et la seconde réponse rend le résultat de
+la première. Aujourd'hui : deux exécutions.
+
+**Décision à trancher, pas une conséquence de l'audit :** forme de la clé
+(identifiant de tour + index d'appel, ou empreinte de la cible et du contenu), durée
+de vie, stockage (mémoire perdue au redémarrage ou disque verrouillé), et la réponse
+au conflit — même clé, arguments différents → `409 idempotency_conflict`. Une
+contrainte est mesurée : **la clé ne peut pas vivre dans les arguments de l'outil**,
+qu'un modèle remplit et peut donc forger.
+
+**Hors périmètre :** une clé ne rend pas une écriture atomique ; elle rend un rejeu
+observable et unique.
+
+### G21 — Mesure puis fermeture de l'illusion du bac à sable
+
+**Propriétaire : UHB** (exécution et politique). Le premier livrable est une
+**mesure**, pas un intercepteur.
+
+**Risque :** l'opérateur croit qu'un mode restreint empêche une exfiltration. Mesuré
+le 01/12 : elle ne l'empêche pas (tableau ci-dessus). La fuite peut être un webhook,
+un DNS de sous-domaine, ou un `curl` dans une commande que le garde ne reconnaît pas.
+
+**Test d'acceptation qui doit échouer avant :**
+`uhb/tests/test_network_egress.py::test_execute_code_cannot_reach_a_local_listener`
+(et son jumeau pour l'outil `terminal` de UH) : un écouteur loopback sur un port
+éphémère ne doit recevoir **aucune** requête. Aujourd'hui : 200 et requête reçue.
+
+**Le FS du même lot :** `sed -i` et `perl -pi` modifient un fichier hors workspace
+alors que `>` y est refusé ; le garde classe les **noms de commandes**, pas les
+effets. Test jumeau : `test_terminal_cannot_edit_outside_the_workspace` — échoue
+aujourd'hui.
+
+**Décisions à trancher :** (a) refuser la sortie réseau par défaut au niveau du
+socket, avec liste blanche par mode ; (b) ou exécuter dans une frontière qui n'a pas
+de réseau (conteneur, objet de tâche) ; (c) ou documenter la fuite et déplacer la
+décision vers un accord explicite. Les trois se mesurent ; aucune ne s'affirme.
+**Une approbation n'est pas une isolation** : P0-F déplace la décision humaine, il
+ne crée pas de frontière.
+
+**Hors périmètre :** promettre un bac à sable. Tant que (a) ou (b) n'est pas livré,
+la phrase juste reste « seatbelt, pas sandbox » (`uh/toolsets/terminal.py:1-50`).
+
+### G22 — Réconciliation du fallback en cours de séquence
+
+**Propriétaire : UHB** (le contrat de reprise : ce qui est vérifié, ce qui se
+transmet, ce qui s'annonce). Le code de boucle concerné vit dans UH
+(`uh/console.py:1469-1522`) : c'est le seul endroit qui tient le transcript.
+
+**Risque :** le modèle B reçoit comme un fait ce que A a supposé, y compris des
+appels d'outil qu'il n'a pas faits et des affirmations qu'aucun résultat ne vérifie.
+Constat : `_ChainProvider.chat` repasse `messages` tel quel au candidat suivant ;
+`RouterProvider.chat` fait de même pour chaque couple fournisseur/clé
+(`uh/router/provider.py:159-198`). Aucune troncature, aucun marqueur, aucun point de
+reprise. En revanche un flux déjà émis n'est jamais rejoué
+(`uh/console.py:1493-1496`) — ce point-là est déjà tenu.
+
+**Test d'acceptation qui doit échouer avant :**
+`tests/test_fallback_reconciliation.py::test_second_model_does_not_inherit_unverified_text`
+— A produit un message assistant sans appel d'outil puis échoue ; B doit recevoir le
+transcript tronqué au **dernier état vérifié** (le dernier résultat d'outil dont
+l'effet est confirmé), avec une notice qui nomme le point de reprise. Aujourd'hui :
+B reçoit tout.
+
+**Décision à trancher :** tronquer ou annoter. Tronquer au dernier effet vérifié est
+sûr et perd du travail utile ; annoter garde tout et demande au modèle de distinguer
+fait et hypothèse. Le test fixe l'observable ; la forme se choisit sur une mesure de
+taux de reprise, pas sur une intuition.
+
+**Hors périmètre :** UHB n'a rien à corriger ici — il n'envoie qu'un corps neuf par
+candidat. Écrire une « purge de transcript » dans UHB serait du code fantôme.
+
+### G23 — Normalizer strict des appels d'outil
+
+**Propriétaire : UHB** (le vocabulaire et le contrat d'appel), avec un point de
+passage UH.
+
+**Risque :** un outil inconnu mappé à un outil existant ouvrirait une élévation de
+privilège. Constat : **ce n'est pas le cas.** Un nom inconnu devient un refus typé
+(`uh/agent.py:336-345`), `Uhbtoolset` refuse tout ce qui n'est ni local ni dans le
+catalogue distant (`uh/toolsets/uhb.py:549-561`), UHB vérifie le mode **avant** de
+chercher l'implémentation (`uhb/entrypoints/server.py:584-601`), et un appel rejoué
+vers un outil non déclaré est retiré de la requête (`uh/providers/__init__.py:170-175`).
+
+**Résidu mesuré :** des arguments illisibles sont ramenés à `{}` puis l'appel part
+avec les valeurs par défaut (`uh/agent.py:119-129`, réparation identique dans
+`request_messages`). Un outil dont tous les paramètres sont optionnels s'exécute donc
+sur une intention qui n'a pas été comprise. Le garde d'arguments requis
+(`uh/agent.py:266-294`) l'arrête pour `write_file`, pas pour un outil sans requis.
+
+**Test d'acceptation qui doit échouer avant :**
+`tests/test_normalizer_strict.py::test_malformed_arguments_do_not_run_a_tool_with_defaults`
+— JSON illisible + outil sans paramètre requis → `invalid_arguments`, aucun appel.
+Aujourd'hui : l'outil s'exécute avec `{}`.
+
+**Hors périmètre :** changer la forme des messages de refus ; elle est lue par des
+assertions littérales ailleurs dans l'arbre.
+
+### G24 — Schémas plats, mesurés avant d'être aplatis
+
+**Propriétaire : UHB** (le catalogue), et UH pour ses propres outils.
+
+**Risque :** un objet imbriqué ou un enum large fait halluciner un petit modèle
+local, qui remplit un champ inventé ou vide la structure.
+
+**Constat mesuré (20 outils) :** profondeur d'imbrication **0** partout, sauf
+`execute_code.expect` (profondeur 1, objet `{file, stdout_contains}`) ; aucun tableau
+d'objets ; enums à 1 valeur (`desktop_open_url.target`) et 3 valeurs
+(`memory_write.section`, `uhb_route.complexity`). Les deux enums portent sur un
+scalaire et sont dans la portée d'un 7b ; le seul candidat au remplissage raté est
+`expect`, qui est **optionnel** et dont l'absence n'affirme rien.
+
+**Test d'acceptation qui doit échouer avant :**
+`tests/test_tool_schemas_flat.py::test_no_nested_object_outside_the_allowlist` — un
+objet imbriqué hors liste blanche, un tableau d'objets, ou un enum de plus de trois
+valeurs fait échouer la suite. Ce test passe aujourd'hui : il est la garde contre la
+régression, pas la preuve d'un défaut.
+
+**Décision à trancher :** garder `expect` (la structure **est** le contrat
+post-condition) ou le scinder en `expect_file` / `expect_stdout`. Aucune des deux ne
+se choisit sans une mesure sur `qwen2.5:0.5b` et un 7b : aplatir un contrat utile
+pour un gain non mesuré est un échange perdant.
+
+**Hors périmètre :** renommer ou réduire les descriptions ; elles ne sont pas la
+cause de l'imbrication.
+
+### Règles de ce lot
+
+Une branche par point, un commit par sujet, le test d'acceptation écrit **avant** le
+correctif et rouge sur `main` ; aucune fusion sur un job `cancelled` ; un point qui
+ne peut pas montrer son test rouge reste `À VÉRIFIER`, pas `DONE`. La documentation
+publique est en anglais, la conversation en français. Aucune ligne de ce lot ne
+touche `docs/VALIDATION_MATRIX.md` avant d'avoir une preuve datée.
