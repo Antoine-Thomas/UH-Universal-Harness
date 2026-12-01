@@ -149,9 +149,20 @@ def open_custom_form(page):
     était encore le `<summary>` quand le test lisait le champ suivant. On attend donc
     que le dépliage soit fait **et** que le premier champ ait le focus — sinon le test
     mesure l'ouverture, pas le formulaire.
+
+    L'ouverture se fait par la propriété `open`, pas par un clic : sur le job
+    windows-latest 142587321007 le bloc était ouvert au retour de cette fonction
+    puis caché au `fill` — et le seul changement d'état entre les deux était le
+    basculement asynchrone du clic. Ouvrir la propriété est synchrone et idempotent.
     """
-    page.click("#keys-view .provider-custom summary")
-    page.wait_for_selector("#keys-view .provider-custom input", timeout=10000)
+    page.wait_for_selector("#keys-view .provider-custom", timeout=10000)
+    page.evaluate(
+        """() => {
+            const block = document.querySelector('#keys-view .provider-custom');
+            if (block && !block.open) block.open = true;
+        }"""
+    )
+    page.wait_for_selector("#keys-view .provider-custom input", state="visible", timeout=10000)
     page.wait_for_function(
         """() => {
             const block = document.querySelector('#keys-view .provider-custom');
