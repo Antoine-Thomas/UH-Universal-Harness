@@ -2939,3 +2939,77 @@ Ordre du lot 4 (opérateur, 25/11) : **finir `G8`** (phases 4 à 7) → `G15`
 `G13 + G14`, avec `G5` si les périmètres se recoupent → puis lot 2, points 3, 4
 et 8. Les idées du super agent (tickets, politique à trois forces, « observe
 avant auto ») restent des **candidats** pour le point 8, sans code.
+
+## Jalon 6 — la suite après le lot 3 (ouvert 30/11)
+
+**« P6 » est déjà pris et clos** : *Cockpit UI/UX and visual telemetry* a été
+livré en 1.3.0 (§6). « Jalon 6 » désigne donc ici la suite du lot 3, pas une
+réouverture de P6.
+
+Point de départ mesuré le 30/11 : `main` = `258ad52` (`v1.9.2-91`), `uh` 1.9.2
+et UHB 0.3.0 dans les dépôts, aucun bump de version en attente (`git diff` vide
+sur `pyproject.toml` et `__init__.py`).
+
+### Vérifié et corrigé ce jour
+
+- **CI rouge (run 46505915968, push #102)** : 4 jobs macOS `cancelled` après
+  15 min avec **zéro étape exécutée** (`.../jobs/142155984290`), annotation
+  « The job was not acquired by Runner of type hosted » ; les deux autres jobs
+  macOS sont verts (py3.10 5 min 15, py3.12 5 min 0). Ce n'est pas un échec de
+  test : c'est la file macOS arm64. Un `gh run rerun --failed` a été demandé.
+  **Le workflow n'est pas modifié** : réduire la matrice macOS est une décision
+  de couverture, pas un correctif — elle ne se prend pas pour faire passer un
+  rouge d'infrastructure.
+- **Installation périmée** : le `uh` du PATH chargeait
+  `Python310/Lib/site-packages/uh`, copie **octet pour octet du tag v1.9.2**
+  (comparaison des 85 fichiers `.py`, 0 différence) — donc sans `cards.js`, sans
+  `machine_client.py`, sans la voix ni le proxy média. Réinstallé en éditable
+  depuis le dépôt : `uh --version` → 1.9.2, `uh doctor` → healthy, import résolu
+  vers `C:\Users\searc\UH-Universal-Harness\uh`. UHB reste en 0.2.0 installé
+  contre 0.3.0 dans le dépôt : hors de ce jalon, à traiter séparément.
+- **Recherche web sans images** : deux causes distinctes. (1) la roue installée
+  précédait `cards.js` (24/11), donc l'interface ne pouvait pas dessiner de
+  galerie ; (2) même sur le dépôt, un `web_image_search` pendant un **tour de
+  chat** s'affichait dans une carte texte — le trou que G11 laissait
+  explicitement ouvert. La branche `fix/web-tool-cards` branche les cartes dans
+  la carte d'outil (galerie pour les images, cartes de liens pour le texte,
+  aucune carte pour une panne). Preuve :
+  `tests/e2e/test_media_cards.py`, 8 tests dont 3 neufs, contre-épreuve rouge
+  avant le correctif. Mesure réseau réelle sans clé : Openverse rend 3 images
+  pour « chat », avec licence et auteur.
+
+### Reste du lot 3 — état, pas ambition
+
+Clos explicitement : G0, G8 (#72), G10 (#74), G11 (sous réserve), G15 (#73).
+Sans statut de clôture : G1, G2, G3, G4, G5, G6(b), G12, G13, G14, G16, G17,
+G18. G6(a) (note de version 1.9.3 ou 1.10.0) reste une décision de l'opérateur.
+
+### Ordre proposé pour le jalon 6
+
+1. **G6(b)** — que le raccourci lance l'interpréteur et le dépôt annoncés
+   (aujourd'hui : le `uh` du PATH, corrigé à la main sur ce poste seulement) ;
+2. **G13** — routeur de capacités : une demande expresse aboutit à l'outil qui
+   peut y répondre, avec la raison affichée ;
+3. **G14** — sobriété des réponses (G13 et G14 partagent le même prompt) ;
+4. **G12** — « Écouter » : mesure du moteur, chemin Web Speech par défaut ;
+5. **G1 + G4** — autolink des URL nues, plus de `![x](y.png)` brut ;
+6. **G16, G17, G18** — intention, `--local-only` honnête, aucun téléchargement
+   silencieux au premier lancement ;
+7. **G5** — dessiner avec la capacité réelle du modèle, ou dire qu'on ne peut
+   pas produire de photo.
+
+### Workflow de vérification (reproductible)
+
+1. **CI** : `gh run view <id>` (jobs + annotations), puis
+   `gh api repos/.../actions/jobs/<job> --jq '.steps'`. Une annulation **sans
+   aucune étape** est une file d'attente, pas un échec de test ; ne pas toucher
+   aux délais ni aux tests pour la faire disparaître.
+2. **Installation** : `python -c "import uh; print(uh.__file__)"` doit pointer
+   le dépôt (éditable). Pour distinguer une roue de release d'un arbre de
+   travail, comparer chaque `.py` à `git show <tag>:<chemin>` — même version ne
+   veut pas dire même code.
+3. **Images** : `pytest tests/e2e/test_media_cards.py -o addopts=""` (Chromium
+   réel, aucune requête directe vers un tiers).
+
+Critère de sortie : `ci` et `lint` verts sans annulation, `uh` du PATH en
+éditable, et aucun point du lot 3 ouvert sans décision écrite.
