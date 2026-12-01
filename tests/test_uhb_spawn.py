@@ -136,6 +136,11 @@ def test_a_missing_checkout_is_one_readable_error(
     monkeypatch.setattr(uhb_spawn, "port_open", lambda *a, **k: False)
     monkeypatch.setattr(uhb_spawn.Path, "home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.delenv(uhb_spawn.ENV_PATH, raising=False)
+    # Since a083acd an installed UHB is a legitimate backend when no checkout
+    # exists: this test is about "no backend at all", so it must say so. Without
+    # this, it passes on CI (nothing installed) and fails on a machine that has
+    # the pair installed - a test that measures the machine, not the product.
+    monkeypatch.setattr(uhb_spawn, "installed_interpreter", lambda: None)
 
     with pytest.raises(uhb_spawn.SpawnError) as caught:
         uhb_spawn.ensure()
