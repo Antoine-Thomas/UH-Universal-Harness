@@ -1,0 +1,39 @@
+name: macos-arm64-weekly
+
+# Why this workflow exists, and why it is not in `ci.yml`:
+# on 2026-11-30 the arm64 macOS queue cancelled four jobs after 15 minutes with
+# zero steps executed (run 46505915968 and its rerun), turning `main` red without
+# a single test running. The blocking matrix moved to `macos-15-intel`; Apple
+# Silicon is still covered here, weekly and on demand, so a saturated arm64 queue
+# can no longer block a merge. A red run here is a real signal: the same suite,
+# same install, on the architecture GitHub could not schedule on demand.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: macos-arm64 / py3.13
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Test
+        run: pytest -q
+
+      - name: CLI smoke
+        run: |
+          uh --version
+          uh --help
+          uh doctor
