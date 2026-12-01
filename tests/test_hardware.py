@@ -124,8 +124,28 @@ def test_a_broken_psutil_is_survived(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_no_gpu_tool_means_no_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On macOS `detect_gpu` does not use `which` for `system_profiler`: an Intel
+    # runner reports a virtual "Apple Paravirtualized Graphics Device", so
+    # blanking the lookup alone measured the runner, not the contract. Both the
+    # lookup and the command output are silenced here.
     monkeypatch.setattr(hardware.shutil, "which", lambda name: None)
+    monkeypatch.setattr(hardware, "_run", lambda *args, **kwargs: "")
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
+
     assert hardware.detect_gpu() is None
+
+
+def test_a_mac_chipset_is_still_read_from_the_profiler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The macOS path stays alive: silencing the command must not silence the code."""
+    monkeypatch.setattr(hardware.shutil, "which", lambda name: None)
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        hardware,
+        "_run",
+        lambda *args, **kwargs: "Graphics/Displays:\n      Chipset Model: Apple M3\n",
+    )
+
+    assert hardware.detect_gpu() == "Apple M3"
 
 
 # --------------------------------------------------------------------------- #
