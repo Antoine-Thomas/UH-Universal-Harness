@@ -3269,6 +3269,50 @@ pour un gain non mesuré est un échange perdant.
 **Hors périmètre :** renommer ou réduire les descriptions ; elles ne sont pas la
 cause de l'imbrication.
 
+### G25 — Durcir la porte de push (backlog, hors ordre G20-G24)
+
+**Propriétaire : UH** (outillage du dépôt ; ce n'est pas un lot produit). Brief
+seulement : aucun code écrit.
+
+**Constat mesuré le 01/12.** `scripts/push_gate.py:24` fixe `ROOT` au dossier du
+script et `:79` lance `ruff`, `mypy` et `pytest` avec `cwd=ROOT`. La porte ne lit
+jamais son entrée standard : le contrat `pre-push` de git
+(`local_ref local_sha remote_ref remote_sha`, une ligne par référence) n'est pas
+consommé (`pass_filenames: false`, aucun argument). Conséquence : pousser la branche
+B depuis un dossier où B n'est pas le HEAD teste un autre arbre que celui qui part.
+
+**Fait qui motive le durcissement.** `origin/fix/uhb-spawn-test-installed` pointe sur
+`fadc9ff`, un commit de merge `9371757 + 34a04b5` qui contient des marqueurs de
+conflit non résolus (`tests/test_uhb_spawn.py:140` « fix/uhb-spawn-test-installed »,
+`:149` `=======`, `:154` « main »), donc un fichier qui ne compile pas — et la CI l'a
+reçu. La cause exacte du passage (porte contournée par `--no-verify`, ou porte
+exécutée dans un autre arbre) n'est **pas** établie : le durcissement ci-dessous
+ferme la seconde et rend la première visible.
+
+**Contrat proposé.** Lire `sys.stdin` ligne par ligne ; pour chaque référence :
+- ignorer une suppression (`local_sha` tout à zéro, 40 zéros) : il n'y a pas d'arbre ;
+- refuser si `local_sha != git rev-parse HEAD` du dossier testé, avec le message
+  exact « tu testes un arbre, tu pousses un autre » suivi des deux sha ;
+- refuser si l'arbre est sale (`git status --porcelain` non vide) : la porte teste le
+  dossier de travail, pas `HEAD` ;
+- une poussée peut porter plusieurs références : **toutes** doivent être `HEAD` ;
+- un tag se vérifie sur son commit cible (ou est refusé s'il ne pointe pas sur `HEAD`).
+
+**Tests à écrire d'abord, rouges aujourd'hui** (`tests/test_push_gate_ref.py`, sans
+réseau, `subprocess.run` injecté) :
+`test_refuses_when_local_sha_is_not_head`, `test_accepts_when_local_sha_is_head`,
+`test_a_deleted_branch_is_ignored`, `test_every_ref_must_be_head`,
+`test_a_dirty_tree_is_refused`, `test_the_message_names_both_shas`.
+
+**Décision à trancher.** Refuser (bon marché, une dizaine de lignes) ou tester le
+commit poussé pour de vrai (`git worktree add --detach <tmp> <local_sha>`, exécuter la
+suite là, nettoyer) : la seconde est correcte la porte fermée aux faux positifs, mais
+elle ajoute un worktree à chaque push et doit réutiliser le venv du dépôt. Le refus
+est le premier pas ; le worktree jetable est le suivant, pas le même lot.
+
+**Hors périmètre :** remplacer `pre-commit`, changer la variable `UH_PUSH_OK`, ou
+modifier la CI.
+
 ### Règles de ce lot
 
 Une branche par point, un commit par sujet, le test d'acceptation écrit **avant** le
