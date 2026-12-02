@@ -72,14 +72,34 @@ function imageGallery(payload, session) {
   for (const item of results) {
     if (!item || !item.thumb) continue;
     const figure = node("figure", "gallery-item");
+    // L'aperçu agrandi réutilise le comportement d'un artefact : nouvel onglet,
+    // noopener, et **l'URL du proxy** — jamais l'adresse tierce (G48).
+    const source = thubMedia(item.thumb, session);
+    const link = node("a", "gallery-open");
+    link.href = source;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.setAttribute("aria-label", `Ouvrir l'image en grand : ${item.title || "image"}`);
     const img = node("img", "gallery-img");
-    img.src = thubMedia(item.thumb, session);
+    img.src = source;
     img.alt = item.title || "image";
     img.loading = "lazy";
-    // Une vignette refusée (hôte hors liste, 429, format) n'est jamais une image
+    // Un cadre visible tant que les octets ne sont pas décodés, puis l'image ; une
+    // vignette refusée (hôte hors liste, 429, format) n'est jamais une image
     // cassée muette : un état visible, et la raison reste dans le texte.
-    img.addEventListener("error", () => figure.classList.add("unavailable"));
-    figure.appendChild(img);
+    figure.classList.add("loading");
+    figure.setAttribute("aria-busy", "true");
+    img.addEventListener("load", () => {
+      figure.classList.remove("loading");
+      figure.setAttribute("aria-busy", "false");
+    });
+    img.addEventListener("error", () => {
+      figure.classList.remove("loading");
+      figure.classList.add("unavailable");
+      figure.setAttribute("aria-busy", "false");
+    });
+    link.appendChild(img);
+    figure.appendChild(link);
     const caption = node("figcaption");
     caption.appendChild(node("p", "card-title", item.title || "sans titre"));
     caption.appendChild(
@@ -197,6 +217,46 @@ export function drawToolCards(container, name, content, { session = "" } = {}) {
   const payload = cardsFromToolResult(name, content);
   if (!payload) return null;
   return drawCards(container, payload, { session });
+}
+
+//: La bulle assistant qui précède une carte d'outil, ou null. Les cartes d'appels
+//: parallèles sont sautées : la galerie appartient au message, pas à la première
+//: carte venue.
+export function messageAnchor(card) {
+  let node = card && card.previousElementSibling;
+  while (node) {
+    const classes = node.classList;
+    if (classes && classes.contains("msg") && classes.contains("assistant")) return node;
+    if (!classes || !classes.contains("tool-card")) return null;
+    node = node.previousElementSibling;
+  }
+  return null;
+}
+
+//: Un hôte quand le tour n'a pas de bulle assistant (un message qui ne portait
+//: qu'un appel d'outil n'est pas rendu) : la galerie prend sa place dans le fil,
+//: juste avant la carte, pour que l'ordre « galerie, puis carte » tienne aussi au
+//: rechargement.
+function hostBefore(card) {
+  const host = node("div", "msg assistant media");
+  card.parentElement.insertBefore(host, card);
+  return host;
+}
+
+/** G48 : la galerie d'un résultat d'outil vit dans le message, carte repliée.
+
+    Le JSON complet reste dans la carte (la charge utile est la preuve), mais
+    l'image se lit dans le fil : c'est la différence entre un résultat consultable
+    et un résultat visible. Rien n'est dupliqué : la galerie est dessinée une fois,
+    dans la bulle assistant, jamais dans la carte.
+*/
+export function drawToolCardsInMessage(card, name, content, { session = "" } = {}) {
+  const payload = cardsFromToolResult(name, content);
+  if (!payload) return null;
+  const anchor = messageAnchor(card) || hostBefore(card);
+  const drawn = drawCards(anchor, payload, { session });
+  if (drawn) card.open = false;
+  return drawn;
 }
 
 // Une adresse YouTube dans une réponse devient une carte, une seule fois, et

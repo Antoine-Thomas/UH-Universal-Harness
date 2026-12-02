@@ -296,10 +296,13 @@ def test_without_a_tool_list_nothing_is_filtered() -> None:
 
 
 def test_a_dropped_call_is_recorded_with_its_reason_and_cleared() -> None:
-    """The operator must be able to see what the boundary removed, not just trust it."""
-    from uh.providers import take_drops  # noqa: PLC0415 - a local import keeps the module surface small
+    """The operator must be able to see what the boundary removed, not just trust it.
 
-    take_drops()  # whatever a previous test left
+    The record is scoped to one request (``collect_drops``): outside a collector a
+    drop is discarded, and a second collector starts empty.
+    """
+    from uh.providers import collect_drops  # noqa: PLC0415 - a local import keeps the module surface small
+
     ghost = {
         "role": "assistant",
         "content": "",
@@ -311,11 +314,21 @@ def test_a_dropped_call_is_recorded_with_its_reason_and_cleared() -> None:
             }
         ],
     }
-    request_messages(
-        [ghost], wire="openai", tools=[{"type": "function", "function": {"name": "execute_code"}}]
-    )
+    with collect_drops() as drops:
+        request_messages(
+            [ghost],
+            wire="openai",
+            tools=[{"type": "function", "function": {"name": "execute_code"}}],
+        )
 
-    assert take_drops() == [
+    assert drops == [
         {"tool": "mcp__positron__execute_code", "reason": "outil non déclaré dans request.tools"}
     ]
-    assert take_drops() == [], "the queue is drained, so a turn reports it once"
+    with collect_drops() as again:
+        request_messages(
+            [ghost],
+            wire="openai",
+            tools=[{"type": "function", "function": {"name": "execute_code"}}],
+        )
+    assert again == drops, "each request records its own, never a leftover"
+    assert drops is not again, "two collectors never share one buffer"

@@ -3342,7 +3342,16 @@ def create_app(
         )
         if entry is None:
             raise HTTPException(status_code=404, detail=f"unknown skill: {name}")
-        full = uh_skills.read_skill(str(entry["name"])) or {}
+        if entry.get("unreadable"):
+            raise HTTPException(
+                status_code=422, detail=f"{entry['name']}.md : {entry['unreadable']}"
+            )
+        try:
+            full = uh_skills.read_skill(str(entry["name"])) or {}
+        except uh_skills.SkillError as exc:
+            # The file can become unreadable between the listing and the read
+            # (another editor saving it): a typed 422, never a 500.
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {
             "name": entry["name"],
             "title": entry.get("title") or "",

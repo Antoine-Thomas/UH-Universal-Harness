@@ -374,17 +374,39 @@ def test_a_dropped_call_is_announced_in_the_conversation(tmp_path: Path) -> None
 
     The boundary removes a replayed call to a tool the request no longer declares
     (a strict gateway refuses the whole request otherwise). The turn says it once,
-    in one line, naming the tool - the same channel as the other notices.
+    in one line, naming the tool - the same channel as the other notices - and the
+    notice belongs to that request only (isolated 02/12).
     """
-    from uh.providers import record_drop, take_drops
+    from uh.providers import request_messages
 
-    take_drops()
-    record_drop("mcp__positron__execute_code", "outil non déclaré dans request.tools")
+    class WireProvider(ScriptedProvider):
+        """Ce que fait un vrai fournisseur : construire le corps, puis répondre."""
+
+        def chat(self, messages: list[dict], tools: list[dict]) -> dict:
+            request_messages(messages, tools=tools)
+            return super().chat(messages, tools)
+
+    gone = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "call_gone",
+                "type": "function",
+                "function": {"name": "mcp__positron__execute_code", "arguments": "{}"},
+            }
+        ],
+    }
+    replayed = [
+        {"role": "user", "content": "dessine"},
+        gone,
+        {"role": "tool", "tool_call_id": "call_gone", "content": "ok"},
+    ]
     notices: list[str] = []
 
     run_turn(
-        [{"role": "user", "content": "dessine"}],
-        ScriptedProvider([final("ok")]),
+        replayed,
+        WireProvider([final("ok")]),
         {"file": FileToolset(workspace=tmp_path)},
         on_notice=notices.append,
     )
@@ -392,4 +414,12 @@ def test_a_dropped_call_is_announced_in_the_conversation(tmp_path: Path) -> None
     said = "\n".join(notices)
     assert "mcp__positron__execute_code" in said
     assert "retiré de l'historique" in said
-    assert take_drops() == [], "reported once, not on every following turn"
+
+    later: list[str] = []
+    run_turn(
+        [{"role": "user", "content": "encore"}],
+        WireProvider([final("ok")]),
+        {"file": FileToolset(workspace=tmp_path)},
+        on_notice=later.append,
+    )
+    assert later == [], "reported once, not on every following turn"
