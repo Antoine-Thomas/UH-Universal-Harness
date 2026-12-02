@@ -33,6 +33,9 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 MAX_TITLE = 120
 MAX_DESCRIPTION = 240
 MAX_INSTRUCTIONS = 20_000
+#: Longest file read at all: a Skill is prose, and a truncated 500 MB read is a
+#: way to freeze the panel. Checked on ``stat()`` before any decoding happens.
+MAX_SKILL_BYTES = 1 << 20
 #: Shipped skills, next to this module.
 NATIVE_ROOT = Path(__file__).resolve().parent / "skills_native"
 
@@ -121,18 +124,25 @@ def parse(text: str, fallback_name: str = "") -> Dict[str, str]:
 
 
 def _entry(path: Path, origin: str) -> Optional[Dict[str, Any]]:
+    """One listing row, or ``None`` when the file cannot even be stat'ed.
+
+    A Skill is a file the operator can edit with anything, including an editor
+    that writes latin-1 or a sync client that leaves a half-written file: one
+    bad byte must never empty the panel. ``UnicodeDecodeError`` is a
+    ``ValueError``, not an ``OSError`` - it used to escape this function and take
+    ``/api/skills`` down (measured 01/12). The row stays, marked ``unreadable``
+    with the reason, so the interface can say which file to fix.
+    """
     try:
-        text = path.read_text(encoding="utf-8")
         stat = path.stat()
     except OSError:
         return None
-    parsed = parse(text, fallback_name=path.stem)
-    return {
+    common: Dict[str, Any] = {
         "name": path.stem,
-        "title": parsed["title"],
-        "description": parsed["description"],
-        "capabilities": parse_capabilities(text),
-        "instructions_chars": len(parsed["instructions"]),
+        "title": path.stem,
+        "description": "",
+        "capabilities": [],
+        "instructions_chars": 0,
         "origin": origin,
         "native": origin == "native",
         "path": str(path),
@@ -140,6 +150,24 @@ def _entry(path: Path, origin: str) -> Optional[Dict[str, Any]]:
         "modified": datetime.fromtimestamp(stat.st_mtime)
         .astimezone()
         .isoformat(timespec="seconds"),
+    }
+    if stat.st_size > MAX_SKILL_BYTES:
+        return {**common, "unreadable": f"trop volumineux ({stat.st_size} octets)"}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return {**common, "unreadable": "UTF-8 invalide"}
+    except OSError:
+        return None
+    text = text.lstrip("\ufeff")
+    parsed = parse(text, fallback_name=path.stem)
+    return {
+        **common,
+        "title": parsed["title"],
+        "description": parsed["description"],
+        "capabilities": parse_capabilities(text),
+        "instructions_chars": len(parsed["instructions"]),
+        "unreadable": "",
     }
 
 
@@ -173,9 +201,18 @@ def read_skill(name: str, home: Optional[Path] = None) -> Optional[Dict[str, Any
         if not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
+            stat = path.stat()
         except OSError:
             return None
+        if stat.st_size > MAX_SKILL_BYTES:
+            raise SkillError(f"{stem}.md est trop volumineux ({stat.st_size} octets)")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise SkillError(f"{stem}.md n'est pas de l'UTF-8 valide") from exc
+        except OSError:
+            return None
+        text = text.lstrip("\ufeff")
         parsed = parse(text, fallback_name=stem)
         return {
             "name": stem,

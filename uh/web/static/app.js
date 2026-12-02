@@ -4982,22 +4982,36 @@ function skillRow(skill) {
   const text = el("span", "skill-text");
   text.appendChild(el("span", "skill-name", String(skill.title || skill.name || "sans nom")));
   if (skill.description) text.appendChild(el("span", "skill-desc", String(skill.description)));
+  // Un fichier illisible reste visible : le panneau dit lequel corriger, au lieu
+  // de disparaître derrière un 500 (mesure du 01/12, A-1).
+  const broken = Boolean(skill.unreadable);
+  if (broken) {
+    text.appendChild(el("span", "skill-desc skill-warn", String(skill.unreadable)));
+  }
   row.appendChild(text);
   row.appendChild(el("span", "skill-origin", skill.origin === "native" ? "fourni" : "perso"));
   const actions = el("span", "skill-actions-row");
   const edit = el("button", "ghost skill-action", skill.origin === "native" ? "" : "Modifier");
   if (skill.origin !== "native") {
     edit.type = "button";
+    if (broken) {
+      edit.disabled = true;
+      edit.title = "fichier illisible : corrige-le dans ton éditeur";
+    }
     edit.addEventListener("click", (event) => {
       event.preventDefault();
+      if (broken) return;
       openSkillEditor(skill).catch((error) => skillError(error.message));
     });
     actions.appendChild(edit);
   }
   const dup = el("button", "ghost skill-action", "Dupliquer");
   dup.type = "button";
+  dup.disabled = broken;
+  if (broken) dup.title = "fichier illisible : rien à copier";
   dup.addEventListener("click", (event) => {
     event.preventDefault();
+    if (broken) return;
     duplicateSkill(skill).catch((error) => skillError(error.message));
   });
   actions.appendChild(dup);

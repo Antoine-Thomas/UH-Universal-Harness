@@ -535,7 +535,7 @@ def run_turn(
     if max_iterations < 1:
         raise ValueError("max_iterations must be >= 1")
 
-    from .providers import take_drops
+    from .providers import collect_drops
 
     history: List[dict] = [
         dict(message) if isinstance(message, dict) else message for message in messages
@@ -564,13 +564,17 @@ def run_turn(
 
     for _iteration in range(1, total_iterations + 1):  # the count is only for the error
         outgoing = context.prepare(history) if context is not None else history
-        response = _chat(provider, _with_images(outgoing, images), definitions, on_token)
+        # The drops belong to THIS request: the buffer is opened around the call and
+        # dies with it, so an earlier request (or another session's thread) can
+        # never be reported here (measured 01/12).
+        with collect_drops() as drops:
+            response = _chat(provider, _with_images(outgoing, images), definitions, on_token)
         # The boundary may have removed a call to a tool this request does not
         # declare (a strict gateway refuses the whole request otherwise). That is a
         # fact about the conversation, so it is said once, plainly, instead of
         # disappearing into a log nobody reads.
         if on_notice is not None:
-            for dropped in take_drops():
+            for dropped in drops:
                 on_notice(
                     f"appel d'outil retiré de l'historique : `{dropped['tool']}` "
                     f"({dropped['reason']}) — l'outil n'est plus proposé dans cette requête"

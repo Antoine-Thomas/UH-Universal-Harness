@@ -21,7 +21,9 @@ import re
 import time
 import uuid
 from abc import ABC, abstractmethod
-from typing import Callable, Dict, List, Optional, TypeVar
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Callable, Dict, Iterator, List, Optional, TypeVar
 
 
 class ProviderError(RuntimeError):
@@ -277,20 +279,40 @@ def _append_note(cleaned: List[dict], name: str, content: object) -> None:
     cleaned.append({"role": "assistant", "content": note})
 
 
-#: A call dropped on the wire, kept only until the turn reports it.
-_DROPS: List[dict] = []
+#: A call dropped on the wire, kept only until the request that produced it
+#: reports it. A ``ContextVar``, not a module list: the web app runs each turn in
+#: its own thread (``app.py`` ``uh-chat-<session>``), and two concurrent sessions
+#: must never read each other's drops (measured 01/12: a notice about an earlier
+#: request was announced by the next turn, and a turn without ``on_notice`` left
+#: the list growing for whoever came after).
+_DROPS: ContextVar[Optional[List[dict]]] = ContextVar("uh_drops", default=None)
 
 
 def record_drop(tool: str, reason: str) -> None:
-    """Remember that a replayed call was dropped, so the turn can say it aloud."""
-    _DROPS.append({"tool": tool, "reason": reason})
+    """Remember that a replayed call was dropped, inside the current collector.
+
+    Outside a collector the drop is **discarded**: a body built outside a turn
+    (router, a probe, a test) has no request to report it to, and keeping it
+    would hand it to an unrelated turn.
+    """
+    buffer = _DROPS.get()
+    if buffer is not None:
+        buffer.append({"tool": tool, "reason": reason})
 
 
-def take_drops() -> List[dict]:
-    """Every drop recorded since the last call, then clear the list."""
-    drops = list(_DROPS)
-    _DROPS.clear()
-    return drops
+@contextmanager
+def collect_drops() -> Iterator[List[dict]]:
+    """The drops of exactly one request, alive for the duration of the block.
+
+    The buffer dies with the ``with``, so a turn that has no ``on_notice``
+    callback still leaves nothing behind.
+    """
+    buffer: List[dict] = []
+    token = _DROPS.set(buffer)
+    try:
+        yield buffer
+    finally:
+        _DROPS.reset(token)
 
 
 def _declared_tool_names(tools: Optional[List[dict]]) -> Optional[set]:
