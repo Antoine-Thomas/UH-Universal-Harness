@@ -3320,3 +3320,79 @@ correctif et rouge sur `main` ; aucune fusion sur un job `cancelled` ; un point 
 ne peut pas montrer son test rouge reste `À VÉRIFIER`, pas `DONE`. La documentation
 publique est en anglais, la conversation en français. Aucune ligne de ce lot ne
 touche `docs/VALIDATION_MATRIX.md` avant d'avoir une preuve datée.
+
+## Jalon 7 — refonte consolidée du produit (G26-G53)
+
+Ouvert le 02/12/2026, après l'audit fonctionnel G26. Ce jalon ne rouvre aucun lot
+clos : il décrit la suite validée par l'opérateur, avec un **propriétaire unique**
+par lot. L'autre dépôt n'y intervient que comme consommateur ou dépendance.
+Aucun dépôt nommé « UHD » n'existe ni ne doit être créé.
+
+Statuts employés, et eux seuls :
+
+- **TERMINÉ + VÉRIFIÉ** — code intégré et preuve exécutée ;
+- **À FUSIONNER** — code écrit et testé, branche non poussée ;
+- **À DÉVELOPPER** — lot ouvert, rien d'écrit ;
+- **BLOQUÉ** — attend une décision de l'opérateur ;
+- **DÉPENDANT** — attend un autre lot.
+
+### Correctifs P1 issus de l'audit (avant G46-G47)
+
+| Correctif | Contenu | Propriétaire | Statut | Preuve |
+| --- | --- | --- | --- | --- |
+| **A-1** | Un Skill non UTF-8, un BOM ou un fichier au-delà de 1 Mio ne fait plus tomber `/api/skills` : l'entrée reste listée avec sa raison (`unreadable`), `read_skill` lève `SkillError` (route 422) | UH | **POUSSÉ** — `40e53b1` sur `fix/p1-skills-and-drops`, PR #111 | `tests/test_skills_unreadable.py` (7), `test_skills*` (78) ; rouge avant : `UnicodeDecodeError` depuis `skills.py:128` |
+| **A-2** | Les notices d'appel retiré sont liées à la requête (`ContextVar` + `collect_drops`), plus jamais héritées par un tour suivant ni par une autre session | UH | **POUSSÉ** — `40e53b1` sur `fix/p1-skills-and-drops`, PR #111 | `tests/test_drop_isolation.py` (4, dont 2 threads) ; le test révélateur `test_a_code_block_…` passe après `test_tool_calls_payload.py` |
+
+### Lots
+
+| Lot | Objet | Propriétaire | Dépend de | Statut | Critère d'acceptation |
+| --- | --- | --- | --- | --- | --- |
+| **G26** | Audit fonctionnel complet (matrice bouton→gestionnaire→route→service→permission→résultat→test) | UH | — | **TERMINÉ + VÉRIFIÉ** | `docs/audits/full-functional-reverse-engineering.md` + 3 matrices CSV ; 0 bouton mort, 2 P1 reproduits |
+| **G27** | P0-6 : whitelist par mode, refus 403 typés, corrélation `tool_call_id`, refus multiples | UHB | G26 | À DÉVELOPPER | tests de refus (parallèle, multiple, boucle), preuve que UH ne décide pas |
+| **G28** | `describe_tools` : registre, schémas, catégories, API, panneau « Outils » | UHB (API) ; panneau = lot UH séparé | G27 | À DÉVELOPPER | un outil décrit = un outil exécutable ; panneau sans copie du catalogue |
+| **G29** | `tool_discovery_engine` : intention → classement → `request.tools`, abstention | UHB | G28 | À DÉVELOPPER | jamais tous les outils ; score explicable ; abstention testée |
+| **G30** | Apprentissage contrôlé (stats, scoring versionné, rollback) | UHB | G29 | À DÉVELOPPER | permissions jamais apprises ; jeu de référence + comparaison avant/après |
+| **G31** | Couche média UHB (`providers/jobs/artifacts/models/workflows`, `job_id` persisté) | UHB | G27 | À DÉVELOPPER | contrat `ImageGenerationProvider` respecté par 2 moteurs |
+| **G32** | ComfyUI (system_stats, object_info, prompt API, WS, queue, interrupt) | UHB | G31 | À DÉVELOPPER | génération PNG réelle, annulation, récupération après F5 |
+| **G33** | Forge (adaptateur secondaire, API de la version installée) | UHB | G31 | À DÉVELOPPER | `--api` détecté, pas supposé ; même contrat que G32 |
+| **G34** | Artefacts unifiés (id, checksum, MIME réel, URL contrôlée) | UHB | G31 | À DÉVELOPPER | MIME décidé par les octets ; persistance après redémarrage |
+| **G35** | Atelier IA UH (onglets, réglages avancés masqués, historique) | UH | G32, G34 | À DÉVELOPPER | e2e : une génération par onglet, aucun bouton sans action |
+| **G36** | GenImagePro Prompts (5 outils texte, sans compte) | UHB | G27 | À DÉVELOPPER | `build_prompt` appelé réellement, connecteur distinct du générateur |
+| **G37** | GenImagePro Generation (16 outils, crédits, auth officielle) | UHB | G36 | À DÉVELOPPER | découverte des outils, crédits visibles, révocation effective |
+| **G38** | UX Connexions MCP (4 boutons distincts, 5 états, test réel, découverte) | UH | G36, G37 | À DÉVELOPPER | jamais « CONNECTÉ » si le test fonctionnel échoue |
+| **G39** | Catalogue modèles/LoRA (Civitai, HF, licence, SHA-256, compatibilité) | UHB | G34 | À DÉVELOPPER | fiche complète ; safetensors privilégié ; pickle signalé non fiable |
+| **G40** | Téléchargement atomique (reprise, annulation, plafonds, domaine limité) | UHB | G39 | À DÉVELOPPER | aucune extraction hors racine ; SHA-256 vérifié |
+| **G41** | Abstraction `VideoGenerationProvider` (job, frames, fps, artefacts) | UHB | G31 | À DÉVELOPPER | un job vidéo survit à un redémarrage |
+| **G42** | AnimateDiff / img2vid / storyboard / export MP4-GIF-PNG | UHB | G41, G32 | À DÉVELOPPER | nombre de frames et fps vérifiés, cohérence non promise |
+| **G43** | Monorepo produit (3 modes d'installation, détection des composants existants) | **dépôt produit** (n'existe pas encore) | G26 | BLOQUÉ | l'opérateur crée le dépôt ; UH et UHB y entrent comme dépendances versionnées |
+| **G44** | Distribution Windows/Linux (manifeste, rollback, désinstallation sans perte) | dépôt produit | G43 | DÉPENDANT | installation propre sur une machine vierge |
+| **G45** | Déploiement serveur (systemd, TLS, proxy, quotas, users, supervision GPU) | dépôt produit | G43, G44 | DÉPENDANT | service supervisé, sauvegarde/restauration prouvées |
+
+### Les huit retours terrain (explicites, numérotés)
+
+| Lot | Objet | Propriétaire | Statut | Critère d'acceptation |
+| --- | --- | --- | --- | --- |
+| **G46** | Notice de génération : garde anti-contamination, aucun exemple imposé, émission **après** le tour et seulement si aucune image n'a été produite | UH | **POUSSÉ** — `40e53b1`, PR #111 | 4 tests ; la notice n'est jamais envoyée au modèle |
+| **G47** | `execute_code` : statut réel (`ok`/`exit_code`), code affiché décodé, sortie structurée, « aucun fichier produit » | UH | **POUSSÉ** — `43dcfb8`, PR #111 | 7 tests node + 1 e2e ; une carte d'échec n'est jamais « ✓ terminé ». Rejoué avec G48 sur le même arbre (26 tests ciblés, suite complète 2614 passed) |
+| **G48** | Images dans le message : galerie rendue par UH depuis `images[]`, licence + auteur + source, JSON replié, contexte compact | UH | **POUSSÉ** — `687423c`, PR #111 (G34 reste requis pour la version complète) | 10 e2e Chromium (4/1/0 images, vignette refusée, provenance absente, ordre, F5) ; suite complète 2614 passed ; réglé avec G47 |
+| **G49** | Dessin : quatre voies comparées (stylisation locale, Cloudflare, diffusion locale, ne pas dessiner) | UHB | décision de l'opérateur | **BLOQUÉ** — aucune voie choisie ; `docs/DESSIN_OPTIONS.md` |
+| **G50** | Rêves : aperçu « ce que UH ferait » → approbation → trace, carte de décision partagée avec G47 | UH | G47 | À DÉVELOPPER |
+| **G51** | Voix : installation isolée (hors interpréteur global), une ligne d'état, progression + annulation, VRAM mesurée | UH | — | À DÉVELOPPER |
+| **G52** | Performance : un seul rendu par chargement, clic→premier rendu mesuré, contexte compact | UH | G48 | À DÉVELOPPER |
+| **G53** | Interface : textes (« Clé API » → « Fournisseurs »), cohérence, contrastes, formulaires MCP repliés | UH | décision tu/vous | DÉPENDANT (décision éditoriale) |
+
+### Décision d'architecture en attente (hors GO)
+
+**C-2 — mode inconnu.** Aujourd'hui, si UHB ne répond pas, `mode=""` et
+`is_read_only("")` est faux : les outils d'écriture **locaux** (`write_file`,
+`patch`, `terminal`) sont offerts et exécutables. L'opérateur a confirmé
+l'orientation **fail-closed** ; la proposition et ses tests sont dans
+`docs/audits/propositions/C-2-mode-inconnu-fail-closed.md`, **rien n'est modifié**
+avant son accord.
+
+### Règles de ce jalon
+
+Un test rouge avant chaque correctif, un propriétaire par lot, aucune fusion
+distante sans accord, aucun push depuis l'agent. Un lot ne passe à
+**TERMINÉ + VÉRIFIÉ** que si son parcours réel est exercé (endpoint, `speak()`,
+`app.js`, e2e) et qu'il échoue sans le correctif.
