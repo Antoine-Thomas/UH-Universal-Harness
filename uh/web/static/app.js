@@ -2,7 +2,7 @@
 // Served under a strict CSP: no inline script, no inline style, no eval.
 
 import { renderMarkdown } from "./markdown.js";
-import { drawCards, drawToolCards, maybeVideoCard } from "./cards.js";
+import { drawCards, drawToolCardsInMessage, maybeVideoCard } from "./cards.js";
 import { linkCards } from "./links.js";
 import { createAudio } from "./audio.js";
 import { createDecisionView } from "./decision.js";
@@ -520,7 +520,7 @@ function decorateError(box, raw, info) {
 const TOOL_STATE_TEXT = { loading: "en cours…", success: "✓ terminé", failed: "✕ échoué", refused: "✕ refusé", error: "⚠ erreur" };
 const TOOL_SLOW_MS = 3000;
 
-function setToolState(card, toolState, raw) {
+function setToolState(card, toolState) {
   card.dataset.state = toolState;
   card.setAttribute("aria-busy", String(toolState === "loading"));
   const label = card.querySelector(".state");
@@ -1031,19 +1031,17 @@ function fillToolCard(card, content) {
   const view = toolResultView(content, card._args);
   const pre = card.querySelector("pre");
   if (pre) pre.textContent = view.body;
-  setToolState(card, view.state, content);
+  setToolState(card, view.state);
   const label = card.querySelector(".state");
   if (label && view.label) label.textContent = view.label;
   renderArtifacts(card, content);
-  // Un résultat de recherche se lit, il ne se déchiffre pas : la carte texte
-  // reste (la charge utile est la preuve), les cartes se dessinent au-dessus.
-  const drawn = drawToolCards(card, card.dataset.tool || "", content, {
+  // G48 : un résultat de recherche se lit dans le message, pas dans la carte. La
+  // galerie (ou les cartes de liens) va dans la bulle assistant ; la carte garde
+  // le JSON complet, replié — la charge utile reste la preuve, mais l'image est
+  // visible sans ouvrir le JSON.
+  drawToolCardsInMessage(card, card.dataset.tool || "", content, {
     session: state.sessionId,
   });
-  if (drawn) {
-    card.insertBefore(drawn, card.querySelector("pre"));
-    card.open = true;
-  }
 }
 
 function renderHistory(messages) {
