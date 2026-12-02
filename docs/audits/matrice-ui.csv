@@ -1,0 +1,203 @@
+tag,id,class,type,label,interactif,handlers,note,reference_js,tests
+div,splash,splash,,,conteneur,,,oui,tests/e2e/test_p5_ui_point2.py; tests/test_web_intent_images.py; tests/test_web_layout.py
+div,layout,layout,,,conteneur,,,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_p5_ui_polish.py; tests/test_web_css.py; tests/test_web_layout.py
+aside,sidebar,sidebar,,,conteneur,,,oui,tests/test_web.py; tests/test_web_css.py; tests/test_web_layout.py
+button,new-session,icon-button,,+,oui,app.js:click:wireComposer,,oui,tests/e2e/test_p5_ui_point2.py; tests/e2e/test_turn_badges.py
+input,search,search,search,,oui,app.js:input:wireSearch,,oui,tests/e2e/conftest.py; tests/e2e/repro/two_instances.py; tests/e2e/test_aesthetics_panel.py; tests/e2e/test_media_cards.py
+button,new-folder,ghost-button,,+ Dossier,oui,app.js:click:wireComposer,,oui,
+span,folder-hint,panel-hint,,,conteneur,,,oui,
+ul,session-list,session-list,,,conteneur,,,oui,
+div,search-results,search-results,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,
+span,status-provider,,,,conteneur,,,oui,
+span,install-badge,install-badge,,,conteneur,app.js:click:boot (alias badge),,oui,tests/test_ui_lifecycle.py
+button,providers-open,icon-button,,⚙,oui,app.js:click:wireProviders,,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_decision_authority.py; tests/e2e/test_extensions_panel.py; tests/e2e/test_files_panel.py
+button,theme-toggle,icon-button,,◐,oui,app.js:click:wireComposer,,oui,
+div,splitter-left,splitter,,,conteneur,,,non,
+button,menu-toggle,icon-button,,☰,oui,app.js:click:wireComposer,,oui,
+button,sidebar-toggle,icon-button,,«,oui,app.js:click:wireLayout | app.js:click:wireModelToggle (alias toggle) | app.js:click:renderLlmRows (alias toggle) | app.js:click:extensionRow (alias toggle) | app.js:click:renderTasks (alias toggle),,oui,
+div,session-title,title,,,conteneur,,,oui,
+button,mode-badge,mode-badge,button,,oui,app.js:click:boot (alias badge) | app.js:click:boot (alias badge) | app.js:click:boot (alias badge) | app.js:click:boot (alias badge),,oui,tests/e2e/test_uhb_state_badge.py; tests/test_web_layout.py
+span,mode-badge-label,,,,conteneur,,,oui,
+select,model-select,model-select,,,oui,app.js:onchange:loadModels (alias select) | app.js:change:presetCard (alias select) | app.js:change:renderLlmRows (alias select) | app.js:change:mountCloud (alias select) | app.js:change:voicePrivacyBlock (alias select) | app.js:change:renderVoicePanel (alias select) | app.js:onchange:loadModels (alias select) | app.js:change:presetCard (alias select) | app.js:change:renderLlmRows (alias select) | app.js:change:mountCloud (alias select) | app.js:change:voicePrivacyBlock (alias select) | app.js:change:renderVoicePanel (alias select),,oui,tests/e2e/test_fake_provider_smoke.py; tests/e2e/test_link_card_real_turn.py
+button,model-advanced,ghost model-advanced,,Avancé,oui,app.js:click:wireModelToggle (alias toggle) | app.js:click:renderLlmRows (alias toggle) | app.js:click:extensionRow (alias toggle) | app.js:click:renderTasks (alias toggle) | app.js:click:wireModelToggle (alias toggle) | app.js:click:renderLlmRows (alias toggle) | app.js:click:extensionRow (alias toggle) | app.js:click:renderTasks (alias toggle),,oui,
+select,role-select,role-select,,,oui,app.js:change:wireRole | app.js:onchange:loadModels (alias select) | app.js:change:presetCard (alias select) | app.js:change:renderLlmRows (alias select) | app.js:change:mountCloud (alias select) | app.js:change:voicePrivacyBlock (alias select) | app.js:change:renderVoicePanel (alias select),,oui,tests/e2e/test_p3_14_role.py
+span,model-note,model-note,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_p3_14_role.py; tests/test_web_layout.py; tests/test_web_ux.py
+button,view-stale,ghost view-stale,button,Actualiser la vue,oui,app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button) | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button),,oui,tests/e2e/test_p1_12_transcript_notice.py; tests/test_transcript_notice.py; tests/test_web_layout.py
+div,gauge-fill,gauge-fill,,,conteneur,,,oui,
+span,gauge-label,,,,conteneur,,,oui,
+button,panel-toggle,icon-button,,⚙,oui,app.js:click:wireComposer,,oui,tests/test_web_layout.py
+button,data-open,ghost data-open,,Données,oui,app.js:click:wireProviders,,oui,tests/test_web_layout.py
+button,stop,stop,,Arrêter,oui,app.js:click:wireComposer,,oui,tests/e2e/conftest.py; tests/e2e/fake_openai.py; tests/e2e/test_p3_16_tasks_extensions_ui.py; tests/e2e/test_p5_ui_point2.py
+div,remote-banner,warning remote,,,conteneur,,,oui,tests/test_web_layout.py
+div,app-banner,warning app-banner,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box) | app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/test_ui_lifecycle.py
+div,setup-banner,setup-banner,,,conteneur,,,oui,tests/test_web_ux.py
+div,terminal-warning,warning,,,conteneur,,,oui,tests/test_web_layout.py
+div,version-warning,warning,,,conteneur,,,oui,tests/e2e/test_ux_invariants.py; tests/test_web_layout.py
+section,messages,messages,,,conteneur,app.js:dragover:wireAttachments (alias zone) | app.js:dragenter:wireAttachments (alias zone) | app.js:dragleave:wireAttachments (alias zone) | app.js:drop:wireAttachments (alias zone),,oui,tests/e2e/conftest.py; tests/e2e/test_audio_fallback_sentence.py; tests/e2e/test_link_card_activation.py; tests/e2e/test_link_card_theme.py
+div,command-chips,command-chips,,,conteneur,app.js:click:wireSearch (alias row) | app.js:click:memoryNoteList (alias row) | app.js:click:loadLocalPanel (alias row),,oui,
+div,skill-badge,skill-badge,,,conteneur,app.js:click:boot (alias badge),,oui,tests/test_web_layout.py
+div,llm-badge,skill-badge llm-badge,,,conteneur,app.js:click:boot (alias badge),,oui,tests/test_web_layout.py
+div,attachments,attachments,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_files_panel.py; tests/test_attachments.py; tests/test_import_block.py; tests/test_media_pipeline.py
+p,mic-status,mic-status,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_p5_ui_point2.py
+div,mic-bar,mic-bar,,,conteneur,,,oui,tests/e2e/test_p5_ui_point2.py
+span,mic-clock,mic-clock,,,conteneur,,,oui,
+button,mic-stop,mic-stop,button,Arrêter,oui,app.js:click:wireMic (alias stop),,oui,tests/e2e/test_p5_ui_point2.py
+form,composer,composer,,,conteneur,app.js:submit:wireComposer,,oui,tests/e2e/conftest.py; tests/e2e/test_aesthetics_panel.py; tests/e2e/test_p1_12_transcript_notice.py; tests/e2e/test_single_instance.py
+button,attach,icon-button,button,+,oui,app.js:click:wireAttachments | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button),,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_attach_modal.py; tests/e2e/test_files_panel.py; tests/e2e/test_import_ui.py
+div,plus-backdrop,plus-backdrop,,,conteneur,app.js:click:wireAttachments | app.js:click:top-level (alias backdrop) | app.js:click:openHelpModal (alias backdrop) | app.js:click:openSkillModal (alias backdrop) | app.js:click:mcpConnectModal (alias backdrop) | app.js:click:openDiffModal (alias backdrop),,oui,tests/e2e/test_attach_modal.py
+div,plus-menu,plus-menu,,,conteneur,,,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_attach_modal.py
+strong,plus-title,,,,conteneur,,,non,
+button,plus-close,plus-close,button,×,oui,app.js:click:wireAttachments,,oui,tests/e2e/test_attach_modal.py
+div,plus-filters,plus-filters,,,conteneur,,,non,
+p,plus-empty,plus-empty,,,conteneur,,,oui,tests/e2e/test_attach_modal.py
+button,plus-import,plus-import,button,Importer depuis l'ordinateur,oui,app.js:click:wireAttachments,,oui,
+button,plus-dictate,plus-item plus-dictate-row,button,🎙 Dicter le message,oui,app.js:click:wireAttachments (alias dictate),,oui,
+p,media-warning,media-warning,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/test_wiring_audit.py
+button,mic,icon-button,button,,oui,app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button) | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button) | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button) | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button),,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_audio_fallback_sentence.py; tests/e2e/test_p5_ui_point2.py; tests/test_dream_daemon.py
+button,skill-open,skill-open,button,⚑,oui,app.js:click:wireComposer,,oui,tests/test_web_layout.py
+button,llm-open,skill-open,button,🎚,oui,app.js:click:wireComposer,,oui,tests/test_web_layout.py
+input,files,visually-hidden,file,,oui,app.js:change:wireAttachments,,oui,tests/_static_source.py; tests/conftest.py; tests/e2e/test_attach_modal.py; tests/e2e/test_files_panel.py
+textarea,input,,,,oui,app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input) | app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input) | app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input) | app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input) | app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input) | app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input) | app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input),,oui,tests/e2e/conftest.py; tests/e2e/test_aesthetics_panel.py; tests/e2e/test_attach_modal.py; tests/e2e/test_decision_authority.py
+button,send,,submit,Envoyer,oui,,submit de formulaire,oui,tests/e2e/fake_openai.py; tests/e2e/test_aesthetics_panel.py; tests/e2e/test_single_instance.py; tests/e2e/test_voice_browser.py
+div,splitter-right,splitter,,,conteneur,,,non,tests/test_web_layout.py
+aside,providers-panel,rightbar,,,conteneur,,,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_decision_authority.py; tests/e2e/test_extensions_panel.py; tests/e2e/test_files_panel.py
+header,panel-head,panel-head,,,conteneur,app.js:dragover:wireFolderDrop (alias head) | app.js:dragleave:wireFolderDrop (alias head) | app.js:drop:wireFolderDrop (alias head) | app.js:pointerdown:wireDock (alias head) | app.js:pointermove:wireDock (alias head) | app.js:pointerup:wireDock (alias head) | app.js:pointerdown:wirePaneDrag (alias head) | app.js:pointermove:wirePaneDrag (alias head) | app.js:pointerup:wirePaneDrag (alias head),,oui,
+span,providers-hint,panel-hint,,,conteneur,,,oui,tests/e2e/test_providers_panel.py
+button,pane-detach,icon-button,,⧉,oui,app.js:click:wirePanes (alias detach),,oui,tests/test_web_layout.py
+button,pane-reset,icon-button,,⟲,oui,app.js:click:wirePanes (alias reset),,oui,tests/test_web_layout.py
+button,panel-float,icon-button,,⧉,oui,app.js:click:wireDock,,oui,tests/test_web_layout.py
+button,panel-dock,icon-button,,⇲,oui,app.js:click:wireDock,,oui,tests/test_web_layout.py
+button,help-open,icon-button,,?,oui,app.js:click:wireProviders,,oui,
+button,quit-uh,icon-button quit-button,,⏻,oui,app.js:click:wireProviders,,oui,tests/e2e/test_p5_ui_polish.py
+button,providers-close,icon-button,,×,oui,app.js:click:wireProviders,,oui,
+nav,panel-groups,panel-tabs,,,conteneur,,,non,tests/e2e/test_panel_groups.py
+button,group-projects,panel-tab,,Projets,oui,,,non,tests/e2e/test_files_panel.py; tests/e2e/test_git_panel.py; tests/e2e/test_panel_groups.py; tests/test_web_ux.py
+button,group-decision,panel-tab,,Décision,oui,,,non,tests/e2e/test_decision_authority.py; tests/test_web_ux.py
+button,group-tools,panel-tab,,Outils &amp; Connexions,oui,,,non,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_extensions_panel.py; tests/e2e/test_infra_panel.py; tests/e2e/test_p3_16_tasks_extensions_ui.py
+button,group-brain,panel-tab,,Cerveau &amp; Mémoire,oui,,,non,tests/e2e/test_panel_groups.py; tests/test_web_ux.py
+button,group-models,panel-tab,,Modèles &amp; Fournisseurs,oui,,,non,tests/e2e/test_machine_panel.py; tests/e2e/test_machine_pull_follow.py; tests/e2e/test_p5_ui_voice.py; tests/e2e/test_panel_groups.py
+div,panel-pool,,,,conteneur,,,oui,tests/test_web_ux.py
+button,tab-projects,panel-subtab,,Git &amp; runs,oui,app.js:click:wireProviders,,oui,tests/e2e/test_panel_groups.py
+button,tab-files,panel-subtab,,Fichiers,oui,app.js:click:wireProviders,,oui,tests/e2e/test_files_panel.py; tests/e2e/test_panel_groups.py
+button,tab-decision,panel-subtab,,Modes,oui,app.js:click:wireProviders,,oui,tests/e2e/test_decision_authority.py; tests/test_web_layout.py
+button,tab-role,panel-subtab,,Caractère,oui,app.js:click:wireProviders,,oui,
+button,tab-tools,panel-subtab,,Outils,oui,app.js:click:wireProviders,,oui,tests/test_web_layout.py
+button,tab-conn,panel-subtab,,MCP Nouveau,oui,app.js:click:wireProviders,,oui,tests/e2e/test_panel_groups.py
+span,conn-badge,tab-badge,,,conteneur,app.js:click:boot (alias badge),,oui,
+button,tab-uhb,panel-subtab,,UHB,oui,app.js:click:wireProviders,,oui,tests/e2e/test_panel_groups.py; tests/e2e/test_uhb_state_badge.py
+button,tab-infra,panel-subtab,,Infra,oui,app.js:click:wireProviders,,oui,tests/e2e/test_infra_panel.py
+button,tab-tasks,panel-subtab,,Tâches,oui,app.js:click:wireProviders,,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_p3_16_tasks_extensions_ui.py; tests/e2e/test_tasks_panel.py
+button,tab-extensions,panel-subtab,,Extensions,oui,app.js:click:wireProviders,,oui,tests/e2e/test_extensions_panel.py; tests/e2e/test_p3_16_tasks_extensions_ui.py
+button,tab-memory,panel-subtab,,Mémoire,oui,app.js:click:wireProviders,,oui,tests/e2e/test_panel_groups.py; tests/test_web_layout.py
+button,tab-telemetry,panel-subtab,,Télémétrie,oui,app.js:click:wireProviders,,oui,tests/e2e/test_panel_groups.py; tests/test_web_layout.py
+button,tab-data,panel-subtab,,Données,oui,app.js:click:wireProviders,,oui,tests/test_web_layout.py
+button,tab-keys,panel-subtab active,,Fournisseurs,oui,app.js:click:wireProviders,,oui,tests/e2e/test_keys_dom.py; tests/e2e/test_p5_ui_autofill.py; tests/e2e/test_providers_panel.py
+button,tab-models,panel-subtab,,Modèles,oui,app.js:click:wireProviders,,oui,
+button,tab-local,panel-subtab,,IA locale,oui,app.js:click:wireProviders,,oui,tests/e2e/test_panel_groups.py
+button,tab-voice,panel-subtab,,Voix,oui,app.js:click:wireProviders,,oui,tests/e2e/test_p5_ui_voice.py; tests/e2e/test_voice_browser.py
+button,tab-machine,panel-subtab,,Machine,oui,app.js:click:wireProviders,,oui,tests/e2e/test_machine_panel.py; tests/e2e/test_machine_pull_follow.py
+nav,panel-subtabs,panel-subtabs,,,conteneur,,,oui,tests/e2e/test_panel_groups.py; tests/test_web_ux.py
+div,projects-view,panel-view,,,conteneur,,,non,tests/e2e/test_panel_groups.py
+span,projects-hint,projects-hint,,,conteneur,,,oui,
+button,projects-refresh,ghost,button,Actualiser,oui,app.js:click:wireProviders,,oui,
+div,projects-list,projects-list,,,conteneur,,,oui,
+input,project-path,projects-input,text,,oui,app.js:input:providerCard (alias input) | app.js:input:renderLlmRows (alias input) | app.js:input:wireComposer (alias input) | app.js:keydown:wireComposer (alias input),,oui,
+button,project-add,ghost,button,Ajouter,oui,app.js:click:wireProviders,,oui,
+span,runs-hint,projects-hint,,,conteneur,,,oui,
+button,runs-clean,ghost,button,Nettoyer…,oui,app.js:click:wireProviders,,oui,
+div,runs-list,runs-list,,,conteneur,,,oui,
+span,git-hint,projects-hint,,,conteneur,,,oui,
+button,git-more,ghost,button,Plus,oui,app.js:click:wireProviders,,oui,
+ul,git-log,git-log,,,conteneur,,,oui,tests/e2e/test_git_panel.py
+span,git-status,projects-hint,,,conteneur,,,oui,tests/e2e/test_git_panel.py
+ul,git-changes,git-changes,,,conteneur,,,oui,tests/e2e/test_git_panel.py
+pre,git-diff,git-diff,,,conteneur,,,oui,tests/e2e/test_git_panel.py
+textarea,git-message,,,,oui,app.js:input:wireProviders,,oui,tests/e2e/test_git_panel.py
+button,git-commit,ghost-button,button,Committer,oui,app.js:click:wireProviders | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button) | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button) | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button),,oui,tests/e2e/test_git_panel.py
+span,git-commit-hint,projects-hint,,,conteneur,,,oui,tests/e2e/test_git_panel.py
+div,files-view,panel-view,,,conteneur,,,non,tests/e2e/test_panel_groups.py
+nav,files-crumbs,files-crumbs,,,conteneur,,,oui,tests/e2e/test_files_panel.py
+button,files-refresh,ghost,button,Actualiser,oui,app.js:click:wireProviders,,oui,
+div,files-hint,projects-hint,,,conteneur,,,oui,tests/e2e/test_files_panel.py
+ul,files-list,files-list,,,conteneur,,,oui,tests/e2e/test_files_panel.py
+div,files-preview,files-preview,,,conteneur,,,oui,tests/e2e/test_files_panel.py
+strong,files-preview-name,,,,conteneur,,,oui,tests/e2e/test_files_panel.py
+span,files-preview-meta,files-meta,,,conteneur,,,oui,
+button,files-attach,ghost,button,Attacher au tour,oui,app.js:click:wireProviders | app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button),,oui,tests/e2e/test_files_panel.py
+div,files-preview-body,files-preview-body,,,conteneur,,,oui,tests/e2e/test_files_panel.py
+div,tools-view,panel-view,,,conteneur,,,non,tests/test_web_layout.py
+div,tools-hint,panel-hint,,,conteneur,,,oui,
+span,skills-hint,skills-hint,,,conteneur,,,oui,tests/e2e/test_p3_15_skills_ui.py
+button,skills-refresh,ghost,button,Actualiser,oui,app.js:click:wireSkillsManager (alias refresh) | app.js:click:renderTelemetry (alias refresh),,oui,
+button,skills-enable-all,ghost,button,Tout activer,oui,app.js:click:wireSkillsManager (alias enableAll),,oui,tests/e2e/test_p3_15_skills_ui.py
+button,skills-disable-all,ghost,button,Tout désactiver,oui,app.js:click:wireSkillsManager (alias disableAll),,oui,tests/e2e/test_p3_15_skills_ui.py
+div,skills-manager,skills-manager,,,conteneur,,,oui,tests/e2e/test_p3_15_skills_editor.py; tests/e2e/test_p3_15_skills_ui.py
+button,skill-new,ghost,button,Écrire un Skill,oui,app.js:click:wireSkillsManager (alias create) | app.js:click:skillsSection (alias create),,oui,tests/e2e/test_p3_15_skills_editor.py
+input,skill-file,,file,,oui,,,non,tests/e2e/test_p3_15_skills_editor.py
+form,skill-editor,skill-editor,,,conteneur,app.js:submit:top-level (alias form) | app.js:keydown:providerCard (alias form) | app.js:submit:providerCard (alias form) | app.js:submit:customProviderForm (alias form) | app.js:submit:cloudflareCard (alias form) | app.js:submit:deepseekCard (alias form) | app.js:submit:presetCard (alias form) | app.js:submit:loadMemory (alias form) | app.js:submit:wireSkillsManager (alias form) | app.js:submit:openSkillModal (alias form) | app.js:submit:top-level (alias form) | app.js:keydown:providerCard (alias form) | app.js:submit:providerCard (alias form) | app.js:submit:customProviderForm (alias form) | app.js:submit:cloudflareCard (alias form) | app.js:submit:deepseekCard (alias form) | app.js:submit:presetCard (alias form) | app.js:submit:loadMemory (alias form) | app.js:submit:wireSkillsManager (alias form) | app.js:submit:openSkillModal (alias form),,oui,tests/e2e/test_p3_15_skills_editor.py
+strong,skill-editor-title,,,,conteneur,,,oui,
+button,skill-cancel,ghost,button,Annuler,oui,app.js:click:wireSkillsManager (alias cancel) | app.js:click:openSkillModal (alias cancel) | app.js:click:mcpConnectModal (alias cancel),,oui,
+input,skill-name,,text,,oui,app.js:click:renderGitChanges (alias name),,oui,tests/e2e/test_p3_15_skills_editor.py
+input,skill-title,,text,,oui,,,oui,tests/e2e/test_p3_15_skills_editor.py
+input,skill-description,,text,,oui,,,oui,tests/e2e/test_p3_15_skills_editor.py
+textarea,skill-instructions,,,,oui,,,oui,tests/e2e/test_p3_15_skills_editor.py
+button,skill-save,ghost-button,submit,Enregistrer,oui,app.js:click:textFeedback (alias button) | app.js:click:errorButton (alias button) | app.js:click:wireMic (alias button) | app.js:click:wireViewStale (alias button) | app.js:click:providerSaveButton (alias button) | app.js:click:omnirouteCard (alias button) | app.js:click:renderExecutionMode (alias button) | app.js:click:modeRefusalCard (alias button) | app.js:click:roleButton (alias button) | app.js:click:wireProviders (alias button) | app.js:click:toolsSection (alias button) | app.js:click:mountFix (alias button) | app.js:click:mountCloud (alias button) | app.js:click:renderProjects (alias button) | app.js:click:renderFsCrumbs (alias button) | app.js:click:renderFs (alias button) | app.js:click:renderVoicePanel (alias button),submit de formulaire,oui,tests/e2e/test_p3_15_skills_editor.py
+div,skill-error,skill-error,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_p3_15_skills_editor.py
+div,tools-list,tools-list,,,conteneur,,,oui,tests/test_web_layout.py
+div,keys-view,panel-view,,,conteneur,,,non,tests/e2e/test_p5_ui_autofill.py; tests/test_web_ux.py
+div,keys-priority,keys-priority,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,
+div,router-settings,router-settings,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box) | app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_providers_panel.py
+div,providers-list,providers-list,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_p5_ui_autofill.py; tests/e2e/test_providers_panel.py; tests/test_web_ux.py
+div,local-view,panel-view,,,conteneur,,,non,tests/e2e/test_panel_groups.py; tests/test_web_ux.py
+div,local-panel,local-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/test_web_ux.py
+div,voice-view,panel-view,,,conteneur,,,non,tests/e2e/test_p5_ui_voice.py
+div,voice-panel,voice-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box) | app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_p5_ui_voice.py; tests/e2e/test_voice_browser.py
+div,machine-view,panel-view,,,conteneur,,,non,
+div,machine-panel,machine-panel,,,conteneur,,,oui,tests/e2e/test_machine_panel.py; tests/e2e/test_machine_pull_follow.py
+div,models-view,panel-view,,,conteneur,,,non,
+div,hardware-card,hardware-card,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,
+div,uhb-view,panel-view,,,conteneur,,,non,tests/e2e/test_panel_groups.py; tests/e2e/test_uhb_state_badge.py
+div,uhb-panel,uhb-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_uhb_state_badge.py
+div,infra-view,panel-view,,,conteneur,,,non,tests/e2e/test_infra_panel.py
+span,infra-hint,projects-hint,,,conteneur,,,oui,
+button,infra-refresh,ghost,button,Actualiser,oui,app.js:click:wireProviders,,oui,tests/e2e/test_infra_panel.py
+div,infra-alerts,infra-alerts,,,conteneur,,,oui,tests/e2e/test_infra_panel.py
+ul,infra-services,infra-services,,,conteneur,,,oui,tests/e2e/test_infra_panel.py
+div,infra-disk,infra-block,,,conteneur,,,oui,tests/e2e/test_infra_panel.py
+div,infra-install,infra-block,,,conteneur,,,oui,
+div,infra-logs,infra-logs,,,conteneur,,,oui,tests/e2e/test_infra_panel.py
+div,tasks-view,panel-view,,,conteneur,,,non,
+span,tasks-mode,projects-hint,,,conteneur,,,oui,tests/e2e/test_tasks_panel.py
+button,tasks-refresh,ghost,button,Actualiser,oui,app.js:click:wireProviders,,oui,
+div,tasks-hint,projects-hint,,,conteneur,,,oui,tests/e2e/test_p3_16_tasks_extensions_ui.py; tests/e2e/test_tasks_panel.py
+form,tasks-form,tasks-form,,,conteneur,app.js:submit:wireProviders,,oui,
+input,task-name,,text,,oui,,,oui,tests/e2e/test_tasks_panel.py
+select,task-command,,,,oui,app.js:onchange:loadModels (alias select) | app.js:change:presetCard (alias select) | app.js:change:renderLlmRows (alias select) | app.js:change:mountCloud (alias select) | app.js:change:voicePrivacyBlock (alias select) | app.js:change:renderVoicePanel (alias select),,oui,tests/e2e/test_tasks_panel.py
+input,task-every,,number,,oui,,,oui,tests/e2e/test_tasks_panel.py
+button,task-create,ghost-button,submit,Créer la tâche,oui,,submit de formulaire,non,tests/e2e/test_tasks_panel.py
+div,tasks-catalog,tasks-catalog,,,conteneur,,,oui,tests/e2e/test_tasks_panel.py
+ul,tasks-list,tasks-list,,,conteneur,,,oui,tests/e2e/test_aesthetics_panel.py; tests/e2e/test_tasks_panel.py
+div,extensions-view,panel-view,,,conteneur,,,non,
+span,extensions-mode,projects-hint,,,conteneur,,,oui,tests/e2e/test_extensions_panel.py
+button,extensions-refresh,ghost,button,Actualiser,oui,app.js:click:wireProviders,,oui,
+div,extensions-hint,projects-hint,,,conteneur,,,oui,tests/e2e/test_extensions_panel.py; tests/e2e/test_p3_16_tasks_extensions_ui.py
+div,extensions-groups,extensions-groups,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_extensions_panel.py
+div,memory-view,panel-view,,,conteneur,,,non,tests/e2e/test_panel_groups.py; tests/test_web_ux.py
+div,memory-graph,memory-graph,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_panel_groups.py; tests/test_web_layout.py; tests/test_web_ux.py
+div,memory-panel,memory-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/test_web_layout.py
+div,decision-view,panel-view,,,conteneur,,,non,
+div,decision-panel,decision-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box) | app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/e2e/test_decision_authority.py; tests/test_web_layout.py
+div,role-view,panel-view,,,conteneur,,,non,
+div,role-panel,role-panel,,,conteneur,,,oui,tests/e2e/test_p3_14_role.py
+div,role-custom,role-custom,,,conteneur,,,oui,tests/e2e/test_p3_14_role.py
+input,role-label,,text,,oui,,,oui,tests/e2e/test_p3_14_role.py
+textarea,role-posture,,,,oui,,,oui,tests/e2e/test_p3_14_role.py
+button,role-custom-save,ghost-button,button,Utiliser ce rôle,oui,app.js:click:wireRole,,oui,tests/e2e/test_p3_14_role.py
+div,telemetry-view,panel-view,,,conteneur,,,oui,tests/e2e/test_panel_groups.py; tests/test_web_layout.py
+div,telemetry-panel,telemetry-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box) | app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/test_web_layout.py
+div,conn-view,panel-view,,,conteneur,,,oui,tests/e2e/test_p5_ui_autofill.py; tests/e2e/test_panel_groups.py
+div,data-view,panel-view,,,conteneur,,,non,
+div,data-panel,data-panel,,,conteneur,app.js:keydown:providerForm (alias box) | app.js:change:skillRow (alias box),,oui,tests/test_web_layout.py
+div,palette,palette,,,conteneur,app.js:click:wirePalette,,oui,
+input,palette-input,,,,oui,app.js:input:wirePalette | app.js:keydown:wirePalette,,oui,
+ul,palette-list,,,,conteneur,,,oui,
