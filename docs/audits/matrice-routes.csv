@@ -1,0 +1,128 @@
+method,path,handler,line,appele_par_js,tests,refs_hors_js
+GET,/,index,696,,tests/_static_source.py; tests/conftest.py; tests/e2e/conftest.py; tests/e2e/fake_openai.py,
+GET,/healthz,healthz,728,,tests/e2e/conftest.py; tests/e2e/test_server_output.py; tests/e2e/test_single_instance.py; tests/test_ui_lifecycle.py,scripts\prove_ui_cdp.py; tests\e2e\conftest.py; tests\e2e\test_server_output.py
+GET,/api/media/video,media_video,776,,,uh\web\static\cards.js
+POST,/api/machine/scan,machine_scan,906,,tests/e2e/test_machine_panel.py; tests/e2e/test_machine_pull_follow.py; tests/test_machine_routes.py,tests\e2e\test_machine_panel.py; tests\e2e\test_machine_pull_follow.py; tests\test_machine_routes.py
+POST,/api/machine/pull,machine_pull,921,,tests/e2e/test_machine_panel.py; tests/e2e/test_machine_pull_follow.py; tests/test_machine_routes.py,tests\e2e\test_machine_panel.py; tests\e2e\test_machine_pull_follow.py; tests\test_machine_routes.py
+GET,/api/machine/pull/{run_id},machine_pull_status,947,,,tests\e2e\test_machine_panel.py; tests\e2e\test_machine_pull_follow.py; tests\test_machine_routes.py
+GET,/favicon.ico,icon_fallback,962,,tests/test_link_preview.py; tests/test_link_preview_routes.py; tests/test_web.py,tests\test_link_preview.py; tests\test_link_preview_routes.py; tests\test_web.py
+GET,/apple-touch-icon.png,icon_fallback,963,,tests/test_web.py,tests\test_web.py
+GET,/apple-touch-icon-precomposed.png,icon_fallback,964,,tests/test_web.py,tests\test_web.py
+GET,/api/status,status,969,,tests/e2e/repro/two_instances.py; tests/e2e/test_single_instance.py; tests/e2e/test_ux_invariants.py; tests/test_mcp_security.py,tests\e2e\repro\two_instances.py; tests\e2e\test_single_instance.py; tests\e2e\test_ux_invariants.py
+GET,/api/commands,list_commands,994,app.js:loadCommands,tests/e2e/test_server_output.py; tests/test_web.py,
+GET,/api/sessions,sessions,1010,app.js:ensureSession | app.js:loadSessions | app.js:newSession,tests/e2e/test_decision_authority.py; tests/e2e/test_p1_12_transcript_notice.py; tests/e2e/test_p1_13_charts.py; tests/e2e/test_p3_14_role.py,
+POST,/api/sessions,create_session,1016,app.js:ensureSession | app.js:loadSessions | app.js:newSession,tests/e2e/test_decision_authority.py; tests/e2e/test_p1_12_transcript_notice.py; tests/e2e/test_p1_13_charts.py; tests/e2e/test_p3_14_role.py,
+DELETE,/api/sessions/{session_id},delete_session,1030,app.js:fileInto | app.js:fileSession | app.js:deleteSession,tests/e2e/test_turn_badges.py; tests/test_image_artifacts_e2e.py; tests/test_web.py; tests/test_web_fallback_chain.py,
+PATCH,/api/sessions/{session_id},update_session,1050,app.js:fileInto | app.js:fileSession | app.js:deleteSession,tests/e2e/test_turn_badges.py; tests/test_image_artifacts_e2e.py; tests/test_web.py; tests/test_web_fallback_chain.py,
+GET,/api/roles,list_roles,1119,app.js:loadRolePresets,,
+GET,/api/folders,list_folders,1123,,tests/test_web.py,tests\test_web.py; uh\web\static\app.js
+PATCH,/api/folders/{name},rename_folder,1142,app.js:renameFolder | app.js:removeFolder,,
+DELETE,/api/folders/{name},delete_folder,1153,app.js:renameFolder | app.js:removeFolder,,
+GET,/api/sessions/{session_id}/messages,messages,1161,app.js:openSession | app.js:storedMessages,tests/e2e/test_turn_badges.py; tests/test_image_artifacts_e2e.py; tests/test_web.py; tests/test_web_fallback_chain.py,
+DELETE,/api/sessions/{session_id}/messages/{message_id},delete_message,1190,app.js:deleteMessage,,
+POST,/api/artifacts/action,artifact_action,1207,app.js:textFeedback | app.js:artifactAction,,
+GET,/api/artifacts/trash,artifact_trash,1260,,,
+POST,/api/artifacts/trash/empty,artifact_trash_empty,1267,,,
+GET,/api/memory,memory_entries,1296,,tests/test_web.py; tests/test_web_layout.py; tests/test_web_memory_graph.py; tests/test_wiring_audit.py,tests\test_web.py; tests\test_web_layout.py; tests\test_web_memory_graph.py
+GET,/api/maintenance,maintenance_summary,1303,,tests/test_wiring_audit.py,tests\test_wiring_audit.py; uh\maintenance.py
+GET,/api/projects,projects_list,1323,,tests/e2e/test_git_panel.py; tests/test_projects_api.py,tests\e2e\test_git_panel.py; tests\test_projects_api.py; uh\web\static\app.js
+POST,/api/projects/add,projects_add,1339,app.js:addProject,tests/e2e/test_git_panel.py; tests/test_projects_api.py,
+POST,/api/projects/switch,projects_switch,1353,app.js:switchProject,tests/test_projects_api.py,
+GET,/api/git/log,git_log,1407,app.js:loadGitLog,tests/test_projects_git.py,
+GET,/api/git/diff,git_diff,1424,app.js:openGitDiff,tests/test_projects_git.py,
+POST,/api/git/stage,git_stage,1441,,tests/test_projects_git.py,tests\test_projects_git.py
+POST,/api/git/unstage,git_unstage,1453,,tests/test_projects_git.py,tests\test_projects_git.py
+POST,/api/git/commit,git_commit,1465,app.js:commitWork,tests/test_projects_git.py,
+GET,/api/infra,infra_state,1487,app.js:loadInfra,tests/test_infra.py,
+GET,/api/schedules,schedules_list,1528,app.js:createTask,tests/test_schedule.py,
+POST,/api/schedules,schedules_create,1538,app.js:createTask,tests/test_schedule.py,
+POST,/api/schedules/{task_id}/toggle,schedules_toggle,1555,app.js:taskAction,tests/test_schedule.py,
+POST,/api/schedules/{task_id}/run,schedules_run,1564,app.js:taskAction,tests/test_schedule.py,
+DELETE,/api/schedules/{task_id},schedules_delete,1574,app.js:taskAction,tests/test_schedule.py,
+GET,/api/extensions,extensions_list,1586,,tests/e2e/test_extensions_panel.py; tests/test_extensions.py,tests\e2e\test_extensions_panel.py; tests\test_extensions.py; uh\web\static\app.js
+PATCH,/api/extensions/{kind}/{name}/enabled,extensions_set_enabled,1596,app.js:extensionAction,,
+POST,/api/extensions/{kind}/{name}/test,extensions_test,1614,app.js:extensionAction,,
+GET,/api/runs,runs_status,1628,app.js:loadRuns | app.js:runAction | app.js:cleanRuns,tests/test_projects_api.py,
+POST,/api/runs,runs_action,1635,app.js:loadRuns | app.js:runAction | app.js:cleanRuns,tests/test_projects_api.py,
+GET,/api/media/capabilities,media_capabilities,1660,app.js:checkMediaFit,,
+GET,/api/models/vision,vision_models,1684,,,
+GET,/api/fs/list,fs_list,1730,,tests/test_web_fs.py,tests\test_web_fs.py; uh\web\static\app.js
+GET,/api/fs/stat,fs_stat,1789,,tests/test_web_fs.py,tests\test_web_fs.py
+GET,/api/fs/preview,fs_preview,1807,app.js:openFsPreview,tests/e2e/test_files_panel.py; tests/test_web_fs.py,
+GET,/api/fs/raw,fs_raw,1883,app.js:attachSelectedFile,tests/test_web_fs.py,
+GET,/api/audio/capabilities,audio_capabilities,1910,app.js:loadAudioCapabilities | app.js:loadVoicePanel,tests/e2e/test_audio_fallback_sentence.py; tests/e2e/test_voice_browser.py; tests/test_audio_chain.py,
+POST,/api/audio/transcribe,audio_transcribe,1917,,tests/e2e/test_p5_ui_point2.py; tests/test_audio_chain.py,tests\e2e\test_p5_ui_point2.py; tests\test_audio_chain.py; uh\web\static\app.js
+GET,/api/voice/plan,voice_plan,1942,app.js:loadVoicePanel,tests/e2e/test_p5_ui_voice.py,
+POST,/api/voice/install,voice_install,1948,app.js:renderVoicePanel,tests/e2e/test_p5_ui_voice.py,
+POST,/api/voice/install-gpu,voice_install_gpu,2003,app.js:renderVoicePanel,tests/e2e/test_p5_ui_voice.py,
+POST,/api/voice/bench,voice_bench,2052,app.js:renderVoicePanel,tests/e2e/test_p5_ui_voice.py,
+GET,/api/audio/policy,audio_policy,2067,app.js:voicePrivacyBlock,tests/test_audio_real_paths.py,
+POST,/api/audio/policy,audio_policy_set,2079,app.js:voicePrivacyBlock,tests/test_audio_real_paths.py,
+POST,/api/audio/speak,audio_speak,2090,app.js:renderVoicePanel,tests/e2e/test_p5_ui_point1.py; tests/e2e/test_voice_browser.py; tests/test_audio_chain.py; tests/test_audio_real_paths.py,
+POST,/api/audio/plan,audio_plan,2124,,tests/e2e/test_audio_fallback_sentence.py; tests/e2e/test_voice_browser.py; tests/test_audio_plan.py,tests\e2e\test_audio_fallback_sentence.py; tests\e2e\test_voice_browser.py; tests\test_audio_plan.py
+GET,/api/audio/file,audio_file,2149,,tests/e2e/test_voice_browser.py; tests/test_audio_chain.py; tests/test_wiring_audit.py,tests\e2e\test_voice_browser.py; tests\test_audio_chain.py; tests\test_wiring_audit.py
+POST,/api/sessions/{session_id}/upload,upload,2166,app.js:uploadFile,tests/test_web.py,
+GET,/api/llm/settings,llm_settings,2200,,tests/test_web_layout.py; tests/test_web_llm_settings.py,tests\test_web_layout.py; tests\test_web_llm_settings.py; uh\web\static\app.js
+POST,/api/sessions/{session_id}/chat,chat,2221,app.js:sendMessage,tests/test_image_artifacts_e2e.py; tests/test_web.py; tests/test_web_fallback_chain.py,
+POST,/api/sessions/{session_id}/stop,stop,2568,app.js:stopTurn,tests/test_web.py,
+GET,/api/uhb/status,uhb_state,2591,app.js:loadUhb | app.js:loadMemory | app.js:renderExecutionMode,tests/e2e/test_decision_authority.py; tests/e2e/test_uhb_state_badge.py; tests/test_contract_wire.py; tests/test_uhb_state.py,
+GET,/api/uhb/overview,uhb_overview,2650,,tests/test_web_uhb_overview.py,tests\test_web_uhb_overview.py
+POST,/api/uhb/start,uhb_start,2694,app.js:connectUhb,tests/test_web_data.py; tests/test_web_layout.py,
+POST,/api/uhb/mode,uhb_set_mode,2726,app.js:switchExecutionMode | app.js:applyMode,tests/test_gate_b_replay.py; tests/test_uhb_mode_guard.py; tests/test_web_layout.py,
+POST,/api/uhb/stop,uhb_stop,2797,app.js:loadUhb,tests/test_web_data.py; tests/test_web_layout.py,
+POST,/api/uhb/route,uhb_plan,2806,app.js:loadUhb | app.js:renderDecision,tests/test_web.py; tests/test_web_layout.py,
+GET,/api/dreams,dreams,2822,,tests/test_web_data.py; tests/test_web_layout.py,tests\test_web_data.py; tests\test_web_layout.py; uh\web\static\dreams.js
+POST,/api/dreams/run,dream_run,2835,,tests/test_web_data.py; tests/test_web_layout.py,tests\test_web_data.py; tests\test_web_layout.py; uh\web\static\dreams.js
+GET,/api/dreams/{stamp},dream_one,2892,,,tests\test_web_data.py; tests\test_web_layout.py; uh\web\static\dreams.js
+DELETE,/api/dreams/{stamp},dream_delete,2901,,,tests\test_web_data.py; tests\test_web_layout.py; uh\web\static\dreams.js
+POST,/api/dreams/{stamp}/archive,dream_archive,2909,,,
+POST,/api/dreams/{stamp}/fulfill,dream_fulfill,2918,,,
+POST,/api/dreams/daemon/{action},dream_daemon_control,2950,,,tests\test_web_layout.py; uh\web\static\dreams.js
+GET,/api/system/ollama,system_ollama,2971,app.js:loadCapabilities,tests/test_web.py,
+GET,/api/sessions/{session_id}/decision,session_decision,2983,app.js:loadDecision,tests/test_web.py,
+GET,/api/memory/sources,memory_sources,2996,app.js:loadMemory,tests/test_web.py,
+GET,/api/memory/wiki,memory_wiki,3023,app.js:loadMemory,tests/test_web.py,
+GET,/api/memory/wiki/{note:path},memory_wiki_note,3035,app.js:memoryNoteList,,
+GET,/api/memory/rag,memory_rag,3044,,tests/test_web.py; tests/test_web_layout.py,tests\test_web.py; tests\test_web_layout.py; uh\web\static\app.js
+GET,/api/memory/siyuan,memory_siyuan,3050,,tests/test_web.py; tests/test_web_layout.py,tests\test_web.py; tests\test_web_layout.py; uh\web\static\app.js
+POST,/api/memory/rag/reload,memory_rag_reload,3071,,tests/test_web.py; tests/test_web_layout.py,tests\test_web.py; tests\test_web_layout.py; uh\web\static\app.js
+GET,/api/memory/siyuan/blocks,memory_siyuan_blocks,3078,,tests/test_web.py; tests/test_web_layout.py,tests\test_web.py; tests\test_web_layout.py; uh\web\static\app.js
+GET,/api/memory/graph,memory_graph,3085,app.js:loadMemoryGraph,tests/test_web_layout.py; tests/test_web_memory_graph.py,
+GET,/api/memory/search,memory_search,3206,app.js:runMemorySearch,tests/test_web.py,
+GET,/api/system/capabilities,capabilities,3228,app.js:loadCapabilities | app.js:showRemoteBanner,tests/test_web.py,
+GET,/api/telemetry,telemetry,3240,,tests/test_web_layout.py; tests/test_web_telemetry.py,tests\test_web_layout.py; tests\test_web_telemetry.py; uh\web\static\app.js
+GET,/api/backup,backup_list,3259,app.js:backupSection,tests/test_web_data.py; tests/test_web_layout.py,
+POST,/api/backup/export,backup_export,3265,app.js:backupSection,tests/test_web_data.py; tests/test_web_layout.py,
+GET,/api/backup/download/{name},backup_download,3275,,tests/test_web_data.py,tests\test_web_data.py; tests\test_web_layout.py; uh\web\static\app.js
+POST,/api/backup/import,backup_import,3285,app.js:backupSection,tests/test_web_data.py; tests/test_web_layout.py,
+GET,/api/skills,skills_list,3316,app.js:loadSkillsManager | app.js:saveSkill | app.js:skillsSection,tests/e2e/test_p3_15_skills_editor.py; tests/test_web_data.py; tests/test_web_layout.py; tests/test_web_skill.py,
+GET,/api/skills/{name},skills_read,3330,app.js:openSkillEditor | app.js:deleteSkill | app.js:saveSkill,,
+PUT,/api/skills/{name},skills_update,3355,app.js:openSkillEditor | app.js:deleteSkill | app.js:saveSkill,,
+POST,/api/skills/{name}/duplicate,skills_duplicate,3383,app.js:duplicateSkill,,
+DELETE,/api/skills/{name},skills_delete,3395,app.js:openSkillEditor | app.js:deleteSkill | app.js:saveSkill,,
+POST,/api/skills/import,skills_import,3415,app.js:importSkill,tests/e2e/test_p3_15_skills_editor.py,
+PATCH,/api/skills/{name}/enabled,skills_set_enabled,3446,app.js:setSkillEnabled,,
+POST,/api/skills,skills_create,3476,app.js:loadSkillsManager | app.js:saveSkill | app.js:skillsSection,tests/e2e/test_p3_15_skills_editor.py; tests/test_web_data.py; tests/test_web_layout.py; tests/test_web_skill.py,
+GET,/api/tools/catalog,tools_catalog,3491,app.js:loadToolCatalog,tests/test_web.py; tests/test_web_layout.py,
+GET,/api/tools/catalog/{name},tools_catalog_one,3522,,,tests\test_web.py; tests\test_web_layout.py; uh\web\static\app.js
+GET,/api/tools/status,tools_status,3526,app.js:refreshConnBadge | app.js:toolsSection | app.js:loadConnections,tests/test_mcp_security.py; tests/test_web_data.py; tests/test_web_layout.py; tests/test_web_mcp_http.py,
+POST,/api/fix,fix_propose,3626,app.js:mountFix,,
+POST,/api/fix/{stamp}/apply,fix_apply,3643,app.js:openDiffModal,,
+GET,/api/setup,setup_state,3671,app.js:ensureHfModels | app.js:showSetupBanner | app.js:loadLocalPanel,tests/test_web_model_switch.py,
+POST,/api/setup,setup_apply,3697,app.js:ensureHfModels | app.js:showSetupBanner | app.js:loadLocalPanel,tests/test_web_model_switch.py,
+GET,/api/mcp/cloud,mcp_cloud_catalog,3764,app.js:refreshConnBadge | app.js:loadConnections | app.js:mountCloud,tests/test_mcp_security.py; tests/test_web_mcp_http.py,
+POST,/api/mcp/cloud,mcp_cloud_connect,3800,app.js:refreshConnBadge | app.js:loadConnections | app.js:mountCloud,tests/test_mcp_security.py; tests/test_web_mcp_http.py,
+POST,/api/mcp/http,mcp_http,3837,app.js:mcpConnectModal,tests/test_mcp_security.py; tests/test_web_mcp_http.py; tests/test_web_ux.py,
+POST,/api/mcp/custom,mcp_custom,3873,app.js:mcpConnectModal,tests/test_web_ux.py,
+POST,/api/mcp/import,mcp_import_file,3916,app.js:mcpConnectModal,tests/test_web_mcp_probe.py; tests/test_web_ux.py,
+POST,/api/mcp/probe,mcp_probe,3937,app.js:mcpConnectModal,tests/test_web_mcp_probe.py; tests/test_web_ux.py,
+POST,/api/mcp/{name}/test,mcp_test,3995,app.js:toolsSection | app.js:mcpServerRow,,
+GET,/api/mcp/approvals,mcp_approvals,4023,,tests/test_web_mcp_approval.py; tests/test_web_mcp_http.py; tests/test_web_ux.py,tests\test_web_mcp_approval.py; tests\test_web_mcp_http.py; tests\test_web_ux.py
+POST,/api/mcp/approvals/{ticket},mcp_approve,4035,app.js:approvalCard,,
+POST,/api/mcp/{name}/call,mcp_call,4063,app.js:mcpServerRow,,
+POST,/api/system/quit,system_quit,4119,app.js:quitUh,tests/test_web.py; tests/test_web_lease.py,
+POST,/api/system/alive,system_alive,4157,app.js:startLease,tests/test_web_lease.py,
+GET,/api/search,search,4175,app.js:wireSearch,tests/test_web.py,
+GET,/api/models,models,4184,app.js:loadModels | app.js:loadCapabilities,tests/e2e/test_fake_provider_smoke.py; tests/e2e/test_machine_panel.py; tests/test_ui_lifecycle.py; tests/test_web.py,
+POST,/api/models/pull,pull_model_endpoint,4295,app.js:loadCapabilities | app.js:loadLocalPanel,tests/e2e/test_machine_panel.py; tests/test_web.py; tests/test_web_ux.py,
+POST,/api/model,set_model,4324,app.js:loadModels | app.js:loadModels | app.js:mediaWarning,tests/e2e/test_fake_provider_smoke.py; tests/e2e/test_machine_panel.py; tests/test_ui_lifecycle.py; tests/test_web.py,

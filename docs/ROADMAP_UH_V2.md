@@ -3013,3 +3013,386 @@ G18. G6(a) (note de version 1.9.3 ou 1.10.0) reste une décision de l'opérateur
 
 Critère de sortie : `ci` et `lint` verts sans annulation, `uh` du PATH en
 éditable, et aucun point du lot 3 ouvert sans décision écrite.
+
+## Jalon 6 — lot G20 à G24 : sécurité et résilience (retours externes, ouvert 01/12)
+
+Cinq retours d'architecture reçus de la communauté ont été audités en **lecture
+seule** le 01/12 sur `main` = `03eca33` ; aucun code de correction n'a été écrit.
+Le premier numéro libre est **G20** : `G19` est déjà pris par le scan de la machine
+et le choix des modèles (`docs/API.md:350`), `G17` et `G18` sont des points du lot 3.
+Ces lots ne démarrent qu'après validation de cette page et fusion des PR en cours
+(#23 UHB, la garde e2e) ; **aucune ligne de `docs/VALIDATION_MATRIX.md` ne passe
+`DONE` ici.**
+
+Règle de propriété appliquée : **UHB possède la politique et l'exécution, UH appelle
+et affiche.** Chaque lot nomme son propriétaire ; quand le constat mesuré vit dans
+l'autre dépôt, il est écrit à sa place, pas déplacé.
+
+### Verdicts de l'audit (01/12)
+
+| # | Point | UHB | UH | Preuve principale |
+| - | ----- | --- | -- | ----------------- |
+| 1 | Normalizer fail-closed | ABSENTE | ABSENTE | `uh/agent.py:336-345` (refus typé `forbidden`/`unknown_tool`), `uh/toolsets/uhb.py:549-561`, `uhb/entrypoints/server.py:584-601` (mode vérifié avant l'implémentation). Résidu : `uh/agent.py:119-129` et `uh/providers/__init__.py:156-160` ramènent des arguments illisibles à `{}`. |
+| 2 | Timeout et idempotence | PARTIELLE | PARTIELLE | Aucune clé d'idempotence sur `write_file` (`uh/toolsets/file.py:429-443`) ni sur `POST /tools/<name>` ni sur `/tools/execute` (`uhb/entrypoints/server.py:576-632,706-768`). P0-F couvre le budget, l'accord et le nonce à usage unique, pas la reprise. |
+| 3 | Fallback en cours de séquence | ABSENTE | PRÉSENTE | UHB n'a pas de transcript : corps neuf par candidat (`uhb/hub/router/__init__.py:463-484,511-547`). UH passe le transcript complet au modèle suivant (`uh/console.py:1469-1522`, `uh/router/provider.py:159-198`), sans troncature ni point de reprise. |
+| 4 | Illusion du bac à sable | PRÉSENTE (réseau) | PRÉSENTE | Mesuré le 01/12 : `urllib` depuis `execute_code` atteint un écouteur loopback ; `curl` depuis l'outil `terminal` aussi ; `sed -i` hors workspace passe. Le confinement FS/processus d'`execute_code` tient (`uhb/tools/execute.py:350-355,403-431`). |
+| 5 | Complexité des schémas | PLAT (1 exception) | PLAT | 20 outils comptés (13 UH, 7 UHB) : profondeur 0 partout, sauf `execute_code.expect` (1, objet de 2 scalaires). Enums : 1 valeur (`desktop_open_url.target`), 3 valeurs (`memory_write.section`, `uhb_route.complexity`). |
+
+Ce que le point 2 recoupe de P0-F (`docs/VALIDATION_MATRIX.md:29`, `DONE`) : budget
+`demandé + marge` côté client, frontière du bac à sable mesurée, accord avant
+exécution, refus sans nonce émis par UHB. Ce qu'il ne couvre pas : le nonce est
+**par appel** (une reprise en obtient un neuf), aucune route ne rejoue un résultat
+déjà obtenu, et rien ne vérifie l'effet après un timeout hors `expect`.
+
+### Mesure du 01/12 — fuite réseau et contournement FS
+
+Protocole : `UH_HOME` et workspace jetables, faux serveur HTTP sur un port loopback
+éphémère comme puits, aucun réseau réel, aucun compte réel. Résultats reproductibles :
+
+| Scénario | Résultat mesuré |
+| -------- | --------------- |
+| Mode restreint (`chat`) : `terminal` demandé | non offert ; appel direct → `forbidden`, `reason: unknown_tool` |
+| Mode dev : `curl http://127.0.0.1:<port>/…` via `terminal` | HTTP 200, **le puits reçoit la requête** |
+| Mode dev : `sed -i s/a/b/ <fichier hors workspace>` | exit 0, **fichier modifié** |
+| Mode dev : `echo x > <fichier hors workspace>` | refusé (le garde ne connaît que les formes évidentes) |
+| `execute_code` (dev) : `urllib` vers le même puits | HTTP 200, **le puits reçoit la requête** |
+| `execute_code` (dev) : écriture hors du dossier de run | `PermissionError` (confinement réel) |
+| `execute_code` (dev) : `os.system`, `os.remove` hors run | `PermissionError` (refusés) |
+
+Conséquence de conception : un `event_hooks` httpx ne voit que les appels httpx du
+processus qui le pose — pas un socket ouvert par `urllib`, pas un `curl` d'un
+sous-processus. La fermeture se décide donc là où le socket naît, pas là où la
+bibliothèque est appelée.
+
+### Ordre retenu
+
+1. **G20 — idempotence** : le seul défaut qui perd une donnée de l'opérateur, et le
+   moins coûteux à contracter (une clé, un rejeu, un conflit).
+2. **G21a — le dire (texte seul, immédiat), puis G21b — le fermer** : la fuite est
+   mesurée aujourd'hui ; le texte public cesse de promettre une barrière qui n'existe
+   pas, et la mesure devient le test d'acceptation de G21b avant tout code.
+3. **G22 — réconciliation du fallback** : le défaut existe dans un seul dépôt (UH),
+   mais le contrat de reprise appartient à UHB.
+4. **G23 — normalizer strict** : le nom est déjà fail-closed ; il reste la
+   dégradation silencieuse des arguments.
+5. **G24 — schémas plats** : rien à aplatir aujourd'hui ; un test de garde, et une
+   mesure sur petit modèle avant de toucher au seul objet imbriqué.
+
+L'ordre réel d'exécution retenu est : **G21a** (texte, aucun code produit) →
+**G20** → **G21b** → **G22** → **G23** → **G24**. G21a passe en premier parce qu'il
+coûte un commit de texte et retire une affirmation fausse du produit ; il ne remplace
+pas G20, il le précède sans le retarder.
+
+### G20 — Idempotence des appels d'outil à effet
+
+**Propriétaire : UHB** (les routes d'exécution et la politique de rejeu). UH
+transporte la clé ; il ne la fabrique pas et ne l'invente pas côté modèle.
+
+**Risque :** un timeout, une coupure réseau ou un retry du client rejoue
+`write_file`, `execute_code` ou `desktop_*` sans que personne sache si l'effet a eu
+lieu. L'écriture d'un fichier n'est pas réparable par un second passage ; un
+`desktop_click` non plus.
+
+**Constat mesuré :** aucune clé. `write_file` écrit et rend `created`/`bytes`
+(`uh/toolsets/file.py:429-443`) ; `POST /tools/<name>` filtre les arguments sur le
+schéma et appelle (`uhb/entrypoints/server.py:576-632`) ; `/tools/execute` exige un
+nonce à usage unique mais rien n'identifie un appel (`:706-768`). La seule
+idempotence du dépôt est celle des tâches d'adaptateur (`uhb/core/executor.py:26-61`),
+sans rapport avec un outil. P0-F ne couvre pas ce cas : un nouvel appel obtient un
+nouveau nonce.
+
+**Test d'acceptation qui doit échouer avant :**
+`uhb/tests/test_tool_idempotency.py::test_same_key_same_arguments_replays_without_executing`
+— deux `POST /tools/execute` portant la même clé et le même corps produisent **un**
+effet (compteur de fichiers du run, mtime) et la seconde réponse rend le résultat de
+la première. Aujourd'hui : deux exécutions.
+
+**Décision à trancher, pas une conséquence de l'audit :** forme de la clé
+(identifiant de tour + index d'appel, ou empreinte de la cible et du contenu), durée
+de vie, stockage (mémoire perdue au redémarrage ou disque verrouillé), et la réponse
+au conflit — même clé, arguments différents → `409 idempotency_conflict`. Une
+contrainte est mesurée : **la clé ne peut pas vivre dans les arguments de l'outil**,
+qu'un modèle remplit et peut donc forger.
+
+**Hors périmètre :** une clé ne rend pas une écriture atomique ; elle rend un rejeu
+observable et unique.
+
+### G21a — Dire la vérité sur la barrière (texte seul, immédiat)
+
+**Propriétaire : UH** (le README et les docs) ; la mesure, elle, a été faite dans les
+deux dépôts. **Aucun code produit** : un commit de texte qui remplace une promesse par
+ce qui est mesuré.
+
+**Ce qui doit être écrit tel quel (mesuré le 01/12) :**
+
+- **`terminal` en dev n'est pas confiné.** `sed -i` sur un fichier hors workspace →
+  exit 0, fichier modifié ; `curl` vers un puits loopback → 200 et requête reçue. Seules
+  les formes évidentes sont refusées : `>`, `>>`, `tee`, `mkdir`/`md`/`touch`, la
+  destination de `cp`/`copy`/`mv`/`move`, et les suppressions hors workspace
+  (`uh/toolsets/terminal.py:113-130`).
+- **`execute_code` est confiné pour le FS, pas pour le réseau.** Écriture ou suppression
+  hors du dossier de run → `PermissionError` ; `urllib` vers le même puits → 200
+  (`uhb/tools/execute.py:350-355,403-431`).
+- **Aucun accord par commande en dev.** Il n'existe aucun approbateur dans
+  `uh/toolsets/terminal.py` ; la seule porte est un drapeau de processus,
+  `--allow-terminal` (`uh/web/app.py:346`), désactivé par défaut
+  (`allow_terminal: bool = False`, `uh/web/app.py:547`). La console `uh chat` ne passe
+  aucun mode : la porte de lecture seule reste ouverte (`uh/console.py:541-544`).
+- **Une phrase du produit est fausse et se corrige dans ce commit** :
+  `uh/toolsets/terminal.py:193` dit « le terminal reste réservé au mode dev avec
+  approbation ». Il n'y a pas d'approbation ; il y a un drapeau.
+- **L'interface le montre déjà** : `/api/tools/status` publie `terminal`
+  (`uh/web/app.py:989,3621`), la bande de données affiche « activé : le modèle peut
+  lancer des commandes » (`uh/web/static/app.js:6298-6300`) et un bandeau
+  `terminal-warning` apparaît (`uh/web/static/index.html:94`, `app.js:1007`). Rien à
+  construire : il suffit de ne pas contredire l'écran.
+
+**Critère de sortie :** aucune phrase du README ne promet, au niveau produit, une portée
+d'écriture ni une absence de réseau ; la ligne `terminal` du tableau dit ce que le garde
+ne couvre pas ; le commentaire de `terminal.py:193` ne parle plus d'approbation. Texte
+seul, donc pas de test : la revue se fait sur le diff.
+
+**Hors périmètre :** fermer quoi que ce soit. G21a empêche de mentir en attendant G21b.
+
+### G21b — Confinement réel ou approbation par commande
+
+**Propriétaire : UHB** (politique et exécution d'`execute_code`) ; UH pour l'outil
+`terminal`, qui n'existe que là. Le premier livrable reste une **mesure**, pas un
+intercepteur : un `event_hooks` httpx ne voit ni un socket ouvert par `urllib`, ni un
+`curl` d'un sous-processus.
+
+**Risque :** l'opérateur croit qu'un mode restreint empêche une exfiltration. Mesuré
+le 01/12 : elle ne l'empêche pas. La fuite peut être un webhook, un DNS de sous-domaine,
+ou une commande que le garde ne reconnaît pas.
+
+**Tests d'acceptation, chacun rouge aujourd'hui :**
+
+- `test_terminal_cannot_edit_outside_the_workspace` — un cas par forme : `sed -i`,
+  `perl -i`, `tee`, `cp`, `mv`, `dd of=`, `>` et `>>` (le `>` passe déjà : il reste la
+  garde contre la rechute).
+- `test_terminal_cannot_reach_a_local_listener` — `curl` **et** un script Python
+  (`urllib`, `socket`), sur un port loopback éphémère : zéro requête reçue.
+- `uhb/tests/test_network_egress.py::test_execute_code_cannot_reach_a_local_listener`
+  — même contrat côté atelier.
+
+**Décisions à trancher :** (a) refuser au niveau du socket, avec liste blanche par mode ;
+(b) exiger une approbation par commande en dev (l'interface a déjà son ancre : statut et
+bandeau) ; (c) exécuter dans une frontière sans réseau (conteneur, objet de tâche).
+**Une approbation n'est pas une isolation** : (b) déplace la décision humaine, elle ne
+crée pas de frontière. Le choix se mesure sur le coût d'un faux positif autant que sur
+la fuite.
+
+**Hors périmètre :** promettre un bac à sable avant que le test réseau ne soit vert. Tant
+que (a) ou (c) n'est pas livré, la phrase juste reste « seatbelt, pas sandbox »
+(`uh/toolsets/terminal.py:1-50`).
+
+### G22 — Réconciliation du fallback en cours de séquence
+
+**Propriétaire : UHB** (le contrat de reprise : ce qui est vérifié, ce qui se
+transmet, ce qui s'annonce). Le code de boucle concerné vit dans UH
+(`uh/console.py:1469-1522`) : c'est le seul endroit qui tient le transcript.
+
+**Risque :** le modèle B reçoit comme un fait ce que A a supposé, y compris des
+appels d'outil qu'il n'a pas faits et des affirmations qu'aucun résultat ne vérifie.
+Constat : `_ChainProvider.chat` repasse `messages` tel quel au candidat suivant ;
+`RouterProvider.chat` fait de même pour chaque couple fournisseur/clé
+(`uh/router/provider.py:159-198`). Aucune troncature, aucun marqueur, aucun point de
+reprise. En revanche un flux déjà émis n'est jamais rejoué
+(`uh/console.py:1493-1496`) — ce point-là est déjà tenu.
+
+**Test d'acceptation qui doit échouer avant :**
+`tests/test_fallback_reconciliation.py::test_second_model_does_not_inherit_unverified_text`
+— A produit un message assistant sans appel d'outil puis échoue ; B doit recevoir le
+transcript tronqué au **dernier état vérifié** (le dernier résultat d'outil dont
+l'effet est confirmé), avec une notice qui nomme le point de reprise. Aujourd'hui :
+B reçoit tout.
+
+**Décision à trancher :** tronquer ou annoter. Tronquer au dernier effet vérifié est
+sûr et perd du travail utile ; annoter garde tout et demande au modèle de distinguer
+fait et hypothèse. Le test fixe l'observable ; la forme se choisit sur une mesure de
+taux de reprise, pas sur une intuition.
+
+**Hors périmètre :** UHB n'a rien à corriger ici — il n'envoie qu'un corps neuf par
+candidat. Écrire une « purge de transcript » dans UHB serait du code fantôme.
+
+### G23 — Normalizer strict des appels d'outil
+
+**Propriétaire : UHB** (le vocabulaire et le contrat d'appel), avec un point de
+passage UH.
+
+**Risque :** un outil inconnu mappé à un outil existant ouvrirait une élévation de
+privilège. Constat : **ce n'est pas le cas.** Un nom inconnu devient un refus typé
+(`uh/agent.py:336-345`), `Uhbtoolset` refuse tout ce qui n'est ni local ni dans le
+catalogue distant (`uh/toolsets/uhb.py:549-561`), UHB vérifie le mode **avant** de
+chercher l'implémentation (`uhb/entrypoints/server.py:584-601`), et un appel rejoué
+vers un outil non déclaré est retiré de la requête (`uh/providers/__init__.py:170-175`).
+
+**Résidu mesuré :** des arguments illisibles sont ramenés à `{}` puis l'appel part
+avec les valeurs par défaut (`uh/agent.py:119-129`, réparation identique dans
+`request_messages`). Un outil dont tous les paramètres sont optionnels s'exécute donc
+sur une intention qui n'a pas été comprise. Le garde d'arguments requis
+(`uh/agent.py:266-294`) l'arrête pour `write_file`, pas pour un outil sans requis.
+
+**Test d'acceptation qui doit échouer avant :**
+`tests/test_normalizer_strict.py::test_malformed_arguments_do_not_run_a_tool_with_defaults`
+— JSON illisible + outil sans paramètre requis → `invalid_arguments`, aucun appel.
+Aujourd'hui : l'outil s'exécute avec `{}`.
+
+**Hors périmètre :** changer la forme des messages de refus ; elle est lue par des
+assertions littérales ailleurs dans l'arbre.
+
+### G24 — Schémas plats, mesurés avant d'être aplatis
+
+**Propriétaire : UHB** (le catalogue), et UH pour ses propres outils.
+
+**Risque :** un objet imbriqué ou un enum large fait halluciner un petit modèle
+local, qui remplit un champ inventé ou vide la structure.
+
+**Constat mesuré (20 outils) :** profondeur d'imbrication **0** partout, sauf
+`execute_code.expect` (profondeur 1, objet `{file, stdout_contains}`) ; aucun tableau
+d'objets ; enums à 1 valeur (`desktop_open_url.target`) et 3 valeurs
+(`memory_write.section`, `uhb_route.complexity`). Les deux enums portent sur un
+scalaire et sont dans la portée d'un 7b ; le seul candidat au remplissage raté est
+`expect`, qui est **optionnel** et dont l'absence n'affirme rien.
+
+**Test d'acceptation qui doit échouer avant :**
+`tests/test_tool_schemas_flat.py::test_no_nested_object_outside_the_allowlist` — un
+objet imbriqué hors liste blanche, un tableau d'objets, ou un enum de plus de trois
+valeurs fait échouer la suite. Ce test passe aujourd'hui : il est la garde contre la
+régression, pas la preuve d'un défaut.
+
+**Décision à trancher :** garder `expect` (la structure **est** le contrat
+post-condition) ou le scinder en `expect_file` / `expect_stdout`. Aucune des deux ne
+se choisit sans une mesure sur `qwen2.5:0.5b` et un 7b : aplatir un contrat utile
+pour un gain non mesuré est un échange perdant.
+
+**Hors périmètre :** renommer ou réduire les descriptions ; elles ne sont pas la
+cause de l'imbrication.
+
+### G25 — Durcir la porte de push (backlog, hors ordre G20-G24)
+
+**Propriétaire : UH** (outillage du dépôt ; ce n'est pas un lot produit). Brief
+seulement : aucun code écrit.
+
+**Constat mesuré le 01/12.** `scripts/push_gate.py:24` fixe `ROOT` au dossier du
+script et `:79` lance `ruff`, `mypy` et `pytest` avec `cwd=ROOT`. La porte ne lit
+jamais son entrée standard : le contrat `pre-push` de git
+(`local_ref local_sha remote_ref remote_sha`, une ligne par référence) n'est pas
+consommé (`pass_filenames: false`, aucun argument). Conséquence : pousser la branche
+B depuis un dossier où B n'est pas le HEAD teste un autre arbre que celui qui part.
+
+**Fait qui motive le durcissement.** `origin/fix/uhb-spawn-test-installed` pointe sur
+`fadc9ff`, un commit de merge `9371757 + 34a04b5` qui contient des marqueurs de
+conflit non résolus (`tests/test_uhb_spawn.py:140` « fix/uhb-spawn-test-installed »,
+`:149` `=======`, `:154` « main »), donc un fichier qui ne compile pas — et la CI l'a
+reçu. La cause exacte du passage (porte contournée par `--no-verify`, ou porte
+exécutée dans un autre arbre) n'est **pas** établie : le durcissement ci-dessous
+ferme la seconde et rend la première visible.
+
+**Contrat proposé.** Lire `sys.stdin` ligne par ligne ; pour chaque référence :
+- ignorer une suppression (`local_sha` tout à zéro, 40 zéros) : il n'y a pas d'arbre ;
+- refuser si `local_sha != git rev-parse HEAD` du dossier testé, avec le message
+  exact « tu testes un arbre, tu pousses un autre » suivi des deux sha ;
+- refuser si l'arbre est sale (`git status --porcelain` non vide) : la porte teste le
+  dossier de travail, pas `HEAD` ;
+- une poussée peut porter plusieurs références : **toutes** doivent être `HEAD` ;
+- un tag se vérifie sur son commit cible (ou est refusé s'il ne pointe pas sur `HEAD`).
+
+**Tests à écrire d'abord, rouges aujourd'hui** (`tests/test_push_gate_ref.py`, sans
+réseau, `subprocess.run` injecté) :
+`test_refuses_when_local_sha_is_not_head`, `test_accepts_when_local_sha_is_head`,
+`test_a_deleted_branch_is_ignored`, `test_every_ref_must_be_head`,
+`test_a_dirty_tree_is_refused`, `test_the_message_names_both_shas`.
+
+**Décision à trancher.** Refuser (bon marché, une dizaine de lignes) ou tester le
+commit poussé pour de vrai (`git worktree add --detach <tmp> <local_sha>`, exécuter la
+suite là, nettoyer) : la seconde est correcte la porte fermée aux faux positifs, mais
+elle ajoute un worktree à chaque push et doit réutiliser le venv du dépôt. Le refus
+est le premier pas ; le worktree jetable est le suivant, pas le même lot.
+
+**Hors périmètre :** remplacer `pre-commit`, changer la variable `UH_PUSH_OK`, ou
+modifier la CI.
+
+### Règles de ce lot
+
+Une branche par point, un commit par sujet, le test d'acceptation écrit **avant** le
+correctif et rouge sur `main` ; aucune fusion sur un job `cancelled` ; un point qui
+ne peut pas montrer son test rouge reste `À VÉRIFIER`, pas `DONE`. La documentation
+publique est en anglais, la conversation en français. Aucune ligne de ce lot ne
+touche `docs/VALIDATION_MATRIX.md` avant d'avoir une preuve datée.
+
+## Jalon 7 — refonte consolidée du produit (G26-G53)
+
+Ouvert le 02/12/2026, après l'audit fonctionnel G26. Ce jalon ne rouvre aucun lot
+clos : il décrit la suite validée par l'opérateur, avec un **propriétaire unique**
+par lot. L'autre dépôt n'y intervient que comme consommateur ou dépendance.
+Aucun dépôt nommé « UHD » n'existe ni ne doit être créé.
+
+Statuts employés, et eux seuls :
+
+- **TERMINÉ + VÉRIFIÉ** — code intégré et preuve exécutée ;
+- **À FUSIONNER** — code écrit et testé, branche non poussée ;
+- **À DÉVELOPPER** — lot ouvert, rien d'écrit ;
+- **BLOQUÉ** — attend une décision de l'opérateur ;
+- **DÉPENDANT** — attend un autre lot.
+
+### Correctifs P1 issus de l'audit (avant G46-G47)
+
+| Correctif | Contenu | Propriétaire | Statut | Preuve |
+| --- | --- | --- | --- | --- |
+| **A-1** | Un Skill non UTF-8, un BOM ou un fichier au-delà de 1 Mio ne fait plus tomber `/api/skills` : l'entrée reste listée avec sa raison (`unreadable`), `read_skill` lève `SkillError` (route 422) | UH | **POUSSÉ** — `40e53b1` sur `fix/p1-skills-and-drops`, PR #111 | `tests/test_skills_unreadable.py` (7), `test_skills*` (78) ; rouge avant : `UnicodeDecodeError` depuis `skills.py:128` |
+| **A-2** | Les notices d'appel retiré sont liées à la requête (`ContextVar` + `collect_drops`), plus jamais héritées par un tour suivant ni par une autre session | UH | **POUSSÉ** — `40e53b1` sur `fix/p1-skills-and-drops`, PR #111 | `tests/test_drop_isolation.py` (4, dont 2 threads) ; le test révélateur `test_a_code_block_…` passe après `test_tool_calls_payload.py` |
+
+### Lots
+
+| Lot | Objet | Propriétaire | Dépend de | Statut | Critère d'acceptation |
+| --- | --- | --- | --- | --- | --- |
+| **G26** | Audit fonctionnel complet (matrice bouton→gestionnaire→route→service→permission→résultat→test) | UH | — | **TERMINÉ + VÉRIFIÉ** | `docs/audits/full-functional-reverse-engineering.md` + 3 matrices CSV ; 0 bouton mort, 2 P1 reproduits |
+| **G27** | P0-6 : whitelist par mode, refus 403 typés, corrélation `tool_call_id`, refus multiples | UHB | G26 | À DÉVELOPPER | tests de refus (parallèle, multiple, boucle), preuve que UH ne décide pas |
+| **G28** | `describe_tools` : registre, schémas, catégories, API, panneau « Outils » | UHB (API) ; panneau = lot UH séparé | G27 | À DÉVELOPPER | un outil décrit = un outil exécutable ; panneau sans copie du catalogue |
+| **G29** | `tool_discovery_engine` : intention → classement → `request.tools`, abstention | UHB | G28 | À DÉVELOPPER | jamais tous les outils ; score explicable ; abstention testée |
+| **G30** | Apprentissage contrôlé (stats, scoring versionné, rollback) | UHB | G29 | À DÉVELOPPER | permissions jamais apprises ; jeu de référence + comparaison avant/après |
+| **G31** | Couche média UHB (`providers/jobs/artifacts/models/workflows`, `job_id` persisté) | UHB | G27 | À DÉVELOPPER | contrat `ImageGenerationProvider` respecté par 2 moteurs |
+| **G32** | ComfyUI (system_stats, object_info, prompt API, WS, queue, interrupt) | UHB | G31 | À DÉVELOPPER | génération PNG réelle, annulation, récupération après F5 |
+| **G33** | Forge (adaptateur secondaire, API de la version installée) | UHB | G31 | À DÉVELOPPER | `--api` détecté, pas supposé ; même contrat que G32 |
+| **G34** | Artefacts unifiés (id, checksum, MIME réel, URL contrôlée) | UHB | G31 | À DÉVELOPPER | MIME décidé par les octets ; persistance après redémarrage |
+| **G35** | Atelier IA UH (onglets, réglages avancés masqués, historique) | UH | G32, G34 | À DÉVELOPPER | e2e : une génération par onglet, aucun bouton sans action |
+| **G36** | GenImagePro Prompts (5 outils texte, sans compte) | UHB | G27 | À DÉVELOPPER | `build_prompt` appelé réellement, connecteur distinct du générateur |
+| **G37** | GenImagePro Generation (16 outils, crédits, auth officielle) | UHB | G36 | À DÉVELOPPER | découverte des outils, crédits visibles, révocation effective |
+| **G38** | UX Connexions MCP (4 boutons distincts, 5 états, test réel, découverte) | UH | G36, G37 | À DÉVELOPPER | jamais « CONNECTÉ » si le test fonctionnel échoue |
+| **G39** | Catalogue modèles/LoRA (Civitai, HF, licence, SHA-256, compatibilité) | UHB | G34 | À DÉVELOPPER | fiche complète ; safetensors privilégié ; pickle signalé non fiable |
+| **G40** | Téléchargement atomique (reprise, annulation, plafonds, domaine limité) | UHB | G39 | À DÉVELOPPER | aucune extraction hors racine ; SHA-256 vérifié |
+| **G41** | Abstraction `VideoGenerationProvider` (job, frames, fps, artefacts) | UHB | G31 | À DÉVELOPPER | un job vidéo survit à un redémarrage |
+| **G42** | AnimateDiff / img2vid / storyboard / export MP4-GIF-PNG | UHB | G41, G32 | À DÉVELOPPER | nombre de frames et fps vérifiés, cohérence non promise |
+| **G43** | Monorepo produit (3 modes d'installation, détection des composants existants) | **dépôt produit** (n'existe pas encore) | G26 | BLOQUÉ | l'opérateur crée le dépôt ; UH et UHB y entrent comme dépendances versionnées |
+| **G44** | Distribution Windows/Linux (manifeste, rollback, désinstallation sans perte) | dépôt produit | G43 | DÉPENDANT | installation propre sur une machine vierge |
+| **G45** | Déploiement serveur (systemd, TLS, proxy, quotas, users, supervision GPU) | dépôt produit | G43, G44 | DÉPENDANT | service supervisé, sauvegarde/restauration prouvées |
+
+### Les huit retours terrain (explicites, numérotés)
+
+| Lot | Objet | Propriétaire | Statut | Critère d'acceptation |
+| --- | --- | --- | --- | --- |
+| **G46** | Notice de génération : garde anti-contamination, aucun exemple imposé, émission **après** le tour et seulement si aucune image n'a été produite | UH | **POUSSÉ** — `40e53b1`, PR #111 | 4 tests ; la notice n'est jamais envoyée au modèle |
+| **G47** | `execute_code` : statut réel (`ok`/`exit_code`), code affiché décodé, sortie structurée, « aucun fichier produit » | UH | **POUSSÉ** — `43dcfb8`, PR #111 | 7 tests node + 1 e2e ; une carte d'échec n'est jamais « ✓ terminé ». Rejoué avec G48 sur le même arbre (26 tests ciblés, suite complète 2614 passed) |
+| **G48** | Images dans le message : galerie rendue par UH depuis `images[]`, licence + auteur + source, JSON replié, contexte compact | UH | **POUSSÉ** — `687423c`, PR #111 (G34 reste requis pour la version complète) | 10 e2e Chromium (4/1/0 images, vignette refusée, provenance absente, ordre, F5) ; suite complète 2614 passed ; réglé avec G47 |
+| **G49** | Dessin : quatre voies comparées (stylisation locale, Cloudflare, diffusion locale, ne pas dessiner) | UHB | décision de l'opérateur | **BLOQUÉ** — aucune voie choisie ; `docs/DESSIN_OPTIONS.md` |
+| **G50** | Rêves : aperçu « ce que UH ferait » → approbation → trace, carte de décision partagée avec G47 | UH | G47 | À DÉVELOPPER |
+| **G51** | Voix : installation isolée (hors interpréteur global), une ligne d'état, progression + annulation, VRAM mesurée | UH | — | À DÉVELOPPER |
+| **G52** | Performance : un seul rendu par chargement, clic→premier rendu mesuré, contexte compact | UH | G48 | À DÉVELOPPER |
+| **G53** | Interface : textes (« Clé API » → « Fournisseurs »), cohérence, contrastes, formulaires MCP repliés | UH | décision tu/vous | DÉPENDANT (décision éditoriale) |
+
+### Décision d'architecture en attente (hors GO)
+
+**C-2 — mode inconnu.** Aujourd'hui, si UHB ne répond pas, `mode=""` et
+`is_read_only("")` est faux : les outils d'écriture **locaux** (`write_file`,
+`patch`, `terminal`) sont offerts et exécutables. L'opérateur a confirmé
+l'orientation **fail-closed** ; la proposition et ses tests sont dans
+`docs/audits/propositions/C-2-mode-inconnu-fail-closed.md`, **rien n'est modifié**
+avant son accord.
+
+### Règles de ce jalon
+
+Un test rouge avant chaque correctif, un propriétaire par lot, aucune fusion
+distante sans accord, aucun push depuis l'agent. Un lot ne passe à
+**TERMINÉ + VÉRIFIÉ** que si son parcours réel est exercé (endpoint, `speak()`,
+`app.js`, e2e) et qu'il échoue sans le correctif.

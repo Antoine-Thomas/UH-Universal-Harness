@@ -1,0 +1,17 @@
+outil,depot,toolset,gate,tests
+read_file,UH,file,mode_gate (offered_names),tests\test_agent_run_turn.py; tests\test_contract_wire.py; tests\test_context.py
+write_file,UH,file,mode_gate (offered_names),tests\test_agent_run_turn.py; tests\test_file_toolset.py; tests\test_intent_p1b_floor.py
+patch,UH,file,mode_gate (offered_names),tests\test_agent_run_turn.py; tests\test_file_toolset.py; tests\test_intent_p1b_floor.py
+search_files,UH,file,mode_gate (offered_names),tests\test_agent_run_turn.py; tests\test_file_toolset.py; tests\test_intent_p1b_floor.py
+terminal,UH,terminal,mode_gate (offered_names),tests\test_audio_policy_file.py; tests\test_intent.py; tests\test_intent_p1b_floor.py
+memory_read,UH,memory,mode_gate (offered_names),tests\test_memory_toolset.py; tests\test_mode_gate.py
+memory_write,UH,memory,mode_gate (offered_names),tests\test_intent_p1b_floor.py; tests\test_memory_migration.py; tests\test_memory_toolset.py
+web_search,UH,web_search,mode_gate (offered_names),tests\e2e\test_media_cards.py; tests\test_intent.py; tests\test_intent_wiring.py
+web_image_search,UH,web_search,mode_gate (offered_names),tests\e2e\test_media_cards.py; tests\test_intent_p1b_floor.py; tests\test_intent_p1_offer.py
+execute_code,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
+desktop_windows,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
+desktop_snapshot,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
+desktop_find,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
+desktop_click,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
+desktop_type,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
+desktop_open_url,UHB,catalog.TOOLS,profil de mode (tools list) + execute re-check,uhb/tests/test_tools_catalog.py; uhb/tests/test_tools_execute.py
