@@ -517,7 +517,7 @@ function decorateError(box, raw, info) {
 }
 
 // --- cartes d'outils : quatre états distincts ---------------------------------- //
-const TOOL_STATE_TEXT = { loading: "en cours…", success: "✓ terminé", refused: "✕ refusé", error: "⚠ erreur" };
+const TOOL_STATE_TEXT = { loading: "en cours…", success: "✓ terminé", failed: "✕ échoué", refused: "✕ refusé", error: "⚠ erreur" };
 const TOOL_SLOW_MS = 3000;
 
 function setToolState(card, toolState, raw) {
@@ -525,7 +525,7 @@ function setToolState(card, toolState, raw) {
   card.setAttribute("aria-busy", String(toolState === "loading"));
   const label = card.querySelector(".state");
   if (label) label.textContent = TOOL_STATE_TEXT[toolState] || toolState;
-  card.classList.toggle("error", toolState === "error" || toolState === "refused");
+  card.classList.toggle("error", toolState === "error" || toolState === "refused" || toolState === "failed");
   card.classList.toggle("refused", toolState === "refused");
   if (card._slowTimer) {
     window.clearTimeout(card._slowTimer);
@@ -559,13 +559,98 @@ function setToolState(card, toolState, raw) {
   }
 }
 
+// BEGIN toolResultView — testé sous node par tests/test_web_tool_card.py
+//: Un résultat d'outil n'est pas un booléen. `classifyToolResult` ne lisait que
+//: la présence d'une clé "error" : un outil qui rend {ok:false, exit_code:1,
+//: stderr:"Traceback"} était classé « ✓ terminé » (mesure du 01/12, capture C3 :
+//: trois cartes vertes dont deux échecs).
 function classifyToolResult(content) {
   const text = String(content || "");
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch (error) {
+    payload = null;
+  }
+  if (payload && typeof payload === "object") {
+    const exit = Number(payload.exit_code);
+    if (payload.ok === false || (Number.isFinite(exit) && exit !== 0)) return "failed";
+  }
   if (!/"error"\s*:/.test(text)) return "success";
   return /not available in this mode|read-?only|lecture seule|refus|denied|not allowed|mode (chat|review|observe)/i.test(text)
     ? "refused"
     : "error";
 }
+
+//: Le code d'un appel s'affiche comme du code, pas comme du JSON. La carte
+//: passait `JSON.stringify(args)` : les sauts de ligne devenaient « \n » sur une
+//: seule ligne, guillemet final compris (capture C3). `args` arrive tantôt en
+//: objet (flux), tantôt en chaîne JSON (historique relu).
+function toolArgsText(args) {
+  let parsed = args;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (error) {
+      return parsed;
+    }
+  }
+  if (parsed && typeof parsed === "object" && typeof parsed.code === "string") return parsed.code;
+  return JSON.stringify(parsed === undefined ? null : parsed, null, 2);
+}
+
+//: Le code seul, que `args` arrive en objet (flux) ou en chaîne JSON (historique).
+function toolArgsCode(args) {
+  let parsed = args;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (error) {
+      return "";
+    }
+  }
+  return parsed && typeof parsed === "object" && typeof parsed.code === "string" ? parsed.code : "";
+}
+
+//: {state, label, body} de la carte. Un résultat qui porte un code de sortie ou
+//: des images (le contrat des outils d'exécution) reçoit la sortie structurée ;
+//: les autres gardent le JSON d'avant. `label` vaut null quand l'état standard
+//: suffit.
+function toolResultView(content, args) {
+  const state = classifyToolResult(content);
+  const raw = String(content || "");
+  let payload = null;
+  try {
+    payload = JSON.parse(raw);
+  } catch (error) {
+    payload = null;
+  }
+  const structured =
+    payload && typeof payload === "object" && ("exit_code" in payload || Array.isArray(payload.images));
+  if (!structured) {
+    return { state, label: null, body: JSON.stringify({ args, result: raw }, null, 2) };
+  }
+  const exit = Number(payload.exit_code || 0);
+  const images = Array.isArray(payload.images) ? payload.images : [];
+  const files = images
+    .map((image) => String(image.relative || image.path || ""))
+    .filter(Boolean);
+  const code = toolArgsCode(args);
+  const expectsFile = /\b(savefig|to_csv|\.save\(|write_text|open\([^)]*['"]w)/.test(code);
+  const bits = [`exit ${exit}`, `${Number(payload.duration_s || 0).toFixed(1)} s`];
+  if (files.length) bits.push(`${files.length} fichier(s) : ${files.join(", ")}`);
+  else if (expectsFile) bits.push("aucun fichier produit");
+  const label = `${state === "success" ? "✓ terminé" : "✕ échoué"} · ${bits.join(" · ")}`;
+  const out = [payload.stdout, payload.stderr]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join("\n");
+  const body = [code, out ? "— sortie —\n" + out : "— aucune sortie —"]
+    .filter(Boolean)
+    .join("\n\n");
+  return { state, label, body };
+}
+// END toolResultView
 
 function toolCard(name, args, result) {
   const card = el("details", "tool-card");
@@ -579,7 +664,10 @@ function toolCard(name, args, result) {
   stateLabel.setAttribute("aria-live", "polite");
   summary.appendChild(stateLabel);
   card.appendChild(summary);
-  const payload = el("pre", null, JSON.stringify({ args, result }, null, 2));
+  //: Args gardés sur la carte : le résultat arrive plus tard et le corps a besoin
+  //: du code pour dire « aucun fichier produit » et afficher le code lisible.
+  card._args = args;
+  const payload = el("pre", null, toolArgsText(args));
   card.appendChild(payload);
   setToolState(card, result === undefined ? "loading" : classifyToolResult(result));
   $("messages").appendChild(card);
@@ -940,8 +1028,12 @@ function renderArtifacts(card, content) {
 }
 
 function fillToolCard(card, content) {
-  card.querySelector("pre").textContent = content;
-  setToolState(card, classifyToolResult(content));
+  const view = toolResultView(content, card._args);
+  const pre = card.querySelector("pre");
+  if (pre) pre.textContent = view.body;
+  setToolState(card, view.state, content);
+  const label = card.querySelector(".state");
+  if (label && view.label) label.textContent = view.label;
   renderArtifacts(card, content);
   // Un résultat de recherche se lit, il ne se déchiffre pas : la carte texte
   // reste (la charge utile est la preuve), les cartes se dessinent au-dessus.
