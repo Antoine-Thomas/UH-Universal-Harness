@@ -393,6 +393,17 @@ model policy (which model answers, in which order). While it runs, UH gains
 three read-only tools — `uhb_status`, `uhb_modes`, `uhb_route` — and none of
 them spends a token.
 
+`execute_code` is the exception: off unless `UH_UHB_EXECUTE=1`, and gated twice —
+the interface asks the operator (a nonce UHB mints for *that snippet*, single use),
+and UHB itself requires the operator's secret on the two routes that run code. UH
+reads that secret (`UHB_OPERATOR_TOKEN`, else `~/.uhb/operator-token`) and sends it;
+it never creates it, and without it UHB answers `403 operator_token_not_configured`.
+The secret is distinct from the shutdown token on purpose: being allowed to stop the
+stack is not being allowed to run code in it. The limit is documented where it
+matters, in [UHB's README](https://github.com/Antoine-Thomas/UHB-Universal-Harness-Backend#who-may-ask-the-operators-secret):
+a process running under the same account and able to read the file can reproduce
+these calls — that gate stops other users, sandboxes and accidents, not the person.
+
 ![UH and UHB: the cockpit on the left, the backend and what leaves the machine on the right](https://raw.githubusercontent.com/Antoine-Thomas/UH-Universal-Harness/main/docs/assets/uh-architecture.png)
 
 *Two components, no third. The cockpit owns the conversation and the rendering; the

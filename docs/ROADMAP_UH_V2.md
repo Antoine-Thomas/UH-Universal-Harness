@@ -3390,6 +3390,55 @@ l'orientation **fail-closed** ; la proposition et ses tests sont dans
 `docs/audits/propositions/C-2-mode-inconnu-fail-closed.md`, **rien n'est modifié**
 avant son accord.
 
+### Lots sécurité — inscrits le 2026-12-03 (ordre imposé)
+
+Quatre idées issues de la revue externe du 03/12, plus les deux chantiers déjà connus,
+inscrites dans l'ordre où elles doivent être codées. **Aucune n'est autorisée** : chaque
+lot attend son GO distinct, comme P0-1 et P0-3A.
+
+| Lot | Objet | Propriétaire | Dépend de | Statut | Critère d'acceptation |
+| --- | --- | --- | --- | --- | --- |
+| **E1** | Crash fail-closed **et** transactionnalité de `commit()` : si le guard lève (exception, timeout, mode inconnu), aucune écriture ; si une IO échoue au k-ième fichier d'un lot, l'état final est décidé — rollback complet **ou** refus explicite nommant les fichiers déjà écrits | UHB (`uhb/hub/guard.py`) | — | **LIVRÉ LOCALEMENT** — en attente de validation, aucun commit | rouge d'abord : `raise Exception("Guard crashed")` → 0 fichier écrit ; échec injecté sur la 3ᵉ écriture → état final asserté ; ruff, mypy, suites ciblées |
+| **E1b** | Vérificateur d'empreinte en panne : `approval_digest` qui lève, ou qui rend une valeur qui n'est pas un sha256 → **500 `approval_check_failed`**, aucune exécution, nonce consommé, aucun détail interne dans la réponse (mesuré avant : traceback + connexion coupée) | UHB (`uhb/entrypoints/server.py`) | E1 (aucune dépendance fonctionnelle) | **LIVRÉ LOCALEMENT** — en attente de validation, aucun commit | 4 tests de rouge à vert : `TypeError` → 500 typé sans effet de bord ; empreinte illisible → 500 ; nonce non réutilisable après échec ; panne au mint → 500 sans nonce. Sonde sur serveur réel : avant `RemoteDisconnected`, après `{"code": "approval_check_failed"}` et aucun fichier créé |
+| **E2** | Classification **par effet** aux points d'appel : `fs:read`, `fs:write`, `net:egress`, `process:spawn`, `git:push`, dérivée des capacités déclarées et **non** du nom d'outil | UH (`uh/effects.py`, `uh/toolsets/*`, `uh/mode_gate.py`) puis UHB (`uhb/tools/catalog.py`) | E1 | **UH LIVRÉ LOCALEMENT** — en attente de validation · **moitié UHB non commencée** (décision ci-dessous) · aucun commit | le contournement « `curl` au lieu de `read_file` » est refusé ; un outil renommé garde son effet ; aucune règle sur le verbe — 10 tests dans `tests/test_effects.py`, dont la complétude des déclarations et la contre-épreuve (déclarer `write_file` en `fs:read` fait tomber 3 tests) |
+| **E3** | Détection de secret à l'egress (`net:egress`) : entropie et motifs `.env`, fail-closed | UH + UHB | E2 | **À DÉVELOPPER** — GO non donné | seuil et corpus fixés **avant** la règle ; faux positifs mesurés (hashes, base64 d'images, clés publiques, ids de commit) ; taux publié |
+| **E4** | **P0-3C** — isolation de UHB sous une autre identité Windows (ACL, socket, lancement, supervision) | UHB + `uh/uhb_spawn.py` | décision de distribution du secret (a/b/c, voir plus bas) | **À DÉVELOPPER** — contrat non figé | mesure avant/après : un processus sous `searc` échoue à lire le secret **et** à exécuter ; refus vérifié, pas seulement ACL réputées correctes |
+| **E5** | **P0-2** — terminal : refus des commandes non analysables, approbation des destructions connues, `del /q` corrigé, matrice Windows/Linux | UH (`uh/toolsets/terminal.py`) | E2 | **À DÉVELOPPER** — GO non donné | les cinq formes mesurées le 02/12 (`del`, `cmd /c del`, `del && …`, `for %f … do del`, `del /q`) deviennent refus ou approbation ; plus aucun refus accidentel |
+
+### Décision E2 côté UHB — non tranchée, donc non codée
+
+`uhb/tools/catalog.py` porte un champ `required_permissions` **vide pour tous les outils**,
+avec une justification écrite dans son en-tête : « UHB has exactly one permission axis, the
+mode's `tools` list. Inventing a second one here would create a second policy, and two
+policies is how a surface ends up refusing in one place and allowing in another. » Remplir
+ce champ serait donc une décision d'architecture, pas un ajout : elle demande son propre GO.
+En attendant, UH classe ses outils locaux et laisse **non classé** tout outil distant —
+donc withheld dans un mode restreint, exactement comme avant.
+
+Invariants décidés le 2026-12-03, à ne pas rouvrir sans mesure contraire :
+
+- le hash de payload, l'usage unique et le TTL vivent dans **l'autorité d'approbation**
+  (UHB `issue/consume_approval`, UH `ApprovalGate`) — jamais réimplémentés dans `guard.py` ;
+- TTL maintenu à **120 s** : allonger élargit la fenêtre d'un nonce volé ; si l'UX gêne,
+  on redemande plutôt que d'allonger ;
+- `guard.py` ne déclare aucun effet qu'il ne voit pas : il médiatise l'écriture, et rien d'autre ;
+- dans E4, « UH présente le secret sans exposer le fichier à l'agent » est contradictoire
+  tant que UH tourne sous l'identité de l'agent : trancher entre (a) saisie humaine par
+  session, (b) UH ne présente rien et reçoit un nonce, (c) secret à portée étroite
+  (émettre un nonce, pas exécuter).
+
+### Déjà livré, non publié (2026-12-03)
+
+- **P0-1** — une approbation couvre une action, pas un outil : `sha256(tool, params, cwd,
+  mode, policy)` recalculé à l'exécution, `409 approval_params_mismatch`, nonce brûlé même
+  en cas de divergence. Preuve : UH 2 764 passed, UHB 510 passed, ruff/mypy verts. Non committé.
+- **P0-3A** — secret opérateur **distinct** du secret de shutdown, trois refus 403 typés
+  (`not_configured`, `missing`, `invalid`), relu à chaque requête, jamais journalisé,
+  diagnostic relayé jusqu'à UH. Preuve : idem, plus `/shutdown` 29 passed.
+- Limite écrite aux trois endroits utiles (refus, README UHB, README UH) : un processus
+  sous le même compte Windows et lisant le fichier secret reproduit ces appels. **E4 est
+  le seul lot qui la ferme.**
+
 ### Règles de ce jalon
 
 Un test rouge avant chaque correctif, un propriétaire par lot, aucune fusion
