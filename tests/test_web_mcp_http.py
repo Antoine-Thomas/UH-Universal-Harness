@@ -382,3 +382,65 @@ def test_never_ask_again_is_a_session_decision(tmp_path, monkeypatch) -> None:
     # Another server is still gated.
     assert gate.ask("atelier", "write_file", {}, notify=notify, timeout=0.1) is False
     assert len(asked) == 1, "an untrusted server still asks"
+
+
+def test_a_trusted_scope_does_not_authorise_other_arguments() -> None:
+    """« Toujours autoriser » vaut pour l'action, pas pour la portée.
+
+    Mesuré le 03/12 : `trust("positron")` faisait passer n'importe quel appel du même
+    serveur, arguments compris — une autorisation donnée pour `{"x": 1}` valait pour
+    `{"x": 2}`. Deux appels au même outil avec des arguments différents doivent poser
+    deux questions ; les mêmes arguments ne doivent pas en reposer une.
+    """
+    gate = mcp_http.ApprovalGate()
+    asked: list[dict] = []
+
+    def notify(event):
+        asked.append(event)
+        threading.Timer(0.01, lambda: gate.resolve(event["id"], True, always=True)).start()
+
+    assert gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=2.0) is True
+    assert gate.ask("positron", "click", {"x": 2}, notify=notify, timeout=2.0) is True
+    assert len(asked) == 2, "une autre action doit être soumise à l'humain"
+    assert all("digest" in event for event in asked), "le ticket doit porter l'empreinte"
+
+    asked.clear()
+    assert gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=1.0) is True
+    assert asked == [], "la même action, elle, n'est pas reposée"
+
+    assert gate.trusted() == ["positron"], "trusted() garde son contrat : des portées"
+
+
+def test_two_tools_with_the_same_arguments_are_two_actions() -> None:
+    """L'empreinte couvre l'outil : sinon un accord donné pour `click` ouvre `delete`.
+
+    Mesure de relecture (04/12) : l'empreinte ne portait que sur les arguments, et la
+    portée sur le serveur. `click {"x": 1}` puis `delete {"x": 1}` sur le même serveur
+    partageaient donc l'empreinte — « toujours autoriser » pour le premier couvrait le
+    second, sans nouvelle question.
+    """
+    gate = mcp_http.ApprovalGate()
+    asked: list[dict] = []
+
+    def notify(event):
+        asked.append(event)
+        threading.Timer(0.01, lambda: gate.resolve(event["id"], True, always=True)).start()
+
+    assert gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=2.0) is True
+    assert gate.ask("positron", "delete", {"x": 1}, notify=notify, timeout=2.0) is True
+
+    assert len(asked) == 2, "un autre outil est une autre action : il doit être demandé"
+    assert asked[0]["digest"] != asked[1]["digest"], "deux actions, deux empreintes"
+
+
+def test_arguments_that_are_not_json_are_never_authorised() -> None:
+    """Pas d'empreinte, pas d'accord : on refuse au lieu de signer une substitution."""
+    gate = mcp_http.ApprovalGate()
+    asked: list[dict] = []
+
+    def notify(event):
+        asked.append(event)
+
+    assert gate.ask("positron", "click", {"x": object()}, notify=notify, timeout=0.2) is False
+    assert asked == [], "aucune question n'est posée pour une action sans empreinte"
+    assert gate.trusted() == []

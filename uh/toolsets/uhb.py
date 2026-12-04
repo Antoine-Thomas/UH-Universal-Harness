@@ -419,6 +419,38 @@ def _mode_from_detail(detail: str) -> str:
 # --------------------------------------------------------------------------- #
 # transport
 # --------------------------------------------------------------------------- #
+def _operator_headers() -> Dict[str, str]:
+    """The operator secret UHB expects on the two routes that run code (P0-3A).
+
+    Imported lazily: a module-level import of `uh.uhb_spawn` here would close the cycle
+    `mcp_http` -> `toolsets.uhb` -> `uhb_spawn`. Empty when UH holds no secret — the
+    header is then absent and UHB answers ``operator_token_missing``, which is the
+    honest outcome: better a clear 403 than a silent pass.
+    """
+    from ..uhb_spawn import operator_token
+
+    token = operator_token()
+    return {"X-UHB-Token": token} if token else {}
+
+
+def _refusal_because(response: "httpx.Response") -> str:
+    """UHB's own words for a refused nonce, code first — it names the fix.
+
+    ``operator_token_not_configured`` arrive ici avec la commande à lancer ; la remplacer
+    par un « refusé » générique ferait perdre le seul élément actionnable de la réponse.
+    """
+    payload = _json(response) or {}
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict):
+        code = str(error.get("code") or "").strip()
+        message = str(error.get("message") or "").strip()
+        if code and message:
+            return f"{code}: {message}"
+        if message or code:
+            return message or code
+    return f"UHB refused the approval request (HTTP {response.status_code})"
+
+
 @contextmanager
 def _client(timeout: float, client: Optional[httpx.Client]) -> Iterator[httpx.Client]:
     """Reuse an injected client (tests), or own a short-lived one per call."""
@@ -496,6 +528,10 @@ class Uhbtoolset:
         #: modes that do declare them. This is what turns "unknown tool" into a
         #: typed `mode_forbidden` for the interface's « Autoriser » card (point 2).
         self.blocked: Dict[str, Dict[str, Any]] = {}
+        #: Pourquoi UHB a refusé le dernier nonce (P0-3A). Sans cela, un serveur sans
+        #: secret opérateur produisait « uhb did not issue one », qui n'indique pas quoi
+        #: faire — alors que la réponse de UHB, elle, nomme le fichier à créer.
+        self._approval_error: str = ""
         #: The mode read once from `/status`, so `explain_missing` never asks twice.
         self._mode: str = ""
         #: P2-9 : contrat lu une fois par instance — (état, phrase), None tant que
@@ -627,24 +663,41 @@ class Uhbtoolset:
             "reason": "approval_refused",
         }
 
-    def _mint_approval(self) -> Optional[str]:
+    def _mint_approval(self, params: Optional[Dict[str, Any]] = None) -> Optional[str]:
         """Ask UHB for the nonce one run is allowed to carry; `None` on any doubt.
+
+        ``params`` est l'action que le nonce couvre. Le champ est additif : un UHB qui
+        ne le lit pas ignore un paramètre inconnu et mint comme avant — c'est ce qui
+        permet de livrer UH d'abord, puis de rendre la vérification obligatoire côté
+        UHB (P0-1, étape 2). Sans lui, deux extraits différents obtenaient le même
+        nonce, et rien ne pouvait être comparé.
 
         UHB is the authority here, so a refusal, a timeout or a payload without an id
         all mean the same thing: nothing runs. Returning an empty string instead
         would push the decision to the next layer, which is exactly what the nonce
         exists to prevent.
         """
+        body: Dict[str, Any] = {"tool": EXECUTE_TOOL}
+        if params is not None:
+            body["params"] = params
+        self._approval_error = ""
         try:
             with _client(self.timeout, self.client) as http:
-                response = http.post(f"{self.url}/tools/approvals", json={"tool": EXECUTE_TOOL})
-        except Exception:  # noqa: BLE001 - no nonce means no run
+                response = http.post(
+                    f"{self.url}/tools/approvals", json=body, headers=_operator_headers()
+                )
+        except Exception as exc:  # noqa: BLE001 - no nonce means no run
+            self._approval_error = f"UHB is unreachable ({exc.__class__.__name__})"
             return None
         if response.status_code != 200:
+            self._approval_error = _refusal_because(response)
             return None
         payload = _json(response)
         nonce = (payload or {}).get("approval_id") if isinstance(payload, dict) else None
-        return str(nonce) if nonce else None
+        if not nonce:
+            self._approval_error = "UHB answered without an approval id"
+            return None
+        return str(nonce)
 
     # -- catalogue-driven tools --------------------------------------------- #
     def _discover(self) -> None:
@@ -751,12 +804,13 @@ class Uhbtoolset:
             # The operator's answer was carried by `call()`. UHB wants its own proof:
             # a nonce it mints, single use, and checks itself. Without one, nothing
             # runs — including here, rather than sending a body that would be refused.
-            nonce = self._mint_approval()
+            nonce = self._mint_approval({"code": body.get("code")})
             if nonce is None:
                 return {
                     "error": (
                         "execute_code needs an approval nonce and UHB did not "
-                        "issue one: nothing was executed"
+                        f"issue one — {self._approval_error or 'no reason given'}. "
+                        "Nothing was executed."
                     ),
                     "type": "forbidden",
                     "kind": "forbidden",
@@ -767,7 +821,11 @@ class Uhbtoolset:
             body["approval_id"] = nonce
         try:
             with _client(self._call_timeout(name, arguments), self.client) as http:
-                response = http.post(f"{self.url}{path}", json=body)
+                # Le secret opérateur n'accompagne que la route qui exécute du code :
+                # l'envoyer sur les routes de lecture élargirait son exposition sans rien
+                # protéger (P0-3A).
+                headers = _operator_headers() if path == "/tools/execute" else None
+                response = http.post(f"{self.url}{path}", json=body, headers=headers)
         except Exception:  # noqa: BLE001 - transport failure is a tool result
             return _unreachable()
         if response.status_code >= 400:
