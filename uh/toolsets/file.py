@@ -27,6 +27,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable, List
 
+from ..effects import FS_READ, FS_WRITE
 from ..sandbox import (
     allowed_paths,
     default_workspace,
@@ -49,6 +50,18 @@ SKIP_DIRS = {
     "dist",
     "build",
     ".pytest_cache",
+}
+
+
+#: Déclaration des effets (E2). Elle vit à côté des schémas, dans le module qui définit
+#: l'outil : c'est ce lien qui fait qu'un renommage ne change pas la permission.
+#: `read_pdf` lit ; `patch` lit **et** écrit, parce qu'il doit lire avant de remplacer.
+EFFECTS: dict[str, frozenset[str]] = {
+    "read_file": frozenset({FS_READ}),
+    "search_files": frozenset({FS_READ}),
+    "read_pdf": frozenset({FS_READ}),
+    "write_file": frozenset({FS_WRITE}),
+    "patch": frozenset({FS_READ, FS_WRITE}),
 }
 
 

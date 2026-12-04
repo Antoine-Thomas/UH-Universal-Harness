@@ -105,6 +105,17 @@ EXECUTE_MAX_TIMEOUT = 300.0
 EXECUTE_MIN_TIMEOUT = 1.0
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
+#: Le plan de contrôle local : lire l'état, les modes, un plan de routage, le catalogue.
+#: Aucun effet sur le disque, aucune sortie hors de la boucle locale — donc une liste
+#: vide, et non « pas déclaré » : ne rien faire est le cas le plus sûr.
+EFFECTS: dict[str, frozenset[str]] = {
+    "uhb_status": frozenset(),
+    "uhb_modes": frozenset(),
+    "uhb_route": frozenset(),
+    "describe_tools": frozenset(),
+}
+
+
 TOOLS: List[dict] = [
     {
         "type": "function",

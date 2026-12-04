@@ -34,6 +34,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from ..effects import NET_EGRESS
+
 #: L'endpoint HTML historique, gardé comme dernier recours (aucune clé requise).
 DDG_ENDPOINT = "https://html.duckduckgo.com/html/"
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
@@ -72,6 +74,14 @@ STORED_KEYS = {
     "tavily": ("tavily_key", "tavily"),
     "searxng_url": ("searxng_url",),
 }
+
+#: Chercher, texte ou image, ne touche aucun fichier : c'est un appel sortant qui lit,
+#: donc compatible avec un mode en lecture seule.
+EFFECTS: dict[str, frozenset[str]] = {
+    "web_search": frozenset({NET_EGRESS}),
+    "web_image_search": frozenset({NET_EGRESS}),
+}
+
 
 TOOLS: List[dict] = [
     {

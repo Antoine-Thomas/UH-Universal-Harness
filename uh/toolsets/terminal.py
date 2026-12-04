@@ -60,10 +60,18 @@ from pathlib import Path
 from typing import List
 
 from .. import sandbox
+from ..effects import ALL as ALL_EFFECTS
 from .file import default_workspace
 
 MAX_OUTPUT_CHARS = 20_000
 MAX_TIMEOUT = 600
+
+#: Un shell, c'est tous les effets à la fois : il lit et écrit des fichiers, sort sur
+#: le réseau (curl), lance des processus, pousse sur un dépôt. Le classer ainsi est ce
+#: qui empêche de contourner une permission de lecture en changeant d'outil — le
+#: découpage fin par commande appartient au lot terminal (E5), pas à ce module.
+EFFECTS: dict[str, frozenset[str]] = {"terminal": ALL_EFFECTS}
+
 
 TOOLS: List[dict] = [
     {
