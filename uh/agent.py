@@ -29,6 +29,13 @@ Fail-closed rules:
 * any exception raised by a toolset becomes a ``tool`` message holding the
   error text; the loop keeps going and nothing propagates to the caller;
 * an unknown tool name becomes an error message, not a crash;
+* a call the *provider* could not parse (Gemini's ``malformed_tool_call``
+  sentinel) is a ``protocol_error``, not a permission refusal: nothing is executed,
+  the refusal budget is untouched, and the turn stops after two of them instead of
+  paying for a conversation that cannot progress;
+* a name this request never declared is a refusal with its own reason
+  (``undeclared_tool_call``): a phantom tool and a real tool this process does not
+  mount look identical from here, and both keep the refusal budget;
 * if ``max_iterations`` provider calls happen without a final assistant
   message, ``BudgetExhausted`` is raised - the history is never silently
   truncated.
@@ -154,6 +161,16 @@ def _ensure_call_ids(message: dict) -> None:
 #: stopped. One refusal is information; two is a retry; three is a loop that costs
 #: the user a provider call each time and cannot succeed.
 _REFUSAL_LIMIT = 3
+
+#: The name a provider gives a tool call it failed to parse. Measured 02/12: Gemini,
+#: through an OpenAI-compatible gateway, sends it as a real tool call carrying
+#: ``{"error": "MALFORMED_FUNCTION_CALL", "message": "Function call is empty"}``.
+#: Dispatching it like any other call turned a protocol failure into « outil
+#: interdit » in the transcript and let the turn carry on as if a tool had refused.
+MALFORMED_TOOL_CALL = "malformed_tool_call"
+#: How many protocol failures one turn tolerates. Two: the first is information for
+#: the model, the second says the provider is broken - a third only buys latency.
+_PROTOCOL_LIMIT = 2
 
 #: How many times a turn re-asks a model that answered with a code block instead of
 #: calling a tool it was offered (point 3). Two, not one: a small local model often
@@ -314,6 +331,23 @@ def _missing_explanation(toolsets: Optional[Dict[str, "Toolset"]], name: str) ->
     return None
 
 
+def _malformed_evidence(name: str, args: dict, declared: Dict[str, "Toolset"]) -> Optional[str]:
+    """Why this call is a provider parse failure, or ``None``.
+
+    Two signals, and the name is the strong one: the provider's own sentinel, or -
+    for a gateway that renames it - an argument carrying ``MALFORMED_FUNCTION_CALL``
+    on a name this request never declared. A *declared* tool is never reclassified on
+    an argument alone: a tool may legitimately take a field called ``error``.
+    """
+    detail = str((args or {}).get("message") or "").strip()
+    marker = str((args or {}).get("error") or "").strip()
+    if str(name or "") == MALFORMED_TOOL_CALL:
+        return detail or marker or "malformed function call"
+    if str(name or "") not in declared and marker == "MALFORMED_FUNCTION_CALL":
+        return detail or marker
+    return None
+
+
 def _execute(
     index: Dict[str, "Toolset"],
     name: str,
@@ -329,19 +363,47 @@ def _execute(
     the user pays for a conversation that cannot progress.
 
     A refusal is structured, not a sentence: ``type: "forbidden"`` for a tool that
-    is not offered in this mode, ``type: "invalid_arguments"`` for a call the
-    tool's own schema rejects (nothing is executed), ``type: "tool_error"`` for a
-    tool that raised. The interface shows them all, and none is retried silently.
+    is not offered in this mode or not declared in this request, ``type:
+    "invalid_arguments"`` for a call the tool's own schema rejects (nothing is
+    executed), ``type: "tool_error"`` for a tool that raised, and ``type:
+    "protocol_error"`` for a call that was never a tool at all (the provider's own
+    ``malformed_tool_call`` sentinel).
+    The interface shows them all, and none is retried silently.
     """
-    toolset = index.get(name)
     refused = False
-    if toolset is None:
-        refused = True
+    malformed = _malformed_evidence(name, args, index)
+    toolset = None if malformed is not None else index.get(name)
+    if malformed is not None:
+        # Answered before the name is looked up, because nothing here was ever a
+        # tool: Gemini sends `malformed_tool_call` as a call, with the reason in
+        # `error`. Dispatching it as a normal call is what made a provider failure
+        # read as « outil interdit » and let the turn carry on (measured 02/12).
         payload: dict = {
-            "error": f"tool '{name}' is not available in this mode. Available: {sorted(index)}",
+            "error": (
+                "the provider could not parse its own tool call; nothing was executed"
+                + (f": {malformed}" if malformed else "")
+            ),
+            "type": "protocol_error",
+            "reason": "upstream_malformed_call",
+            "tool": name or MALFORMED_TOOL_CALL,
+        }
+    elif toolset is None:
+        # A name no mode explains and no toolset knows. Two causes, and the answer is
+        # the same: a phantom name invented by the model, or a real tool this process
+        # does not mount (`terminal` when the server was started without it, an MCP
+        # server that is down). Both are refusals - a door that exists elsewhere can
+        # be opened, an invented name cannot - so the refusal budget still applies.
+        # Only the name is new: `reason` says « undeclared », not « unknown ».
+        refused = True
+        payload = {
+            "error": (
+                f"`{name}` is not one of the tools this request declared; nothing was "
+                f"executed. Available: {sorted(index)}"
+            ),
             "type": "forbidden",
+            "reason": "undeclared_tool_call",
             "tool": name,
-            "reason": "unknown_tool",
+            "available": sorted(index),
         }
         # The mode is the cause more often than the name is wrong: a model replays
         # a tool it saw in a previous mode. Ask the toolset that knows, so the
@@ -359,7 +421,10 @@ def _execute(
             except Exception:  # noqa: BLE001 - an explanation never breaks a turn
                 explanation = None
         if explanation is not None:
+            refused = True
             payload.update(explanation)
+            payload["type"] = str(explanation.get("type") or "forbidden")
+            payload["reason"] = str(explanation.get("reason") or "unknown_tool")
         elif name == "execute_code":
             # The one absence that has a precise, actionable cause. "Not allowed
             # in this mode" sent the operator looking at modes and personas for
@@ -372,6 +437,7 @@ def _execute(
                 "loopback URL. Restart the server with that variable to get the tool."
             )
             payload["reason"] = "execute_code_not_exposed"
+            refused = True
     else:
         problem = _argument_problem(toolset, name, args)
         if problem is not None:
@@ -403,6 +469,37 @@ def _execute(
     if call_id:
         message["tool_call_id"] = call_id
     return message, refused
+
+
+def _protocol_reason(message: dict) -> str:
+    """The typed protocol failure a tool message carries, or ``""``."""
+    try:
+        payload = json.loads(message.get("content") or "{}")
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict) or payload.get("type") != "protocol_error":
+        return ""
+    return str(payload.get("reason") or "protocol_error")
+
+
+#: One sentence per protocol cause. « The model asked for a tool it may not use » is
+#: NOT one of them: that is a refusal (`forbidden`), with its own notice and budget.
+PROTOCOL_NOTICES = {
+    "upstream_malformed_call": (
+        "le fournisseur n'a pas pu analyser son propre appel d'outil : rien n'a été exécuté"
+    ),
+}
+PROTOCOL_STOP_NOTICE = (
+    "tour arrêté : le fournisseur a envoyé plusieurs appels d'outils inexploitables ; "
+    "rien n'a été exécuté"
+)
+
+
+def _protocol_notice(name: str, reason: str) -> str:
+    sentence = PROTOCOL_NOTICES.get(
+        reason, "appel d'outil inexploitable : rien n'a été exécuté"
+    )
+    return f"`{name or MALFORMED_TOOL_CALL}` — {sentence}"
 
 
 def last_assistant_message(messages: Iterable[dict]) -> dict | None:
@@ -561,6 +658,11 @@ def run_turn(
     nudges_left = 0 if wants_code else (_NUDGE_LIMIT if runnable else 0)
     #: Per (tool, arguments): how many more refusals the loop tolerates this turn.
     refusals_left: Dict[tuple[str, str], int] = {}
+    #: How many provider protocol failures this turn tolerates before it stops. A
+    #: separate budget on purpose: a broken gateway must not spend the counter that
+    #: exists to stop a model hammering a locked door, and a locked door must not be
+    #: read as a broken gateway.
+    protocol_left = _PROTOCOL_LIMIT
 
     for _iteration in range(1, total_iterations + 1):  # the count is only for the error
         outgoing = context.prepare(history) if context is not None else history
@@ -624,6 +726,19 @@ def run_turn(
             call_id, name, args = _split_call(call)
             result, refused = _execute(index, name, args, call_id, toolsets, explain_missing)
             history.append(result)
+            # A provider that could not send a usable call is answered (the replay
+            # needs one tool message per call id) and then bounded, but never counted
+            # as a refusal: nothing was attempted against a permission.
+            protocol = _protocol_reason(result)
+            if protocol:
+                protocol_left -= 1
+                if on_notice is not None:
+                    on_notice(_protocol_notice(name, protocol))
+                if protocol_left <= 0:
+                    if on_notice is not None:
+                        on_notice(PROTOCOL_STOP_NOTICE)
+                    return history
+                continue
             if not refused:
                 continue
             # One counter per name AND arguments, not per name: a model repeating

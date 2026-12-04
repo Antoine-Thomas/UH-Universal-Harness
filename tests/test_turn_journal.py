@@ -149,6 +149,48 @@ def test_a_turn_journals_its_tools_and_its_end(tmp_path, monkeypatch) -> None:
     assert "turn_end" in text and "reason=done" in text
 
 
+class TwoToolsThenAnswer:
+    """Deux appels d'outil dans un seul message, puis la réponse."""
+
+    model = "stub:1b"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def chat(self, messages, tools, *, on_token=None):
+        self.calls += 1
+        if self.calls == 1:
+            return {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "sleep_tool", "arguments": {"seconds": 0.01}}},
+                    {"function": {"name": "sleep_tool", "arguments": {"seconds": 0.01}}},
+                ],
+            }
+        return {"role": "assistant", "content": "fini"}
+
+
+def test_the_turn_end_counts_the_tool_calls_it_saw(tmp_path, monkeypatch) -> None:
+    """`tools=` était `len(tool_since)`, c'est-à-dire les outils encore EN COURS.
+
+    À la fin d'un tour, ce dictionnaire est vide par construction : le journal
+    annonçait `tools=0` sur un tour qui venait d'exécuter deux appels — c'est ce
+    contresens qui a rendu l'audit du 02/12 difficile. Le chiffre est désormais
+    compté, pas déduit d'un état.
+    """
+    app = make_app(tmp_path, monkeypatch, provider=TwoToolsThenAnswer())
+    monkeypatch.setattr(
+        web_app, "_toolsets", lambda _app, **kwargs: {"slow": SlowToolset(0.01)}
+    )
+
+    run_chat(app)
+
+    ends = [line for line in journal().splitlines() if "turn_end" in line]
+    assert ends, journal()
+    assert "tools=2" in ends[-1], ends[-1]
+
+
 def test_a_turn_that_never_answers_is_journalled_as_a_deadline(tmp_path, monkeypatch) -> None:
     class Hanging:
         model = "stub:1b"

@@ -2297,13 +2297,19 @@ def create_app(
         # P3-16b: the runs of this turn, so they can be closed when it ends. UHB owns
         # the decision; this list only carries the gesture.
         turn_runs: list[dict] = []
+        #: How many tool calls this turn emitted. Counted, not inferred: the turn log
+        #: used to print `tools=len(tool_since)`, which is the number of tools still
+        #: RUNNING at the end of the turn - structurally 0, and read as "no tool ran"
+        #: on the very turn that ran two (measured 02/12).
+        tool_calls_made = 0
 
         def emit(event: dict) -> None:
-            nonlocal turn_reason
+            nonlocal turn_reason, tool_calls_made
             kind = str(event.get("type") or "")
             try:
                 if kind == "tool_call":
                     name = str(event.get("name") or "tool")
+                    tool_calls_made += 1
                     tool_since[name] = time.perf_counter()
                     turnlog.event("tool_start", turn=turn_id, tool=name)
                 elif kind == "answer":
@@ -2472,7 +2478,7 @@ def create_app(
                     turn=turn_id,
                     reason=turn_reason,
                     ms=int((time.perf_counter() - turn_started) * 1000),
-                    tools=len(tool_since),
+                    tools=tool_calls_made,
                     # Point 3: how many times the turn re-asked a model that pasted
                     # code instead of calling the tool it was offered.
                     nudges=int(getattr(session_obj, "last_nudges", 0) or 0),

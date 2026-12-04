@@ -81,16 +81,23 @@ def tool_messages(history: list[dict]) -> list[dict]:
 # --------------------------------------------------------------------------- #
 # the two refusals are told apart
 # --------------------------------------------------------------------------- #
-def test_an_unknown_tool_is_forbidden_and_says_so() -> None:
+def test_an_unknown_tool_is_a_protocol_failure_and_says_so() -> None:
+    """Un nom inventé n'est pas une permission refusée : c'est une requête invalide.
+
+    Le modèle a demandé un outil qui n'existe pas dans cette requête. Ce n'est pas
+    une porte fermée (l'opérateur ne peut pas l'ouvrir), donc ce n'est pas un refus :
+    c'est une erreur de protocole, comptée dans son propre budget (`run_turn`).
+    """
     toolset = RecordingToolset()
 
     message, refused = _execute({"probe": toolset}, "nope", {})
 
     payload = json.loads(message["content"])
-    assert refused is True
+    assert refused is True, "un nom non déclaré peut désigner une porte fermée : le budget s'applique"
     assert payload["type"] == "forbidden"
-    assert payload["reason"] == "unknown_tool"
+    assert payload["reason"] == "undeclared_tool_call"
     assert "Available" in payload["error"]
+    assert payload["available"] == ["probe"]
     assert toolset.calls == []
 
 

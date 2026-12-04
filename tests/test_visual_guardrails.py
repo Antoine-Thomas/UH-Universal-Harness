@@ -1,0 +1,399 @@
+"""Lot A du Volet 8 — le garde-fou visuel, et les erreurs de protocole.
+
+Mesuré le 02/12 sur un tour réel : « dessine moi un chien » a reçu tout le catalogue
+(le drapeau ``UH_INTENT_ROUTING`` était absent), a appelé `execute_code`, a dessiné
+un chien en ``matplotlib.patches`` — pendant qu'un message système disait « aucune
+capacité de génération installée ». Deux corrections, et leurs contre-épreuves :
+
+* une demande de **fabrication** d'image retire du tour les outils qui pourraient y
+  répondre, que le drapeau du routeur soit posé ou non — et « fais un graphique »
+  garde `execute_code` ;
+* un appel que le fournisseur n'a pas su envoyer (``malformed_tool_call``) ou qui ne
+  désigne aucun outil déclaré est une **erreur de protocole** typée, pas un refus de
+  permission.
+
+Les deux premiers tests passent par ``POST /api/sessions/{id}/chat`` : ce qui est
+asséré est la liste d'outils que le modèle a réellement reçue, jamais une fonction
+interne — c'est `request.tools` qui décidait du dessin, pas la prose du prompt.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+import httpx  # noqa: E402
+
+from uh import agent  # noqa: E402
+from uh.web.app import create_app  # noqa: E402
+from uh.web.sse import parse_frames  # noqa: E402
+
+TOKEN = "test-token-visual-guardrails"
+BASE = "http://127.0.0.1:8766"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+EXECUTE = (
+    "execute_code",
+    "Run Python and return its output; save a .png for a chart, a plot or a diagram.",
+)
+IMAGE_SEARCH = ("web_image_search", "Search existing images with their licence and author.")
+READ_FILE = ("read_file", "Read a file from the workspace.")
+
+
+class CatalogueToolset:
+    """Un toolset minimal : un nom, des specs, et un `call` qui se souvient."""
+
+    def __init__(self, name: str, entries: list[tuple[str, str]]) -> None:
+        self.name = name
+        self.tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool,
+                    "description": description,
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+            for tool, description in entries
+        ]
+        self.calls: list[str] = []
+
+    def call(self, name: str, args: dict) -> dict:
+        self.calls.append(name)
+        return {"ok": True}
+
+
+class RecordingProvider:
+    """Répond une phrase et retient les outils qu'on lui a montrés."""
+
+    model = "stub:1b"
+
+    def __init__(self) -> None:
+        self.offered: list[list[str]] = []
+        self.calls = 0
+
+    def chat(self, messages, tools, *, on_token=None):
+        self.calls += 1
+        self.offered.append([spec["function"]["name"] for spec in tools])
+        return {"role": "assistant", "content": "je ne fabrique pas d'image"}
+
+
+@pytest.fixture(autouse=True)
+def _journal_in_the_test_home() -> object:
+    """Le journal du tour cache son handler : chaque test a son propre UH_HOME.
+
+    Sans cette remise à zéro, `turn_offer` s'écrit dans le fichier du test
+    précédent (dossier supprimé), et une assertion sur le journal mesure le vide.
+    """
+    from uh import turnlog
+
+    turnlog.reset_for_tests()
+    yield
+    turnlog.reset_for_tests()
+
+
+def _app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: object):
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("UH_HOME", str(home))
+    # Le défaut de l'installation de l'opérateur : le routeur est éteint. C'est
+    # précisément dans cet état que le chien matplotlib a été dessiné.
+    monkeypatch.delenv("UH_INTENT_ROUTING", raising=False)
+    monkeypatch.delenv("UH_UHB_EXECUTE", raising=False)
+
+    catalogue = {
+        "uhb": CatalogueToolset("uhb", [EXECUTE]),
+        "web_search": CatalogueToolset("web_search", [IMAGE_SEARCH]),
+        "file": CatalogueToolset("file", [READ_FILE]),
+    }
+
+    def build(workspace, *, notify=None, read_roots=None):
+        return dict(catalogue)
+
+    from uh.web import app as app_module
+
+    monkeypatch.setattr(app_module, "build_toolsets", build)
+    return create_app(
+        token=TOKEN,
+        port=8766,
+        workspace=tmp_path,
+        provider_factory=lambda kind, model: provider,
+        kind="stub",
+        model="stub:1b",
+    )
+
+
+def _client(app) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE)
+
+
+def _turn(app, message: str) -> list[tuple[str, dict]]:
+    """Un tour complet par la vraie route du chat, et les frames SSE qui en sortent."""
+
+    async def scenario():
+        async with _client(app) as http:
+            created = (await http.post("/api/sessions", json={"title": "t"}, headers=AUTH)).json()
+            session_id = created["session"]["id"]
+            reply = await http.post(
+                f"/api/sessions/{session_id}/chat", json={"message": message}, headers=AUTH
+            )
+            assert reply.status_code == 200
+            return parse_frames(reply.text)
+
+    return asyncio.run(scenario())
+
+
+# --------------------------------------------------------------------------- #
+# A1/A2 — la demande de dessin ne reçoit aucun outil capable de dessiner
+# --------------------------------------------------------------------------- #
+def test_a_drawing_request_offers_no_tool_that_can_draw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = RecordingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    frames = _turn(app, "dessine-moi un chien précis et réaliste")
+
+    offered = provider.offered[0]
+    assert "execute_code" not in offered, "matplotlib ne doit plus être la réponse à un dessin"
+    assert "web_image_search" not in offered, "une photo ne remplace pas la fabrication demandée"
+    assert "read_file" in offered, "on ne désarme pas le reste du chat pour autant"
+
+    notices = [data.get("message", "") for event, data in frames if event == "notice"]
+    assert any("aucune capacité de génération" in text for text in notices), notices
+
+
+def test_the_withheld_names_reach_the_turn_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """« withheld » doit dire QUOI : un journal qui compte sans nommer ne se relit pas."""
+    provider = RecordingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    _turn(app, "dessine un chat")
+
+    logged = tmp_path / "home" / "uh-web.log"
+    text = logged.read_text(encoding="utf-8")
+    line = next(line for line in text.splitlines() if "turn_offer" in line)
+    assert "withheld=" in line
+    assert "execute_code" in line and "web_image_search" in line
+
+
+def test_a_chart_request_keeps_the_code_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Contre-épreuve : le garde-fou est étroit, il ne coupe pas les graphiques."""
+    provider = RecordingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    _turn(app, "fais un graphique des ventes")
+
+    assert "execute_code" in provider.offered[0]
+
+
+def test_the_prompt_words_alone_do_not_hide_a_real_photo_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """« trouve une photo » n'est pas une fabrication : la recherche reste offerte."""
+    provider = RecordingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    _turn(app, "trouve une photo de chien")
+
+    assert "web_image_search" in provider.offered[0]
+
+
+class InsistingProvider:
+    """Appelle `execute_code` malgré le retrait : le refus doit nommer la vraie cause."""
+
+    model = "stub:1b"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def chat(self, messages, tools, *, on_token=None):
+        self.calls += 1
+        if self.calls == 1:
+            return {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_draw",
+                        "type": "function",
+                        "function": {
+                            "name": "execute_code",
+                            "arguments": json.dumps({"code": "import matplotlib"}),
+                        },
+                    }
+                ],
+            }
+        return {"role": "assistant", "content": "je ne peux pas dessiner"}
+
+
+def test_a_model_that_insists_gets_the_real_cause_not_the_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le refus typé doit dire « pas de générateur », pas « relance avec un drapeau ».
+
+    Sans cette explication, un modèle qui appelle `execute_code` quand même lisait
+    `execute_code_not_exposed` — et l'opérateur partait chercher `UH_UHB_EXECUTE`
+    alors que l'outil est publié : c'est la demande de dessin qui l'a écarté.
+    """
+    provider = InsistingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    frames = _turn(app, "dessine un chien")
+
+    results = [data for event, data in frames if event == "tool_result"]
+    assert results, frames
+    payload = json.loads(results[0]["content"])
+    assert payload["type"] == "forbidden"
+    assert payload["reason"] == "image_creation_withheld"
+    assert "UH_UHB_EXECUTE" not in payload["error"], "la cause est la génération, pas le drapeau"
+
+
+# --------------------------------------------------------------------------- #
+# A3 — les erreurs de protocole du fournisseur
+# --------------------------------------------------------------------------- #
+class ScriptedProvider:
+    """Rend ses réponses dans l'ordre, puis répète la dernière."""
+
+    model = "stub:1b"
+
+    def __init__(self, replies: list[dict]) -> None:
+        self.replies = replies
+        self.calls = 0
+
+    def chat(self, messages, tools, *, on_token=None):
+        self.calls += 1
+        return self.replies[min(self.calls - 1, len(self.replies) - 1)]
+
+
+def _sentinel_call(identifier: str = "call_m") -> dict:
+    """Le message 925 de la session du 02/12, tel qu'il est arrivé."""
+    return {
+        "id": identifier,
+        "type": "function",
+        "function": {
+            "name": "malformed_tool_call",
+            "arguments": json.dumps(
+                {
+                    "error": "MALFORMED_FUNCTION_CALL",
+                    "message": (
+                        "Malformed function call: Failed to parse function call: "
+                        "Function call is empty - no input to parse."
+                    ),
+                }
+            ),
+        },
+    }
+
+
+def _call(name: str, arguments: dict, identifier: str = "call_1") -> dict:
+    return {
+        "id": identifier,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def test_a_provider_sentinel_is_a_protocol_error_not_a_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le fournisseur n'a pas su envoyer son appel : rien n'est exécuté, et on le dit."""
+    toolset = CatalogueToolset("uhb", [EXECUTE])
+    provider = ScriptedProvider(
+        [
+            {"role": "assistant", "content": "", "tool_calls": [_sentinel_call()]},
+            {"role": "assistant", "content": "réponse finale"},
+        ]
+    )
+    notices: list[str] = []
+
+    history = agent.run_turn(
+        [{"role": "user", "content": "dessine un chien"}],
+        provider,
+        {"uhb": toolset},
+        on_notice=notices.append,
+    )
+
+    tools = [message for message in history if message.get("role") == "tool"]
+    assert [message.get("name") for message in tools] == ["malformed_tool_call"], (
+        "l'appel reçoit sa réponse (le rejeu l'exige), sous son propre nom"
+    )
+    payload = json.loads(tools[0]["content"])
+    assert payload["type"] == "protocol_error"
+    assert payload["reason"] == "upstream_malformed_call"
+    assert toolset.calls == [], "rien n'a été exécuté"
+    assert history[-1]["content"] == "réponse finale", "le tour continue sur une erreur de protocole"
+    assert any("fournisseur" in text for text in notices), notices
+
+
+def test_a_sentinel_never_spends_the_refusal_budget() -> None:
+    """Un refus de permission et une panne de fournisseur n'ont pas le même compteur."""
+    toolset = CatalogueToolset("uhb", [EXECUTE])
+    sentinel = {"role": "assistant", "content": "", "tool_calls": [_sentinel_call()]}
+    provider = ScriptedProvider([sentinel, sentinel, sentinel])
+    notices: list[str] = []
+
+    history = agent.run_turn(
+        [{"role": "user", "content": "dessine un chien"}],
+        provider,
+        {"uhb": toolset},
+        on_notice=notices.append,
+    )
+
+    assert provider.calls == agent._PROTOCOL_LIMIT, "le tour s'arrête sur son propre budget"
+    assert "tour arrêté" in notices[-1]
+    assert not any("refusé" in text for text in notices), "ce n'est pas un refus"
+    assert [message.get("name") for message in history if message.get("role") == "tool"] == [
+        "malformed_tool_call"
+    ] * agent._PROTOCOL_LIMIT
+
+
+def test_a_name_this_request_never_declared_is_refused_with_its_own_reason() -> None:
+    toolset = CatalogueToolset("uhb", [EXECUTE])
+    provider = ScriptedProvider(
+        [
+            {"role": "assistant", "content": "", "tool_calls": [_call("totally_unknown", {})]},
+            {"role": "assistant", "content": "ok"},
+        ]
+    )
+    notices: list[str] = []
+
+    history = agent.run_turn(
+        [{"role": "user", "content": "x"}], provider, {"uhb": toolset}, on_notice=notices.append
+    )
+
+    payload = json.loads(history[2]["content"])
+    assert payload["type"] == "forbidden", "une porte peut exister ailleurs : ce n'est pas une panne"
+    assert payload["reason"] == "undeclared_tool_call"
+    assert toolset.calls == []
+    assert history[-1]["content"] == "ok"
+    assert any("undeclared_tool_call" in text for text in notices), notices
+
+
+def test_a_withheld_tool_stays_a_permission_answer() -> None:
+    """L'ordre des causes est une garantie : un refus du routeur reste un refus.
+
+    Sans ce test, la nouvelle erreur de protocole pourrait avaler le refus typé
+    `not_offered` que l'interface traduit par « avec tous les outils ».
+    """
+
+    def explain(name: str) -> dict:
+        return {
+            "error": f"`{name}` n'est pas offert pour ce tour",
+            "type": "forbidden",
+            "tool": name,
+            "reason": "not_offered",
+            "retry": "avec tous les outils",
+        }
+
+    message, refused = agent._execute({}, "terminal", {}, explain_missing=explain)
+
+    payload = json.loads(message["content"])
+    assert refused is True
+    assert payload["type"] == "forbidden"
+    assert payload["reason"] == "not_offered"
