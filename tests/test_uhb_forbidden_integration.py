@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -25,7 +26,37 @@ from uh.toolsets.file import FileToolset
 from uh.toolsets.uhb import Uhbtoolset
 
 UHB = uhb_spawn.find_checkout()
+
+#: UH_REQUIRE_UHB=1 (CI) : un skip n'est plus un vert.
+#:
+#: Mesuré le 04/12 : une CI propre affichait trois « skipped » et du vert, alors que rien
+#: n'avait été testé. Le garde est explicite, et il vérifie aussi que le checkout nommé
+#: est bien celui utilisé — `UH_UHB_PATH` n'est que le premier candidat, pas le seul, donc
+#: un chemin nommé pouvait être ignoré en silence.
+_REQUIRE = os.environ.get("UH_REQUIRE_UHB", "").strip() == "1"
+_NAMED = (os.environ.get("UH_UHB_PATH") or "").strip()
+
+if _REQUIRE:
+    if UHB is None:
+        raise RuntimeError(
+            "UH_REQUIRE_UHB=1 mais aucun checkout UHB n'a été trouvé : nomme-le avec "
+            "UH_UHB_PATH=<chemin>. Un skip silencieux est un faux vert."
+        )
+    if _NAMED and Path(_NAMED).expanduser().resolve() != Path(UHB).resolve():
+        raise RuntimeError(
+            f"UH_REQUIRE_UHB=1 : UH_UHB_PATH nomme {_NAMED}, mais le checkout résolu est "
+            f"{UHB}. Les trois tests porteraient sur un autre arbre que celui annoncé."
+        )
+
 pytestmark = pytest.mark.skipif(UHB is None, reason="UHB checkout not found on this machine")
+
+
+@pytest.fixture(autouse=True)
+def _pin_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le UHB lancé est celui qu'on teste : le chemin est épinglé pour l'enfant."""
+    if UHB is not None:
+        monkeypatch.setenv(uhb_spawn.ENV_PATH, str(UHB))
+
 
 #: P0-3A : le UHB lancé ici et UH partagent ce secret, comme en production. Sans lui,
 #: UHB refuse la demande de nonce et ces tests mesureraient la serrure d'entrée au lieu
