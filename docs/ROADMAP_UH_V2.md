@@ -3321,7 +3321,7 @@ ne peut pas montrer son test rouge reste `À VÉRIFIER`, pas `DONE`. La document
 publique est en anglais, la conversation en français. Aucune ligne de ce lot ne
 touche `docs/VALIDATION_MATRIX.md` avant d'avoir une preuve datée.
 
-## Jalon 7 — refonte consolidée du produit (G26-G53)
+## Jalon 7 — refonte consolidée du produit (G26-G54)
 
 Ouvert le 02/12/2026, après l'audit fonctionnel G26. Ce jalon ne rouvre aucun lot
 clos : il décrit la suite validée par l'opérateur, avec un **propriétaire unique**
@@ -3379,7 +3379,32 @@ Statuts employés, et eux seuls :
 | **G50** | Rêves : aperçu « ce que UH ferait » → approbation → trace, carte de décision partagée avec G47 | UH | G47 | À DÉVELOPPER |
 | **G51** | Voix : installation isolée (hors interpréteur global), une ligne d'état, progression + annulation, VRAM mesurée | UH | — | À DÉVELOPPER |
 | **G52** | Performance : un seul rendu par chargement, clic→premier rendu mesuré, contexte compact | UH | G48 | À DÉVELOPPER |
-| **G53** | Interface : textes (« Clé API » → « Fournisseurs »), cohérence, contrastes, formulaires MCP repliés | UH | décision tu/vous | DÉPENDANT (décision éditoriale) |
+| **G53** | Interface : textes (« Clé API » → « Fournisseurs »), cohérence, contrastes, formulaires MCP replié
+
+### G54 — durcissement des approbations (retours Reddit, 05/12)
+
+Trois critiques reçues sur les approbations *human-in-the-loop*. Audit en lecture seule,
+le 05/12, sur `fix/approval-bound-to-call` (UH, PR #113) et
+`fix/approval-policy-single-source` (UHB) : rien n'est codé pour ce lot.
+
+| # | Point soulevé | État mesuré | Ce qui manque |
+| --- | --- | --- | --- |
+| **a** | *Bump-and-retry* : un agent modifie l'état pour invalider l'approbation et forcer un nouveau plan | Le nonce est **consommé même en cas de refus** (`consume_approval` fait le `pop` avant de comparer) : pas de seconde tentative sur le même nonce. Mais un refus ne dit pas *pourquoi* l'action diffère, et rien n'invalide les autres nonces en attente quand l'état du monde change | Une notion explicite d'état périmé (`StaleStateDetected`) : un refus qui annule **toutes** les approbations en attente de cette portée, au lieu de rejeter une action à la fois. Aujourd'hui c'est un rejet, pas une invalidation |
+| **b** | *Noisy abort* : journaliser l'empreinte attendue, l'empreinte observée et le chemin | `_refuse_tool` n'écrit que `status`, la phrase et le mode. L'empreinte tronquée (12 caractères) n'apparaît qu'au **mint**, jamais au refus. Le 409 `approval_params_mismatch` ne porte ni attendu ni observé | Les deux empreintes dans le journal (jamais dans la réponse au modèle), et le `cwd` qui a servi au calcul |
+| **c** | Séparer une erreur de *payload* (canoniseur) d'une erreur de *cible* (le monde a changé), et journaliser la version du canoniseur | Un seul code, `approval_params_mismatch`, couvre les deux cas. `POLICY_VERSION` voyage **dans** l'empreinte (donc une divergence produit un refus) mais n'est jamais écrite dans le refus | Deux codes distincts — divergence de canonisation (versions de politique différentes) *vs* cible modifiée — et la version de politique dans le message de journal |
+
+**Ce qui tient déjà, et ne doit pas être défait par ce lot** : nonce à usage unique brûlé
+au refus, empreinte couvrant outil + paramètres + `cwd` + mode + politique, refus typé
+`500 approval_check_failed` quand le vérificateur échoue (E1b), et fail-closed à chaque
+étape.
+
+**Critère d'acceptation** : un test rouge par point avant correctif ; les empreintes
+n'apparaissent que dans le journal serveur, jamais dans le texte rendu au modèle ; un
+`StaleStateDetected` invalide toutes les approbations de la portée concernée ; et un test
+prouve qu'un refus de canonisation et un refus de cible produisent deux codes différents.
+
+**Propriétaire** : UHB pour a, b et c (c'est UHB qui décide), UH pour la traduction des
+codes et les phrases fixes (`_REFUSAL_PHRASES`, déjà en place pour les codes existants).s | UH | décision tu/vous | DÉPENDANT (décision éditoriale) |
 
 ### Décision d'architecture en attente (hors GO)
 
