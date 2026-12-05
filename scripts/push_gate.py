@@ -38,8 +38,16 @@ def _tool(name: str) -> list[str]:
     return [sys.executable, "-m", name]
 
 
+#: The lint job of the CI runs three things, and this must run at least the same
+#: three: `ruff check uh tests scripts`, `ruff format --check .`, then `mypy`.
+#:
+#: The format step was missing until 05/12: the chain was green here and red on the
+#: `ruff + mypy` job, because nine unformatted files passed a gate that only looked at
+#: `ruff check`. A gate that covers less than the CI is worse than no gate — it says
+#: « green » without checking what the merge will check.
 COMMANDS: list[tuple[str, list[str]]] = [
     ("ruff", _tool("ruff") + ["check", "uh", "tests", "scripts"]),
+    ("ruff format", _tool("ruff") + ["format", "--check", "."]),
     ("mypy", _tool("mypy")),
     ("pytest", _tool("pytest") + ["-q"]),
 ]
