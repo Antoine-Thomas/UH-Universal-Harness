@@ -132,3 +132,51 @@ jobs:
             **/uh-web.log
             **/uh-web.log.*
           if-no-files-found: ignore
+
+  # P0-6, volet CI : les trois tests d'intégration ont besoin d'un vrai UHB.
+  #
+  # Mesuré le 04/12 : lancés par le job `test`, ils se sautent dans les douze
+  # combinaisons du matrix (« 3 skipped ») et la CI reste verte sans avoir rien testé.
+  # Un skip silencieux n'est pas un résultat : c'est une autorisation de fusionner.
+  #
+  # Le checkout UHB est épinglé à un SHA, jamais à une branche : `ac360b9` (main UHB)
+  # contient exactement ce que ces trois tests exercent — le nonce lié à l'action et le
+  # secret opérateur. Une branche mouvante ferait tester autre chose que ce qui est annoncé.
+  #
+  # Hors matrix, volontairement : ce job pèse ~1 min et ne dépend pas de la version de
+  # Python, alors qu'il doublerait le coût de chaque combinaison.
+  integration-uhb:
+    name: integration with a real UHB
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Antoine-Thomas/UHB-Universal-Harness-Backend
+          # ac360b9 = UHB main après squash de #28 (lot 2) et #29 (RAG).
+          # Ne pas épingler aa64ba7 : ce SHA n'est plus dans l'historique main.
+          ref: ac360b902893acc0a867ab8ec3579fe514f55d6b
+          path: uhb-checkout
+
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Install UH and UHB
+        # UHB's own dependencies are just httpx; the checkout is installed editable so
+        # `python -m uhb` resolves from `uhb-checkout`, not from a sibling copy.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install -e uhb-checkout
+
+      - name: The three integration tests must run, never skip
+        # `UH_REQUIRE_UHB=1` turns the skip into a collection error; `UH_UHB_PATH` names
+        # the tree that must be the one used (the test also refuses a fallback).
+        # `-rs` prints the skip reasons, so a silent skip cannot hide in a green run.
+        env:
+          UH_REQUIRE_UHB: "1"
+          UH_UHB_PATH: ${{ github.workspace }}/uhb-checkout
+        run: pytest -q tests/test_uhb_forbidden_integration.py -rs
