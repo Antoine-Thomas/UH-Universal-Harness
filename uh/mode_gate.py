@@ -23,7 +23,9 @@ later is therefore withheld by default: the list is an allow-list, not a ban-lis
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import effects
 
 __all__ = [
     "READ_ONLY_MODES",
@@ -38,24 +40,11 @@ __all__ = [
 #: not guessed here.
 READ_ONLY_MODES = frozenset({"chat"})
 
-#: UH tools that read and nothing else. Names match the schemas offered to the
-#: model, which is what `read_only_view` filters on.
-READ_ONLY_TOOLS = frozenset(
-    {
-        "read_file",
-        "search_files",
-        "web_search",
-        # Chercher une photo ne touche aucun fichier : l'outil est né après cette
-        # liste (G11) et un mode en lecture seule le retirait, ce qui ramenait une
-        # demande de photo à une recherche texte.
-        "web_image_search",
-        "memory_read",
-        "uhb_status",
-        "uhb_modes",
-        "uhb_route",
-        "describe_tools",
-    }
-)
+#: The tools a read-only mode may offer — **derived from their declared effects**
+#: (E2), not listed by name. An undeclared tool is not here, so it is withheld:
+#: the allow-list direction is kept, and a rename no longer changes the answer.
+#: `uh/effects.py` holds the vocabulary and the per-toolset declarations.
+READ_ONLY_TOOLS = effects.read_only_tools()
 
 
 def is_read_only(mode: str) -> bool:
@@ -110,16 +99,17 @@ class ReadOnlyToolset:
     """
 
     def __init__(
-        self, toolset: Any, mode: str = "", allowed: frozenset[str] = READ_ONLY_TOOLS
+        self, toolset: Any, mode: str = "", allowed: Optional[frozenset[str]] = None
     ) -> None:
         self._toolset = toolset
         self._mode = mode
         self.name = str(getattr(toolset, "name", "") or "")
+        self._allowed = effects.read_only_tools() if allowed is None else allowed
         offered = [spec for spec in (getattr(toolset, "tools", None) or [])]
-        self.tools: List[dict] = [spec for spec in offered if _tool_name(spec) in allowed]
+        self.tools: List[dict] = [spec for spec in offered if _tool_name(spec) in self._allowed]
         #: What this view withheld, so a call to one of them can name its cause
         #: instead of reading as "unknown tool" (point 2).
-        self._withheld = {_tool_name(spec) for spec in offered} - allowed
+        self._withheld = {_tool_name(spec) for spec in offered} - self._allowed
 
     def call(self, name: str, args: Dict[str, Any]) -> dict:
         """Delegate: the read-only view only decides what is *offered*.
@@ -132,13 +122,26 @@ class ReadOnlyToolset:
         return result if isinstance(result, dict) else {"result": result}
 
     def explain_missing(self, name: str) -> dict | None:
-        """Why a tool is missing: withheld here, or explained by the toolset."""
+        """Why a tool is missing: withheld here, or explained by the toolset.
+
+        Le refus nomme l'**effet** qui bloque, pas l'outil : c'est ce qui rend la même
+        réponse vraie pour `read_file` et pour `terminal`, et ce qui empêche de croire
+        qu'un autre outil passerait.
+        """
         if name in self._withheld:
+            declared = effects.effects_of(name)
+            why = (
+                f"il déclare {effects.describe(declared)}, ce qu'un mode en lecture seule "
+                "ne peut pas cautionner"
+                if declared is not None
+                else "ses effets ne sont pas déclarés, donc rien ne prouve qu'il lit seulement"
+            )
             return {
                 "error": (
                     f"`{name}` n'est pas proposé dans un mode en lecture seule "
-                    f"(mode « {self._mode or 'courant'} »). Le changement de mode "
-                    "redémarre UHB : utilise la carte « Autoriser pour cette conversation »."
+                    f"(mode « {self._mode or 'courant'} ») : {why}. Changer d'outil ne change "
+                    "pas cet effet. Le changement de mode redémarre UHB : utilise la carte "
+                    "« Autoriser pour cette conversation »."
                 ),
                 "type": "forbidden",
                 "tool": name,

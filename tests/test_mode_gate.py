@@ -270,7 +270,7 @@ def test_without_a_mode_aware_toolset_the_message_is_unchanged() -> None:
     assert payload["reason"] == "execute_code_not_exposed"
 
     other, _ = _execute({}, "invented_tool", {}, "call_3")
-    assert json.loads(other["content"])["reason"] == "unknown_tool"
+    assert json.loads(other["content"])["reason"] == "undeclared_tool_call"
 
 
 def test_a_read_only_mode_still_offers_the_photo_search() -> None:

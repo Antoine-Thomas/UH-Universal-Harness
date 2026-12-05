@@ -27,6 +27,11 @@ from uh.toolsets.uhb import Uhbtoolset
 UHB = uhb_spawn.find_checkout()
 pytestmark = pytest.mark.skipif(UHB is None, reason="UHB checkout not found on this machine")
 
+#: P0-3A : le UHB lancé ici et UH partagent ce secret, comme en production. Sans lui,
+#: UHB refuse la demande de nonce et ces tests mesureraient la serrure d'entrée au lieu
+#: du comportement qu'ils décrivent (mode chat, refus de l'opérateur, timeout long).
+OPERATOR_SECRET = "operator-secret-in-integration"
+
 
 class ScriptedProvider:
     def __init__(self, replies: list[dict]) -> None:
@@ -62,6 +67,7 @@ def test_a_chat_mode_uhb_refuses_execute_code_and_the_loop_keeps_the_id(
     url = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("UH_UHB_URL", url)
     monkeypatch.setenv("UH_UHB_EXECUTE", "1")
+    monkeypatch.setenv("UHB_OPERATOR_TOKEN", OPERATOR_SECRET)
     monkeypatch.setattr(uhb_spawn, "stop_recorded", lambda *a, **k: False)
 
     child = subprocess.Popen(
@@ -126,6 +132,7 @@ def test_a_real_uhb_runs_nothing_when_the_operator_refuses(tmp_path, monkeypatch
     url = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("UH_UHB_URL", url)
     monkeypatch.setenv("UH_UHB_EXECUTE", "1")
+    monkeypatch.setenv("UHB_OPERATOR_TOKEN", OPERATOR_SECRET)
 
     child = subprocess.Popen(
         [sys.executable, "-m", "uhb.entrypoints.cli", "run", "--mode", "dev", "--port", str(port)],
@@ -168,6 +175,7 @@ def test_a_real_uhb_is_waited_for_longer_than_a_route_decision(tmp_path, monkeyp
     url = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("UH_UHB_URL", url)
     monkeypatch.setenv("UH_UHB_EXECUTE", "1")
+    monkeypatch.setenv("UHB_OPERATOR_TOKEN", OPERATOR_SECRET)
 
     child = subprocess.Popen(
         [sys.executable, "-m", "uhb.entrypoints.cli", "run", "--mode", "dev", "--port", str(port)],

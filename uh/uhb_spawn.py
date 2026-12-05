@@ -68,6 +68,11 @@ SHUTDOWN_CLOSE_TIMEOUT = 5.0
 #: use. UH reads it; it never prints it, never logs it, never puts it in argv.
 SHUTDOWN_TOKEN_ENV = "UHB_SHUTDOWN_TOKEN"
 SHUTDOWN_TOKEN_FILE_ENV = "UHB_SHUTDOWN_TOKEN_FILE"
+#: The operator's secret for the two routes that *run code* (P0-3A). Same resolution
+#: as the shutdown token, a different secret on purpose: one leaked token should cost
+#: one capability, not all of them. UH never creates it.
+OPERATOR_TOKEN_ENV = "UHB_OPERATOR_TOKEN"
+OPERATOR_TOKEN_FILE_ENV = "UHB_OPERATOR_TOKEN_FILE"
 _MARKER = Path("uhb") / "entrypoints" / "server.py"
 
 #: ``CREATE_NO_WINDOW``: no console for the child (Windows only, 0 elsewhere).
@@ -800,6 +805,28 @@ def shutdown_token() -> str:
         return ""
 
 
+def operator_token() -> str:
+    """The operator's UHB secret, or "" when there is none. Never created, never logged.
+
+    Distinct de ``shutdown_token`` à dessein : pouvoir arrêter la pile ne doit pas
+    donner le droit d'y exécuter du code. UH ne fabrique jamais ce secret — un secret
+    qu'un programme écrit pour lui-même ne protège personne ; absent veut dire « UHB
+    refusera », pas « on essaie quand même ».
+    """
+    from_env = os.environ.get(OPERATOR_TOKEN_ENV, "").strip()
+    if from_env:
+        return from_env
+    configured = os.environ.get(OPERATOR_TOKEN_FILE_ENV, "").strip()
+    path = Path(configured).expanduser() if configured else Path.home() / ".uhb" / "operator-token"
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        # Un fichier présent mais pas en UTF-8 vaut « pas de secret » : refuser
+        # d'exécuter est le comportement voulu, planter sur une erreur de décodage ne
+        # l'est pas — et `UnicodeDecodeError` n'est pas un `OSError`.
+        return ""
+
+
 def request_shutdown(
     url_value: Optional[str] = None,
     *,
@@ -856,6 +883,7 @@ __all__ = [
     "ensure",
     "find_checkout",
     "installed_interpreter",
+    "operator_token",
     "port_open",
     "request_shutdown",
     "running",

@@ -33,6 +33,7 @@ Nothing here starts a process and nothing installs anything.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -845,6 +846,35 @@ def shutdown() -> None:
 # --------------------------------------------------------------------------- #
 # per-call approval
 # --------------------------------------------------------------------------- #
+def _action_digest(tool: str, arguments: Dict[str, Any]) -> str:
+    """L'empreinte d'une action : l'**outil** et ses arguments, canonisés.
+
+    « Toujours autoriser » répond à une question précise — celle qu'on a posée. Sans
+    empreinte, l'accord portait sur le couple (portée, outil) et couvrait n'importe quel
+    autre contenu : mesuré le 03/12, deux appels différents n'avaient posé qu'une seule
+    question.
+
+    L'outil fait partie de l'empreinte : deux outils du même serveur appelés avec les
+    mêmes arguments (`click` et `delete` sur `{"x": 1}`) sont deux actions différentes,
+    et un accord donné pour l'une ne doit pas ouvrir l'autre.
+
+    Canonicalisation stricte, sans ``default=str`` : un argument qui n'est pas du JSON
+    n'a pas d'empreinte. Rendre ``""`` fait refuser l'appel par :meth:`ApprovalGate.ask`
+    — signer une substitution sérialisée serait pire qu'un refus.
+    """
+    try:
+        blob = json.dumps(
+            {"tool": tool, "arguments": arguments},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (TypeError, ValueError):
+        return ""
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 class Ticket:
     """One question asked to the person in front of UH."""
 
@@ -853,6 +883,9 @@ class Ticket:
         self.server = server
         self.tool = tool
         self.arguments = arguments
+        #: Ce que l'humain autorise vraiment : cet outil-là, avec ces arguments-ci.
+        #: « Toujours » se souvient de l'empreinte, jamais du seul nom de la portée.
+        self.digest = _action_digest(tool, arguments)
         self.answer: Optional[bool] = None
         self.created = time.time()
         self.done = threading.Event()
@@ -863,6 +896,8 @@ class Ticket:
             "server": self.server,
             "tool": self.tool,
             "arguments": self.arguments,
+            # Le préfixe suffit à l'œil humain ; l'empreinte complète reste interne.
+            "digest": self.digest[:12],
             "asked": self.created,
         }
 
@@ -878,16 +913,18 @@ class ApprovalGate:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pending: Dict[str, Ticket] = {}
-        #: Servers the user trusted for the life of this process ("toujours
-        #: autoriser"). In memory only: a restart asks again, and nothing about a
-        #: permission decision is ever written to disk.
-        self._trusted: set[str] = set()
+        #: Portée -> empreintes des actions autorisées pour la vie du processus
+        #: (« toujours autoriser »). Deux niveaux, parce que deux réponses ne sont pas
+        #: la même permission : `uhb:execute_code` avec `print(1)` n'autorise pas un
+        #: autre extrait. En mémoire seulement : un redémarrage redemande tout.
+        self._trusted: Dict[str, set[str]] = {}
 
-    def trust(self, server: str) -> None:
+    def trust(self, server: str, digest: str) -> None:
         with self._lock:
-            self._trusted.add(server)
+            self._trusted.setdefault(server, set()).add(digest)
 
     def trusted(self) -> List[str]:
+        """Les portées déjà autorisées — contrat inchangé pour le panneau web."""
         with self._lock:
             return sorted(self._trusted)
 
@@ -910,7 +947,7 @@ class ApprovalGate:
         if ticket is None or ticket.done.is_set():
             return False
         if always and allow:
-            self.trust(ticket.server)
+            self.trust(ticket.server, ticket.digest)
         ticket.answer = bool(allow)
         ticket.done.set()
         return True
@@ -924,12 +961,18 @@ class ApprovalGate:
         notify: Callable[[Dict[str, Any]], None],
         timeout: float = APPROVAL_TIMEOUT,
     ) -> bool:
-        with self._lock:
-            if server in self._trusted:
-                # The user already said "always" for this server in this session.
-                return True
+        # Une question, un ticket : l'empreinte se calcule là où les arguments sont
+        # encore exactement ceux du modèle, et la réponse « toujours » ne vaudra que
+        # pour eux.
         ticket = Ticket(server, tool, arguments)
+        if not ticket.digest:
+            # Arguments non JSON : pas d'empreinte, donc rien à comparer, donc rien à
+            # autoriser. Un refus silencieux vaut mieux qu'un accord signé sur du flou.
+            return False
         with self._lock:
+            if ticket.digest in self._trusted.get(server, ()):
+                # The user already said "always" for this exact action, in this session.
+                return True
             self._pending[ticket.id] = ticket
         try:
             notify({"type": "approval", **ticket.public(), "timeout": timeout})

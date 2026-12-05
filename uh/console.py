@@ -446,17 +446,33 @@ def _generation_notice_for(text: str) -> Optional[str]:
 
 
 def _router_explainer(session: "ChatSession") -> Optional[Callable[[str], Optional[dict]]]:
-    """Le refus du routeur pour ce tour, ou ``None`` quand rien n'a été écarté.
+    """Le refus de ce tour, quand un outil a été écarté — par le routeur ou par G13.
 
     Sans sélection (drapeau absent, routeur en erreur), le comportement historique
-    reste intact : aucun outil n'est « non offert », donc il n'y a rien à expliquer.
+    reste intact : aucun outil n'est « non offert » par le routeur, donc le routeur
+    n'a rien à expliquer. Mais le garde-fou d'image, lui, écarte des outils même
+    drapeau éteint : un modèle qui appelle `execute_code` sur une demande de dessin
+    doit lire la vraie cause, pas « relance le serveur avec UH_UHB_EXECUTE=1 ».
     """
     selection = getattr(session, "last_selection", None)
-    if selection is None:
-        return None
     catalog = getattr(session, "toolsets", None) or {}
+    withheld_creation = set(getattr(session, "last_withheld", None) or [])
 
     def explain(name: str) -> Optional[dict]:
+        if name in withheld_creation:
+            return {
+                "error": (
+                    f"`{name}` n'est pas offert pour ce tour : aucune capacité de "
+                    "génération d'image n'est installée, et un rendu par code ne répond "
+                    "pas à une demande de dessin. Pour une photo existante, dis « cherche "
+                    "une photo de … » ; pour un graphique, demande un graphique."
+                ),
+                "type": "forbidden",
+                "tool": name,
+                "reason": "image_creation_withheld",
+            }
+        if selection is None:
+            return None
         return uh_intent.explain_withheld(name, catalog, selection)
 
     return explain
@@ -544,6 +560,11 @@ class ChatSession:
         self.mode: str = str(mode or "")
         #: Tool names the mode withheld from this turn's offer (point 2).
         self.last_withheld: list[str] = []
+        #: La phrase de G13 quand la demande est une fabrication d'image sans
+        #: moteur disponible. Calculée UNE fois, avant la construction du
+        #: catalogue : c'est la même décision qui retire les outils et qui parle,
+        #: sinon la notice et l'offre peuvent se contredire (mesuré le 02/12).
+        self._creation_notice: Optional[str] = None
         #: Tool names this turn was actually offered, for the turn log: the
         #: measurement that says the gate is real, not a sentence in a prompt.
         self.last_offered: list[str] = []
@@ -662,17 +683,74 @@ class ChatSession:
         return overlay
 
     def _intent_toolsets(self, base: list[dict]) -> dict:
-        """The toolsets this turn is offered — router's choice, then the mode gate.
+        """The toolsets this turn is offered — router, mode, then the picture guard.
 
-        Two filters, in this order and never merged:
+        Three filters, in this order and never merged:
 
         1. the intent router says what is *relevant* (`_selected_toolsets`);
-        2. the current mode says what is *allowed* at all (`_mode_toolsets`).
+        2. the current mode says what is *allowed* at all (`_mode_toolsets`);
+        3. a request to *make* a picture says what is *impossible*
+           (`_without_image_creation`).
 
-        Both only decide what is offered. The model still decides whether to call,
-        and UHB still decides whether it may run: offering is not granting.
+        The third one does NOT depend on ``UH_INTENT_ROUTING``: that flag decides how
+        much of the router is on, never whether a drawing request may be answered by
+        a code renderer.
+
+        All three only decide what is offered. The model still decides whether to
+        call, and UHB still decides whether it may run: offering is not granting.
         """
-        return self._mode_toolsets(self._selected_toolsets(base))
+        # Per-turn lists: the turn log reads them at the end, and a name withheld
+        # last turn must not be reported again as if it had just been decided.
+        self.last_withheld = []
+        self._creation_notice = None
+        offered = self._mode_toolsets(self._selected_toolsets(base))
+        return self._without_image_creation(offered, base)
+
+    def _creation_refusal(self, base: list[dict]) -> Optional[str]:
+        """La phrase de G13 pour ce tour, ou ``None`` — une seule décision.
+
+        Lue sur le dernier message de l'opérateur, comme le routeur : une consigne
+        système ou un résultat d'outil ne déclenche jamais la phrase.
+        """
+        asked = ""
+        for message in reversed(base):
+            if isinstance(message, dict) and message.get("role") == "user":
+                asked = str(message.get("content") or "")
+                break
+        if not asked:
+            return None
+        return _generation_notice_for(asked)
+
+    def _without_image_creation(self, toolsets: dict, base: list[dict]) -> dict:
+        """Retire du tour les outils qui pourraient répondre à « dessine-moi… ».
+
+        Volontairement HORS de ``UH_INTENT_ROUTING`` : ce drapeau décide de combien
+        de routeur on dispose, pas si une demande de dessin peut être servie par un
+        rendu de code. Mesuré le 02/12 : drapeau absent, catalogue complet offert,
+        `execute_code` appelé, chien en `matplotlib.patches` — et un message système
+        qui disait pourtant « aucune capacité de génération installée ». La phrase et
+        l'offre venaient de deux endroits ; elles viennent maintenant d'ici, dans le
+        même appel.
+
+        Un échec de ce filtre rend le catalogue INCHANGÉ et le dit au journal : un
+        garde-fou qui tombe ne doit jamais retirer une capacité par accident (même
+        règle que le routeur).
+        """
+        self._creation_notice = self._creation_refusal(base)
+        if not self._creation_notice:
+            return toolsets
+        try:
+            kept, withheld = uh_intent.without_image_creation(toolsets)
+        except Exception as exc:  # noqa: BLE001 - never remove a tool by accident
+            self.console.detail(f"creation filter: {type(exc).__name__}: {exc}")
+            return toolsets
+        if not withheld:
+            return toolsets
+        self.last_withheld = list(self.last_withheld) + [
+            name for name in withheld if name not in self.last_withheld
+        ]
+        self.last_offered = uh_mode_gate.offered_names(kept)
+        return kept
 
     def _mode_toolsets(self, toolsets: dict) -> dict:
         """In a read-only mode, offer only what that mode can allow (point 2).
@@ -1163,15 +1241,14 @@ class ChatSession:
         toolsets = self._intent_toolsets(base)
         base = self._intent_skill(base)
         # G13 n'existe pas encore : une demande de fabrication d'image reçoit une
-        # phrase déterministe et deux options, sans rien lancer. Le jour où un
-        # moteur existe, `_generation_available()` le dit et le chat se tait.
-        asked = next(
-            (str(m.get("content") or "") for m in reversed(base) if m.get("role") == "user"),
-            "",
-        )
-        notice = _generation_notice_for(asked)
-        if notice:
-            self._notice(notice)
+        # phrase déterministe, et `_intent_toolsets` a déjà retiré les outils qui
+        # pourraient la servir. La phrase et le retrait viennent du MÊME appel :
+        # c'est la seule façon d'éviter qu'une notice dise « aucune capacité » dans
+        # une requête qui offre encore de quoi dessiner (défaut mesuré le 02/12).
+        # Le jour où un moteur existe, `_generation_available()` le dit, plus rien
+        # n'est retiré et le chat se tait.
+        if self._creation_notice:
+            self._notice(self._creation_notice)
         try:
             updated = run_turn(
                 base,

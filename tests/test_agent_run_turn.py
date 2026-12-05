@@ -116,10 +116,11 @@ def test_unknown_tool_does_not_crash(tmp_path: Path) -> None:
     )
 
     payload = json.loads(history[2]["content"])
-    assert "not available in this mode" in payload["error"]
-    # The refusal is structured, and the answer names the call it refuses: an
-    # unlabelled tool message cannot be matched to its call on replay.
+    assert "not one of the tools" in payload["error"]
+    # The refusal is structured and typed: the reason says « undeclared » instead of
+    # the old anonymous « unknown », and the call never ran.
     assert payload["type"] == "forbidden"
+    assert payload["reason"] == "undeclared_tool_call"
     assert payload["tool"] == "nope"
     call_id = history[1]["tool_calls"][0]["id"]
     assert call_id, "a provider that sends no id gets one assigned"

@@ -27,9 +27,19 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List
 
+from ..effects import FS_READ, FS_WRITE
+
 SECTIONS: tuple[str, ...] = ("Notes", "Preferences", "Learned")
 HEADER = "# UH memory"
 MAX_CONTENT_CHARS = 20_000
+
+#: La mémoire persistée est un fichier comme un autre : la relire est une lecture,
+#: l'écrire est une écriture.
+EFFECTS: dict[str, frozenset[str]] = {
+    "memory_read": frozenset({FS_READ}),
+    "memory_write": frozenset({FS_WRITE}),
+}
+
 
 TOOLS: List[dict] = [
     {

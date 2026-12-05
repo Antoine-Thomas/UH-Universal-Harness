@@ -53,6 +53,7 @@ class _Handler(BaseHTTPRequestHandler):
     """Records every call, so a test can assert that nothing was sent."""
 
     calls: List[tuple[str, Dict[str, Any]]] = []
+    headers_seen: List[Dict[str, str]] = []
     approvals_status: int = 200
 
     def log_message(self, *args: Any) -> None:
@@ -81,9 +82,18 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             body = {}
         _Handler.calls.append((self.path, body))
+        _Handler.headers_seen.append({key.lower(): value for key, value in self.headers.items()})
         if self.path == "/tools/approvals":
             if _Handler.approvals_status != 200:
-                self._answer(_Handler.approvals_status, {"error": {"message": "no"}})
+                self._answer(
+                    _Handler.approvals_status,
+                    {
+                        "error": {
+                            "message": "no operator secret is configured",
+                            "code": "operator_token_not_configured",
+                        }
+                    },
+                )
                 return
             self._answer(
                 200, {"approval_id": "nonce-from-uhb", "tool": "execute_code", "expires_in": 120}
@@ -106,6 +116,7 @@ class _Handler(BaseHTTPRequestHandler):
 @pytest.fixture()
 def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     _Handler.calls = []
+    _Handler.headers_seen = []
     _Handler.approvals_status = 200
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -218,3 +229,70 @@ def test_the_question_is_scoped_to_execute_code(monkeypatch: pytest.MonkeyPatch)
     assert approver("execute_code", {"code": "print(1)"}) is True
     assert seen == [(uhb_mod.APPROVAL_SCOPE, "execute_code")]
     assert uhb_mod.APPROVAL_SCOPE != "uhb", "trusting 'uhb' would cover the desktop tools too"
+
+
+def test_the_approval_request_carries_the_code(served) -> None:
+    """Le nonce doit être demandé pour CE code, pas pour « execute_code » en général.
+
+    Sans cela, UHB ne peut rien comparer : deux extraits différents donnent le même
+    nonce. Le champ est additif — un UHB qui l'ignore continue de fonctionner, ce qui
+    est l'ordre de livraison retenu (UH d'abord, UHB ensuite).
+    """
+    toolset = served(lambda tool, arguments: True)
+
+    toolset.call("execute_code", {"code": "print('x')"})
+
+    approvals = [body for path, body in _Handler.calls if path == "/tools/approvals"]
+    assert approvals, "aucune demande d'approbation n'a été envoyée"
+    assert approvals[0].get("params") == {"code": "print('x')"}
+    assert approvals[0].get("tool") == "execute_code", "le champ existant ne bouge pas"
+
+
+def test_the_operator_secret_accompanies_the_two_code_routes(served, monkeypatch) -> None:
+    """P0-3A : le secret part sur la demande de nonce ET sur l'exécution.
+
+    Sans lui, UHB répond ``operator_token_missing`` — un client qui ne détient pas le
+    secret ne peut donc pas non plus se mint un nonce, ce qui est tout l'intérêt.
+    """
+    from uh import uhb_spawn
+
+    monkeypatch.setenv(uhb_spawn.OPERATOR_TOKEN_ENV, "operator-secret-in-test")
+    toolset = served(lambda tool, arguments: True)
+
+    toolset.call("execute_code", {"code": "print('x')"})
+
+    assert [path for path, _body in _Handler.calls] == ["/tools/approvals", "/tools/execute"]
+    assert [headers.get("x-uhb-token") for headers in _Handler.headers_seen] == [
+        "operator-secret-in-test",
+        "operator-secret-in-test",
+    ]
+
+
+def test_the_secret_does_not_travel_on_other_routes(served, monkeypatch) -> None:
+    """Le secret ne circule que là où il protège quelque chose."""
+    from uh import uhb_spawn
+
+    monkeypatch.setenv(uhb_spawn.OPERATOR_TOKEN_ENV, "operator-secret-in-test")
+    toolset = served()
+
+    toolset.call("uhb_route", {"prompt": "hello"})
+
+    assert _Handler.calls, "aucun appel n'a été émis"
+    assert all("x-uhb-token" not in headers for headers in _Handler.headers_seen)
+
+
+def test_a_refused_mint_says_what_to_fix(served) -> None:
+    """Un refus de UHB porte sa cause : le code nomme le fichier à créer, « non » non.
+
+    Mesuré le 03/12 : sans secret opérateur, UH affichait « UHB did not issue one », qui
+    n'indique pas quoi faire — alors que la réponse de UHB contenait la commande exacte.
+    """
+    _Handler.approvals_status = 403
+    toolset = served(lambda tool, arguments: True)
+
+    result = toolset.call("execute_code", {"code": "print('x')"})
+
+    assert result["type"] == "forbidden"
+    assert "operator_token_not_configured" in result["error"]
+    assert "no operator secret is configured" in result["error"]
+    assert executes() == [], "aucun extrait ne part quand le nonce est refusé"

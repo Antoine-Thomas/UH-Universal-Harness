@@ -547,8 +547,12 @@ def select(
     context = f"{request} {recent}".strip()
     words = _words(request) or _words(context)
 
-    if _word_hits(request, GENERATION_WORDS):
+    if wants_generation(request):
         # Fabriquer une image, c'est G13 : aucun outil ici, et le chat le dit.
+        # Le prédicat est celui du garde-fou (`wants_generation`), pas une seconde
+        # liste de mots : mesuré le 03/12, `_word_hits(GENERATION_WORDS)` laissait
+        # passer « crée une image » et « fais un dessin », donc le routeur offrait
+        # `execute_code` sur trois demandes de dessin dès que le filtre était absent.
         return Selection(
             confidence="none",
             reason=f"{CONVERSATION_PREFIX} : demande de fabrication d'image (G13)",
@@ -773,6 +777,20 @@ def _spec_name(spec: Any) -> str:
     return str(function.get("name") or "")
 
 
+def _specs_of(toolset: Any) -> Sequence[Any]:
+    """The tool specs of a toolset, whichever shape it arrives in.
+
+    Production passes objects built by ``build_toolsets`` (``.tools``); a test or an
+    export passes a plain list. Reading only ``.tools`` made every selection empty for
+    the second shape - the router said « je n'offre rien » and nobody could tell it
+    from « le catalogue est vide ».
+    """
+    entries = getattr(toolset, "tools", None)
+    if entries is None and isinstance(toolset, (list, tuple)):
+        entries = toolset
+    return list(entries or ())
+
+
 class OfferedToolset:
     """Un toolset portant la vue **d'un tour** : les outils nommés, rien d'autre.
 
@@ -786,7 +804,7 @@ class OfferedToolset:
         self._toolset = toolset
         self._reason = reason
         self.name = str(getattr(toolset, "name", "") or "")
-        offered = [spec for spec in (getattr(toolset, "tools", None) or [])]
+        offered = list(_specs_of(toolset))
         self.tools = [spec for spec in offered if _spec_name(spec) in names]
         self._withheld = {_spec_name(spec) for spec in offered} - set(names)
 
@@ -959,9 +977,88 @@ def refusal_counts() -> Dict[str, int]:
     return dict(_REFUSALS)
 
 
-#: Verbes qui demandent de **fabriquer** une image (G13), distincts des mots
-#: d'image : « dessine un chat » n'est pas « trouve la photo d'un chat ».
-IMAGE_MAKING_VERBS = ("dessine", "dessiner", "peins", "peindre", "draw ", "paint ")
+#: Verbes qui demandent explicitement de **fabriquer** une image (G13), distincts des
+#: mots d'image : « dessine un chat » n'est pas « trouve la photo d'un chat ».
+IMAGE_MAKING_VERBS = (
+    "dessine",
+    "dessiner",
+    "peins",
+    "peindre",
+    "illustre",
+    "draw ",
+    "paint ",
+    "sketch ",
+)
+#: Verbes de fabrication génériques : ils ne déclenchent qu'avec un objet visuel
+#: (:data:`DRAWN_OBJECTS`), sinon « fais un graphique » deviendrait un dessin. Mesuré
+#: le 03/12 : sans eux, « crée une image », « fais-moi une illustration » et
+#: « make me a picture » laissaient `execute_code` offert — donc matplotlib.
+GENERIC_CREATION_VERBS = (
+    "genere",
+    "generer",
+    "generate",
+    "fabrique",
+    "invente",
+    "cree",
+    "creer",
+    "realise",
+    "fais",
+    "faites",
+    "make",
+    "create",
+    "produce",
+    "imagine",
+)
+#: Objets qui sont une image. Volontairement sans « graphique », « schéma »,
+#: « diagramme », « courbe » ni « photo » : les trois premiers sont du code, et une
+#: photo se cherche — c'est `web_image_search` qui doit rester offert.
+DRAWN_OBJECTS = (
+    "image",
+    "images",
+    "dessin",
+    "illustration",
+    "visuel",
+    "portrait",
+    "logo",
+    "affiche",
+    "croquis",
+    "picture",
+    "pictures",
+    "artwork",
+    "oeuvre",
+)
+#: Articles et determinants qui font de l'objet un **complément direct**.
+_ARTICLES = (
+    "un",
+    "une",
+    "le",
+    "la",
+    "les",
+    "des",
+    "mon",
+    "ma",
+    "ton",
+    "ta",
+    "a",
+    "an",
+    "the",
+    "this",
+    "that",
+)
+#: La phrase de fabrication : verbe générique, puis article, puis objet visuel.
+#: L'article est ce qui distingue « fais une image » de « fais une recherche
+#: d'image », « fais un rapport sur les images » ou « fais un fichier image.png » —
+#: onze demandes légitimes que la règle « verbe + mot d'image quelque part dans la
+#: phrase » retirait à tort (mesuré le 03/12).
+_DRAWN_PHRASE = re.compile(
+    r"\b(?:"
+    + "|".join(GENERIC_CREATION_VERBS)
+    + r")(?:[-\s]moi|\s+me)?\s+(?:"
+    + "|".join(_ARTICLES)
+    + r")\s+(?:"
+    + "|".join(DRAWN_OBJECTS)
+    + r")\b"
+)
 
 #: Une phrase, deux options, aucune action. G13 remplacera ce texte par un vrai
 #: choix de capacités (registre, coût, VRAM mesurée) ; d'ici là, le chat le dit.
@@ -973,14 +1070,194 @@ GENERATION_NOTICE = (
 
 
 def wants_generation(text: str) -> bool:
-    """Vrai quand la demande est de *fabriquer* une image, pas d'en trouver une."""
+    """Vrai quand la demande est de *fabriquer* une image, pas d'en trouver une.
+
+    Deux règles, et elles suffisent : un verbe explicite de fabrication
+    (:data:`IMAGE_MAKING_VERBS`), ou un verbe générique dont l'objet visuel est le
+    complément direct (:data:`_DRAWN_PHRASE`). L'article compte : sans lui, « fais
+    une recherche d'image » et « fais un rapport sur les images » devenaient des
+    demandes de dessin, et le garde retirait l'outil utile (mesuré le 03/12).
+
+    :data:`GENERATION_WORDS` reste la liste publique, et un test vérifie que chaque
+    mot qu'elle annonce est bien utilisé par l'une de ces deux règles.
+    """
     if _hits(text, IMAGE_MAKING_VERBS):
         return True
-    return _hits(text, ("genere", "generer", "generate", "fabrique", "invente")) > 0 and (
-        _hits(text, IMAGE_WORDS) > 0
-    )
+    return bool(_DRAWN_PHRASE.search(_fold(text)))
 
 
 def generation_notice(text: str) -> Optional[str]:
     """La phrase déterministe, ou ``None`` : aucun moteur, aucune installation."""
     return GENERATION_NOTICE if wants_generation(text) else None
+
+
+#: Outils qui peuvent **répondre** à « dessine-moi… » : le rendu par code, la
+#: photothèque qui le remplacerait, et tout générateur/éditeur qu'un lot ultérieur
+#: ajoutera. Reconnus par leur NOM, jamais par leur description : une description
+#: reformulée ne doit pas rouvrir une porte que le nom ferme.
+IMAGE_CREATION_TOOLS = ("execute_code", "web_image_search")
+#: Fragments qui suffisent à eux seuls, y compris dans un nom composé
+#: (`comfyui_generate`, `sd_xl_txt2img`). Volontairement spécifiques : un marqueur
+#: trop large retire un outil qui n'a rien à voir, et une capacité qu'on ne peut plus
+#: offrir coûte plus cher qu'un dessin raté.
+IMAGE_CREATION_MARKERS = (
+    "image_gen",
+    "img2img",
+    "txt2img",
+    "text_to_image",
+    "image_edit",
+    "edit_image",
+    "inpaint",
+    "comfyui",
+    "comfy_",
+    "sdxl",
+    "stable_diffusion",
+)
+#: Verbes de fabrication et objets visuels : la composition couvre les noms qu'aucun
+#: marqueur ne contient (`draw_image`, `make_picture`, `render_illustration`).
+#: Les verbes sont des **préfixes** : `creator`, `generator`, `upscaler` sont le même
+#: geste que `create`, `generate`, `upscale`.
+_CREATION_VERBS = (
+    "generat",
+    "gen",
+    "draw",
+    "paint",
+    "render",
+    "creat",
+    "make",
+    "edit",
+    "inpaint",
+    "upscal",
+)
+_IMAGE_NOUNS = (
+    "image",
+    "img",
+    "picture",
+    "photo",
+    "art",
+    "artwork",
+    "illustration",
+    "portrait",
+    "sketch",
+)
+#: Mots qui disent « graphique » : un nom qui les porte rend un graphe, pas une
+#: image demandée — même avec un verbe de fabrication et le mot `image`. C'est le
+#: seul veto nécessaire : chercher, lire, voir, analyser ou décrire une image ne sont
+#: pas des verbes de fabrication, donc ces noms ne peuvent pas être retirés par la
+#: composition (vérifié par test). Les lister ici les aurait exposés au défaut
+#: mesuré le 03/12 : `open` en préfixe retirait `openai_image_generate` du retrait.
+_CHART_WORDS = ("chart", "plot", "graph", "diagram")
+#: Ce qui sépare un nom qualifié de l'outil qu'il nomme : `mcp__positron__execute_code`,
+#: `mcp.positron.execute_code`, `server/tool`. Mesuré le 02/12 : sans cette
+#: normalisation, un préfixe MCP suffisait à rouvrir `execute_code`.
+_NAME_SEPARATORS = ("__", ".", "/")
+#: Suffixes acceptés pour un radical court. Sans eux, `gen` préfixe attrapait
+#: `general_image_*` (faux positif mesuré le 03/12) et `open` attrapait
+#: `openai_image_generate` (faux négatif mesuré le même jour).
+_INFLECTIONS = ("", "s", "es", "ed", "ing", "er", "ers", "or", "ors", "ion", "ions")
+
+
+def _compact(name: str) -> str:
+    """Le nom entier, séparateurs unifiés et casse camel coupée.
+
+    `execute-code`, `Execute Code` et `executeCode` sont le même nom : sans cela la
+    ponctuation rouvrait un noyau Python (mesuré pendant la revue du 03/12).
+    """
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(name or ""))
+    return re.sub(r"[^a-z0-9]+", "_", spaced.strip().lower()).strip("_")
+
+
+def _short_name(name: str) -> str:
+    """Le nom propre de l'outil, sans son espace de noms."""
+    text = str(name or "").strip()
+    for separator in _NAME_SEPARATORS:
+        if separator in text:
+            text = text.rsplit(separator, 1)[-1]
+    return text
+
+
+def _tokens(name: str) -> tuple[str, ...]:
+    """Les mots du nom, en minuscules : `generateImage` -> (generate, image)."""
+    return tuple(part for part in _compact(name).split("_") if part)
+
+
+def _matches(word: str, stem: str) -> bool:
+    """Un mot vaut un radical : exact, fléchi, ou préfixe si le radical est long.
+
+    Un radical de 5 lettres ou plus (`generat`, `render`, `upscal`) accepte n'importe
+    quel suffixe. Un radical court (`gen`, `draw`, `make`, `edit`, `open`) n'accepte
+    que les flexions connues : c'est ce qui empêche `general` de valoir `gen`.
+    """
+    if word == stem:
+        return True
+    if len(stem) >= 5:
+        return word.startswith(stem)
+    return any(word == stem + suffix for suffix in _INFLECTIONS)
+
+
+def answers_image_creation(name: str) -> bool:
+    """Vrai pour un outil qui peut produire, éditer ou remplacer l'image demandée.
+
+    L'égalité de nom ne suffit pas (mesuré : `mcp__positron__execute_code` passait),
+    et une liste d'alias ne suffirait pas non plus : un générateur s'appellera
+    `draw_image`, `comfyui_generate` ou `GenerateImage` avant qu'on l'ait écrit ici.
+    La règle est donc : nom entier normalisé pour `execute_code`, marqueurs
+    spécifiques, puis composition verbe × objet sur le nom court — et une liste
+    d'exclusions pour ce qui *cherche* ou *lit* une image, `render_chart` compris.
+    """
+    compact = _compact(name)
+    if not compact:
+        return False
+    # Sur le nom ENTIER : `mcp__srv__execute_code__v2`, `execute-code`, `executeCode`.
+    if "execute_code" in compact:
+        return True
+    if any(marker in compact for marker in IMAGE_CREATION_MARKERS):
+        return True
+    short = _short_name(name)
+    if short.lower() in IMAGE_CREATION_TOOLS:
+        return True
+    words = set(_tokens(short))
+    # Veto « graphique » : `render_chart`, `plot_images`, `make_chart_image` restent
+    # offerts — c'est le seul usage légitime du rendu par code.
+    if any(_matches(word, stem) for word in words for stem in _CHART_WORDS):
+        return False
+    verb = any(_matches(word, stem) for word in words for stem in _CREATION_VERBS)
+    noun = any(_matches(word, base) for word in words for base in _IMAGE_NOUNS)
+    return verb and noun
+
+
+def without_image_creation(
+    toolsets: Mapping[str, Any],
+) -> Tuple[Dict[str, Any], Tuple[str, ...]]:
+    """Le catalogue sans un seul outil capable de répondre à une demande de dessin.
+
+    C'est la moitié **mécanique** de :data:`GENERATION_NOTICE` : tant qu'aucun
+    moteur de génération n'existe, la phrase dit qu'on ne fabrique pas d'image, et
+    cette fonction retire du tour les outils qui pourraient le faire quand même.
+    Une notice que le catalogue contredit est exactement le défaut mesuré le
+    02/12 — « aucune capacité de génération » dans le message système, et
+    `execute_code` dans la même requête, d'où la sortie matplotlib.
+
+    Deux sources, et la déclaration gagne sur le nom : un toolset peut publier
+    ``creation_tools = ("peins",)`` et l'outil sera retiré même si son nom ne dit
+    rien. C'est la réponse durable au défaut « le nom est la seule vérité » ; le nom
+    reste le filet pour les serveurs MCP qu'on ne contrôle pas.
+
+    Rend ``(catalogue restreint, noms retirés)`` ; les noms sont rendus pour le
+    journal du tour, pour que « withheld » dise quoi et pas seulement combien.
+    """
+    keep: List[str] = []
+    withheld: List[str] = []
+    for toolset in toolsets.values():
+        declared = {str(item) for item in (getattr(toolset, "creation_tools", None) or ())}
+        for spec in _specs_of(toolset):
+            name = _spec_name(spec)
+            if not name:
+                continue
+            if name in declared or answers_image_creation(name):
+                withheld.append(name)
+            else:
+                keep.append(name)
+    if not withheld:
+        return dict(toolsets), ()
+    return offer_tools(toolsets, keep), tuple(dict.fromkeys(withheld))
