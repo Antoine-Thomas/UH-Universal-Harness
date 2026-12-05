@@ -294,5 +294,8 @@ def test_a_refused_mint_says_what_to_fix(served) -> None:
 
     assert result["type"] == "forbidden"
     assert "operator_token_not_configured" in result["error"]
-    assert "no operator secret is configured" in result["error"]
+    # P0-3A v2 : la cause reste dite, mais par notre phrase — le texte de UHB, qui nomme
+    # le chemin du secret et ses variables, ne part plus dans le contexte du modèle.
+    assert "secret opérateur" in result["error"]
+    assert "no operator secret is configured" not in result["error"]
     assert executes() == [], "aucun extrait ne part quand le nonce est refusé"

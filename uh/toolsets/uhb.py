@@ -40,6 +40,7 @@ No dependency beyond ``httpx``, which UH already requires.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 from contextlib import contextmanager
@@ -58,6 +59,68 @@ EXECUTE_TOOL = "execute_code"
 #: clicks, keystrokes, screenshots, URLs. Visible in the catalogue, so UHB can
 #: add a member without an edit here: the gate is the prefix, not a list.
 DESKTOP_PREFIX = "desktop_"
+
+#: Les refus de UHB, traduits en phrases que le modèle a le droit de lire.
+#:
+#: Le texte de UHB contient, pour `operator_token_*`, le chemin du secret et les noms de
+#: variables d'environnement : utile à l'opérateur dans sa console, interdit dans le
+#: contexte du modèle tant que les outils de fichiers ne sont pas confinés. Le détail
+#: part donc au journal, et le modèle ne reçoit qu'une phrase fixe par code.
+_REFUSAL_PHRASES: Dict[str, str] = {
+    "operator_token_not_configured": (
+        "UHB n'a pas de secret opérateur configuré : crée-le (la commande est affichée "
+        "au démarrage de UHB), puis redemande l'approbation."
+    ),
+    "operator_token_missing": (
+        "UHB a refusé : le secret opérateur n'a pas été envoyé. Vérifie la configuration "
+        "du jeton côté UH."
+    ),
+    "operator_token_invalid": "UHB a refusé : le secret opérateur ne correspond pas.",
+    "approval_required": (
+        "Cette action demande une approbation : demande-la d'abord, puis renvoie le même contenu."
+    ),
+    "approval_params_mismatch": (
+        "L'approbation portait sur un autre contenu : redemande une approbation pour cette action."
+    ),
+    "approval_check_failed": ("UHB n'a pas pu vérifier l'approbation ; rien n'a été exécuté."),
+}
+#: Réponse quand le code est présent mais inconnu de cette version de UH.
+_REFUSAL_UNKNOWN = "UHB a refusé l'approbation (code inconnu)."
+#: Un code venu du réseau est validé avant d'être cherché : ni espace, ni saut de ligne.
+_CODE_SHAPE = re.compile(r"^[a-z_]{1,64}$")
+
+_log = logging.getLogger("uh.uhb")
+
+
+def _refusal_parts(payload: Optional[Dict[str, Any]]) -> tuple[str, str]:
+    """``(code, message)`` d'un refus, tels que UHB les a écrits."""
+    error = (payload or {}).get("error")
+    if isinstance(error, dict):
+        return str(error.get("code") or "").strip(), str(error.get("message") or "").strip()
+    return "", ""
+
+
+def _refusal_sentence(payload: Optional[Dict[str, Any]], status: int) -> Optional[str]:
+    """La phrase que le modèle peut lire, ou ``None`` si ce refus n'est pas traduit.
+
+    ``None`` laisse passer le message de UHB, qui pour un refus de mode est le seul
+    texte utile (« ce mode n'a pas cet outil »). Les codes d'approbation et de secret,
+    eux, sont toujours traduits.
+    """
+    code, message = _refusal_parts(payload)
+    if not code:
+        # Pas de code : c'est un refus de mode (« ce mode n'a pas cet outil »), dont le
+        # texte est l'information utile. Rien de secret ne s'y trouve.
+        if message:
+            _log.warning("uhb refusal HTTP %s (sans code) : %r", status, message)
+        return None
+    _log.warning("uhb refusal HTTP %s code=%r message=%r", status, code, message)
+    if not _CODE_SHAPE.match(code):
+        # Code hors forme : il ne s'affiche pas, même tronqué.
+        return _REFUSAL_UNKNOWN
+    # Le code est un identifiant, pas un secret : il reste visible, il nomme la cause.
+    # Le texte de UHB, lui, ne passe jamais.
+    return f"{code}: {_REFUSAL_PHRASES.get(code, _REFUSAL_UNKNOWN)}"
 
 
 def approval_scope(name: str) -> str:
@@ -403,7 +466,9 @@ def _failure(response: httpx.Response) -> dict:
     says ``type: forbidden`` in the same shape ``uh/agent.py`` uses when it refuses
     a tool it was never offered. The model reads one vocabulary, not two.
     """
-    detail = _message(_json(response))
+    payload_in = _json(response)
+    phrase = _refusal_sentence(payload_in, response.status_code)
+    detail = phrase if phrase else _message(payload_in)
     forbidden = response.status_code == 403
     payload: dict = {
         "error": detail or f"uhb HTTP {response.status_code}",
@@ -451,14 +516,14 @@ def _refusal_because(response: "httpx.Response") -> str:
     par un « refusé » générique ferait perdre le seul élément actionnable de la réponse.
     """
     payload = _json(response) or {}
+    phrase = _refusal_sentence(payload, response.status_code)
+    if phrase:
+        return phrase
     error = payload.get("error") if isinstance(payload, dict) else None
     if isinstance(error, dict):
-        code = str(error.get("code") or "").strip()
         message = str(error.get("message") or "").strip()
-        if code and message:
-            return f"{code}: {message}"
-        if message or code:
-            return message or code
+        if message:
+            return message
     return f"UHB refused the approval request (HTTP {response.status_code})"
 
 
