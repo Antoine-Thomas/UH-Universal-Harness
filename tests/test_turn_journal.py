@@ -180,9 +180,7 @@ def test_the_turn_end_counts_the_tool_calls_it_saw(tmp_path, monkeypatch) -> Non
     compté, pas déduit d'un état.
     """
     app = make_app(tmp_path, monkeypatch, provider=TwoToolsThenAnswer())
-    monkeypatch.setattr(
-        web_app, "_toolsets", lambda _app, **kwargs: {"slow": SlowToolset(0.01)}
-    )
+    monkeypatch.setattr(web_app, "_toolsets", lambda _app, **kwargs: {"slow": SlowToolset(0.01)})
 
     run_chat(app)
 

@@ -267,7 +267,8 @@ def catalogue() -> Dict[str, Any]:
             [("web_search", "search the web"), ("web_image_search", "search images")],
         ),
         "uhb": _Toolset(
-            "uhb", [("execute_code", "run python and save a chart"), ("uhb_status", "control plane")]
+            "uhb",
+            [("execute_code", "run python and save a chart"), ("uhb_status", "control plane")],
         ),
     }
 

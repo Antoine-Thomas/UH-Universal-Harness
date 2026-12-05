@@ -93,7 +93,9 @@ def test_an_unknown_tool_is_a_protocol_failure_and_says_so() -> None:
     message, refused = _execute({"probe": toolset}, "nope", {})
 
     payload = json.loads(message["content"])
-    assert refused is True, "un nom non déclaré peut désigner une porte fermée : le budget s'applique"
+    assert refused is True, (
+        "un nom non déclaré peut désigner une porte fermée : le budget s'applique"
+    )
     assert payload["type"] == "forbidden"
     assert payload["reason"] == "undeclared_tool_call"
     assert "Available" in payload["error"]

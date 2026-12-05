@@ -130,7 +130,9 @@ def test_future_generator_names_are_caught(name: str) -> None:
     assert intent.answers_image_creation(name) is True, name
 
 
-@pytest.mark.parametrize("name", ["", "   ", "search_files", "write_file", "desktop_click", "mcp__atelier__read_file"])
+@pytest.mark.parametrize(
+    "name", ["", "   ", "search_files", "write_file", "desktop_click", "mcp__atelier__read_file"]
+)
 def test_ordinary_tools_are_not_image_creation(name: str) -> None:
     assert intent.answers_image_creation(name) is False, name
 
@@ -165,7 +167,9 @@ def test_a_provider_prefix_does_not_hide_a_generator(name: str) -> None:
     assert intent.answers_image_creation(name) is True, name
 
 
-@pytest.mark.parametrize("name", ["general_image_analysis", "general_image_report", "general_image_tool"])
+@pytest.mark.parametrize(
+    "name", ["general_image_analysis", "general_image_report", "general_image_tool"]
+)
 def test_general_is_not_a_generation_verb(name: str) -> None:
     """`gen` était un préfixe : `general_*` devenait un générateur d'images."""
     assert intent.answers_image_creation(name) is False, name
@@ -192,7 +196,9 @@ def test_the_catalogue_keeps_everything_that_is_not_an_image_tool() -> None:
     kept, withheld = intent.without_image_creation(catalog)
 
     assert sorted(withheld) == ["execute_code", "web_image_search"]
-    offered = sorted(spec["function"]["name"] for toolset in kept.values() for spec in toolset.tools)
+    offered = sorted(
+        spec["function"]["name"] for toolset in kept.values() for spec in toolset.tools
+    )
     assert offered == ["read_file", "uhb_status", "web_search", "write_file"]
     assert "uhb" in kept, "un toolset dont un seul outil est retiré garde les autres"
 
@@ -202,7 +208,9 @@ def test_a_toolset_can_declare_its_image_tools_whatever_their_name() -> None:
     vérité ». Un adaptateur qui sait ce qu'il publie le dit, et le nom menteur ne
     rouvre rien."""
     catalog = {
-        "peintre": Toolset("peintre", ["paint_stuff", "read_file"], creation_tools=("paint_stuff",)),
+        "peintre": Toolset(
+            "peintre", ["paint_stuff", "read_file"], creation_tools=("paint_stuff",)
+        ),
     }
 
     kept, withheld = intent.without_image_creation(catalog)

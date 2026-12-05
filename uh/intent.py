@@ -791,7 +791,6 @@ def _specs_of(toolset: Any) -> Sequence[Any]:
     return list(entries or ())
 
 
-
 class OfferedToolset:
     """Un toolset portant la vue **d'un tour** : les outils nommés, rien d'autre.
 

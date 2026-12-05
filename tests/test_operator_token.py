@@ -18,7 +18,9 @@ from uh import uhb_spawn
 from uh.toolsets.uhb import _operator_headers
 
 
-def test_the_secret_comes_from_the_environment_first(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_secret_comes_from_the_environment_first(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "operator-token"
     path.write_text("from-file\n", encoding="utf-8")
     monkeypatch.setenv(uhb_spawn.OPERATOR_TOKEN_ENV, "  from-env  ")
@@ -56,9 +58,7 @@ def test_the_shutdown_secret_is_not_the_operator_secret(
     monkeypatch.setenv(uhb_spawn.OPERATOR_TOKEN_FILE_ENV, str(tmp_path / "absent"))
     monkeypatch.setenv(uhb_spawn.SHUTDOWN_TOKEN_ENV, "a-shutdown-secret")
 
-    assert uhb_spawn.operator_token() == "", (
-        "le secret du shutdown ne doit pas ouvrir l'exécution"
-    )
+    assert uhb_spawn.operator_token() == "", "le secret du shutdown ne doit pas ouvrir l'exécution"
 
 
 def test_the_header_is_built_only_when_a_secret_exists(

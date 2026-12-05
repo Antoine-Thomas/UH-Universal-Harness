@@ -184,7 +184,9 @@ def test_the_withheld_names_reach_the_turn_journal(
     assert "execute_code" in line and "web_image_search" in line
 
 
-def test_a_chart_request_keeps_the_code_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_chart_request_keeps_the_code_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Contre-épreuve : le garde-fou est étroit, il ne coupe pas les graphiques."""
     provider = RecordingProvider()
     app = _app(tmp_path, monkeypatch, provider)
@@ -301,7 +303,9 @@ def _call(name: str, arguments: dict, identifier: str = "call_1") -> dict:
     }
 
 
-def test_a_provider_sentinel_is_a_protocol_error_not_a_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_provider_sentinel_is_a_protocol_error_not_a_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Le fournisseur n'a pas su envoyer son appel : rien n'est exécuté, et on le dit."""
     toolset = CatalogueToolset("uhb", [EXECUTE])
     provider = ScriptedProvider(
@@ -327,7 +331,9 @@ def test_a_provider_sentinel_is_a_protocol_error_not_a_tool(monkeypatch: pytest.
     assert payload["type"] == "protocol_error"
     assert payload["reason"] == "upstream_malformed_call"
     assert toolset.calls == [], "rien n'a été exécuté"
-    assert history[-1]["content"] == "réponse finale", "le tour continue sur une erreur de protocole"
+    assert history[-1]["content"] == "réponse finale", (
+        "le tour continue sur une erreur de protocole"
+    )
     assert any("fournisseur" in text for text in notices), notices
 
 
@@ -368,7 +374,9 @@ def test_a_name_this_request_never_declared_is_refused_with_its_own_reason() -> 
     )
 
     payload = json.loads(history[2]["content"])
-    assert payload["type"] == "forbidden", "une porte peut exister ailleurs : ce n'est pas une panne"
+    assert payload["type"] == "forbidden", (
+        "une porte peut exister ailleurs : ce n'est pas une panne"
+    )
     assert payload["reason"] == "undeclared_tool_call"
     assert toolset.calls == []
     assert history[-1]["content"] == "ok"

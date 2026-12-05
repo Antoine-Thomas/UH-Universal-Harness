@@ -496,9 +496,7 @@ PROTOCOL_STOP_NOTICE = (
 
 
 def _protocol_notice(name: str, reason: str) -> str:
-    sentence = PROTOCOL_NOTICES.get(
-        reason, "appel d'outil inexploitable : rien n'a été exécuté"
-    )
+    sentence = PROTOCOL_NOTICES.get(reason, "appel d'outil inexploitable : rien n'a été exécuté")
     return f"`{name or MALFORMED_TOOL_CALL}` — {sentence}"
 
 

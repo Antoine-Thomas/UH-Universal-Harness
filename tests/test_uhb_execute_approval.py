@@ -87,8 +87,12 @@ class _Handler(BaseHTTPRequestHandler):
             if _Handler.approvals_status != 200:
                 self._answer(
                     _Handler.approvals_status,
-                    {"error": {"message": "no operator secret is configured",
-                               "code": "operator_token_not_configured"}},
+                    {
+                        "error": {
+                            "message": "no operator secret is configured",
+                            "code": "operator_token_not_configured",
+                        }
+                    },
                 )
                 return
             self._answer(
