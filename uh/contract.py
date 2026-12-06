@@ -23,6 +23,12 @@ from __future__ import annotations
 #: Ce que UH sait parler.
 WIRE_NAME = "uh-uhb"
 WIRE_VERSION = 1
+#: Version de la politique d'approbation que UH sait exploiter. UHB la publie dans
+#: `GET /status`, **à côté** du bloc `contract` (uhb/entrypoints/panel.py:452) et non
+#: dedans : la mettre dans WIRE ferait d'un changement de politique une rupture de
+#: forme. Sans elle, un nonce ne couvre pas le corps de l'appel, et UH ne peut pas
+#: dire « approuvé pour ce code » sans mentir sur ce qu'il a vérifié.
+APPROVAL_POLICY = 1
 
 STATE_OK = "ok"
 STATE_UNKNOWN = "inconnu"
@@ -98,6 +104,23 @@ def check(payload: dict) -> tuple[str, str]:
             f"Contrat {WIRE_NAME} v{major}.{minor} (UH parle v{WIRE_VERSION}.0) : compatible.",
         )
     return STATE_OK, f"Contrat {WIRE_NAME} v{major} : compatible."
+
+
+def approval_policy(payload: dict) -> int | None:
+    """La politique d'approbation publiée par UHB, ou ``None`` si elle ne l'est pas.
+
+    Lue **à côté** de ``contract``, jamais dedans : UHB la publie hors de WIRE
+    (uhb/entrypoints/panel.py:452) pour qu'un changement de politique ne soit pas une
+    rupture de forme du contrat de fil. La chercher dans ``contract`` rendrait toujours
+    « absente », et la porte refuserait un UHB pourtant à jour.
+
+    Un booléen n'est pas une version (``isinstance(True, int)`` est vrai en Python), et
+    une chaîne non plus : illisible vaut absent, et absent vaut refus côté UH.
+    """
+    raw = (payload or {}).get("approval_policy")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw
 
 
 def incompatible(payload: dict) -> bool:

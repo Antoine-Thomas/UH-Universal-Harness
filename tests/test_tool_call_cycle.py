@@ -306,6 +306,7 @@ def test_one_allowed_execution_and_one_forbidden_tool_in_the_same_message(
     to its own id, the turn keeps a usable answer, and the loop does not spin.
     """
     import httpx
+    from conftest import uhb_status
 
     from uh.toolsets.uhb import Uhbtoolset
 
@@ -313,6 +314,8 @@ def test_one_allowed_execution_and_one_forbidden_tool_in_the_same_message(
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if request.url.path == "/status":
+                return httpx.Response(200, json=uhb_status())
             return httpx.Response(
                 200,
                 json={

@@ -139,9 +139,10 @@ jobs:
   # combinaisons du matrix (« 3 skipped ») et la CI reste verte sans avoir rien testé.
   # Un skip silencieux n'est pas un résultat : c'est une autorisation de fusionner.
   #
-  # Le checkout UHB est épinglé à un SHA, jamais à une branche : `ac360b9` (main UHB)
-  # contient exactement ce que ces trois tests exercent — le nonce lié à l'action et le
-  # secret opérateur. Une branche mouvante ferait tester autre chose que ce qui est annoncé.
+  # Le checkout UHB est épinglé à un SHA, jamais à une branche : `62fbf91` (main UHB)
+  # contient exactement ce que ces trois tests exercent — le nonce lié à l'action, le
+  # secret opérateur, et depuis a2 la politique d'approbation publiée dans /status.
+  # Une branche mouvante ferait tester autre chose que ce qui est annoncé.
   #
   # Hors matrix, volontairement : ce job pèse ~1 min et ne dépend pas de la version de
   # Python, alors qu'il doublerait le coût de chaque combinaison.
@@ -155,9 +156,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Antoine-Thomas/UHB-Universal-Harness-Backend
-          # ac360b9 = UHB main après squash de #28 (lot 2) et #29 (RAG).
+          # 62fbf91 = UHB main après squash de #28 (lot 2), #29 (RAG) et la publication
+          # d'APPROVAL_POLICY. a2 refuse d'émettre un nonce quand cette clé manque, donc
+          # l'épingler à ac360b9 ferait refuser les trois tests : mesuré dans le worktree
+          # a2, UH_UHB_PATH=ac360b9 → 3 failed.
           # Ne pas épingler aa64ba7 : ce SHA n'est plus dans l'historique main.
-          ref: ac360b902893acc0a867ab8ec3579fe514f55d6b
+          ref: 62fbf91816d946382d244e9a8b98ee2bd286ad42
           path: uhb-checkout
 
       - uses: actions/setup-python@v4
