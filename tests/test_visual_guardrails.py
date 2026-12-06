@@ -75,11 +75,14 @@ class RecordingProvider:
 
     def __init__(self) -> None:
         self.offered: list[list[str]] = []
+        #: Le prompt exact que le modèle a reçu : ce que le garde-fou doit lui dire.
+        self.messages: list[list[dict]] = []
         self.calls = 0
 
     def chat(self, messages, tools, *, on_token=None):
         self.calls += 1
         self.offered.append([spec["function"]["name"] for spec in tools])
+        self.messages.append([dict(message) for message in messages])
         return {"role": "assistant", "content": "je ne fabrique pas d'image"}
 
 
@@ -405,3 +408,116 @@ def test_a_withheld_tool_stays_a_permission_answer() -> None:
     assert refused is True
     assert payload["type"] == "forbidden"
     assert payload["reason"] == "not_offered"
+
+
+# --------------------------------------------------------------------------- #
+# A4 — le modèle doit lire la vraie cause, et le vrai mode
+# --------------------------------------------------------------------------- #
+def test_the_turn_tells_the_model_why_the_tools_are_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sans cette phrase, le modèle comble le vide : « mode chat (lecture seule) ».
+
+    Mesuré le 06/12 à 00:58 (``~/.uh/uh-web.log``) : le journal du tour dit
+    ``mode=dev withheld=['web_image_search', 'execute_code']``, et le modèle a répondu
+    « l'environnement actuel est restreint au mode chat (lecture seule) ». Le mode
+    n'avait pas bougé — mais rien dans le prompt ne le disait, et le refus typé parlait
+    de génération, pas du mode. Un tour qui retire des outils doit donc porter les deux
+    faits : ce qui est retiré, et que le mode n'y est pour rien.
+    """
+    provider = RecordingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    _turn(app, "dessine-moi un chien")
+
+    system = provider.messages[0][0]
+    assert system["role"] == "system"
+    text = system["content"].lower()
+    assert "garde-fou" in text, "la cause est nommée, pas devinée"
+    assert "execute_code" in text, "l'outil retiré est nommé"
+    assert "pas une question de mode" in text
+    assert "lecture seule" in text, "la phrase interdit explicitement le mensonge observé"
+
+
+class _InsistingOnce:
+    """Appelle `execute_code` une fois, puis répond — le cas du 06/12."""
+
+    model = "stub:1b"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def chat(self, messages, tools, *, on_token=None):
+        self.calls += 1
+        if self.calls == 1:
+            return {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_draw",
+                        "type": "function",
+                        "function": {
+                            "name": "execute_code",
+                            "arguments": json.dumps({"code": "import matplotlib"}),
+                        },
+                    }
+                ],
+            }
+        return {"role": "assistant", "content": "je ne peux pas dessiner"}
+
+
+def test_the_refusal_payload_carries_the_mode_so_the_model_cannot_invent_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le refus typé porte le mode réel : « chat » devient une contradiction, pas un doute."""
+    from uh import config as uh_config
+    from uh import console as uh_console
+
+    monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
+    provider = _InsistingOnce()
+    session = uh_console.ChatSession(
+        provider_factory=lambda kind, model: provider,
+        provider_kind="stub",
+        chain=[("stub", provider)],
+        model="stub:1b",
+        toolsets={"uhb": CatalogueToolset("uhb", [EXECUTE])},
+        workspace=tmp_path,
+        cfg=uh_config.load(),
+        stream=False,
+        store=None,
+        max_iterations=4,
+        mode="dev",
+    )
+
+    assert session.run_text("dessine un chien") == 0
+
+    results = [m for m in session.history if m.get("role") == "tool"]
+    assert results, session.history
+    payload = json.loads(results[0]["content"])
+    assert payload["reason"] == "image_creation_withheld"
+    assert payload["mode"] == "dev", "le refus dit le mode qui a servi au tour"
+    assert payload["mode_unchanged"] is True
+    assert "pas une lecture seule" in payload["error"], "le refus nie explicitement chat"
+
+
+def test_the_operator_notice_names_the_guard_and_promises_no_magic_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La notice doit nommer le garde-fou, et ne pas promettre un geste qui n'existe pas.
+
+    « Dis + pour les rétablir » était faux : le « + » de l'interface ouvre les pièces
+    jointes, et aucune phrase ne rend `execute_code` à une demande de dessin. La notice
+    propose donc les deux demandes qui marchent vraiment.
+    """
+    provider = RecordingProvider()
+    app = _app(tmp_path, monkeypatch, provider)
+
+    frames = _turn(app, "dessine un chat")
+
+    notices = [data.get("message", "") for event, data in frames if event == "notice"]
+    text = " ".join(notices).lower()
+    assert "garde-fou" in text, notices
+    assert "aucune capacité de génération" in text, "le fait mesuré reste dit"
+    assert "dis +" not in text, "le « + » n'ouvre pas le catalogue"
+    assert "graphique" in text, "une demande qui marche est proposée"
