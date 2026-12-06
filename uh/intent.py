@@ -1063,10 +1063,37 @@ _DRAWN_PHRASE = re.compile(
 #: Une phrase, deux options, aucune action. G13 remplacera ce texte par un vrai
 #: choix de capacités (registre, coût, VRAM mesurée) ; d'ici là, le chat le dit.
 GENERATION_NOTICE = (
-    "Je ne fabrique pas d'image : aucune capacité de génération n'est installée. "
-    "Deux options : « cherche une photo de chat » pour une vraie photo libre de "
-    "droits, ou installer un modèle de diffusion plus tard — rien n'est lancé ici."
+    "Garde-fou visuel : les outils qui pourraient dessiner (`execute_code`, "
+    "`web_image_search`) ont été retirés de ce tour — aucune capacité de génération "
+    "d'image n'est installée, et installer un moteur de diffusion viendra plus tard. "
+    "Le mode, lui, n'a pas changé. Deux demandes qui "
+    "marchent : « cherche une photo de chat » (photo réelle, licence et auteur) ou "
+    "« fais un graphique » (rendu par code, quand `execute_code` est offert)."
 )
+
+
+def creation_guard_block(withheld: Sequence[str], mode: str = "") -> str:
+    """Ce que le modèle doit savoir quand le garde-fou retire des outils de ce tour.
+
+    Mesuré le 06/12 à 00:58 (``~/.uh/uh-web.log``) : le journal disait ``mode=dev`` et
+    ``withheld=['web_image_search', 'execute_code']``, et le modèle a répondu « le mode
+    actuel est chat (lecture seule) ». Rien ne le lui disait : le prompt système ne
+    nomme jamais le mode, et le refus typé parlait de génération d'image. Un modèle qui
+    comble un vide le comble avec sa pire hypothèse ; ce bloc donne les deux faits et
+    interdit le mensonge observé.
+    """
+    names = ", ".join(f"`{name}`" for name in sorted(set(withheld)))
+    where = f"« {mode} »" if mode else "inchangé"
+    return (
+        "Garde-fou visuel actif pour ce tour : "
+        f"{names or 'les outils d’image'} ont été retirés parce que la demande est une "
+        "fabrication d’image, et aucun moteur d’image n’est installé. Ce n’est pas une "
+        f"question de mode : le mode reste {where}, et tu n’es pas en lecture seule — "
+        "ne dis jamais le contraire, et ne propose pas de changer de mode, cela ne "
+        "rétablirait rien. Deux réponses honnêtes : « cherche une photo de … » (photo "
+        "réelle avec licence, servie au tour suivant) ou un graphique ou une courbe, "
+        "que `execute_code` sait produire quand il est offert."
+    )
 
 
 def wants_generation(text: str) -> bool:

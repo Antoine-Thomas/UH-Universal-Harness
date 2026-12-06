@@ -460,16 +460,25 @@ def _router_explainer(session: "ChatSession") -> Optional[Callable[[str], Option
 
     def explain(name: str) -> Optional[dict]:
         if name in withheld_creation:
+            # G54/G13 : le mode n'est pas la cause, et le taire laissait le modèle
+            # inventer « chat (lecture seule) » (mesuré le 06/12). Le refus porte donc
+            # les faits : le mode réel, et qu'il n'a pas changé.
+            mode = str(getattr(session, "mode", "") or "")
+            where = f"« {mode} »" if mode else "inchangé"
             return {
                 "error": (
                     f"`{name}` n'est pas offert pour ce tour : aucune capacité de "
                     "génération d'image n'est installée, et un rendu par code ne répond "
                     "pas à une demande de dessin. Pour une photo existante, dis « cherche "
-                    "une photo de … » ; pour un graphique, demande un graphique."
+                    "une photo de … » ; pour un graphique, demande un graphique. "
+                    f"Le mode n'a pas changé ({where}) : ce n'est pas une lecture seule."
                 ),
                 "type": "forbidden",
                 "tool": name,
                 "reason": "image_creation_withheld",
+                "mode": mode,
+                "mode_unchanged": True,
+                "withheld": sorted(withheld_creation),
             }
         if selection is None:
             return None
@@ -680,6 +689,29 @@ class ChatSession:
         else:
             overlay.insert(0, system_message(self.workspace, block, self.role))
         self.last_intent = {**(self.last_intent or {}), "skill_injected": True}
+        return overlay
+
+    def _creation_guard_overlay(self, base: list[dict]) -> list[dict]:
+        """Dire au modèle, pour ce tour seulement, ce que le garde-fou vient de retirer.
+
+        Mesuré le 06/12 à 00:58 : ``mode=dev`` et deux outils retirés, et le modèle a
+        répondu « le mode actuel est chat (lecture seule) ». Le prompt ne nomme jamais
+        le mode, donc le modèle a inventé celui qui explique une absence. Ce bloc est
+        un fait sur le tour, jamais sur l'histoire : il remplace le prompt système de
+        CET appel et n'est jamais stocké — un rechargement ne doit pas prétendre que le
+        modèle avait été prévenu plus tôt.
+        """
+        if not self.last_withheld or not self._creation_notice:
+            return base
+        block = uh_intent.creation_guard_block(self.last_withheld, self.mode)
+        overlay = list(base)
+        if overlay and isinstance(overlay[0], dict) and overlay[0].get("role") == "system":
+            overlay[0] = {
+                **overlay[0],
+                "content": f"{overlay[0].get('content') or ''}\n\n{block}",
+            }
+        else:
+            overlay.insert(0, {"role": "system", "content": block})
         return overlay
 
     def _intent_toolsets(self, base: list[dict]) -> dict:
@@ -1240,6 +1272,9 @@ class ChatSession:
         base = list(self.history) + list(extra or [])
         toolsets = self._intent_toolsets(base)
         base = self._intent_skill(base)
+        # Le garde-fou vient de retirer des outils : le modèle doit lire pourquoi, et
+        # que le mode n'y est pour rien (mesuré le 06/12 : « mode chat » inventé).
+        base = self._creation_guard_overlay(base)
         # G13 n'existe pas encore : une demande de fabrication d'image reçoit une
         # phrase déterministe, et `_intent_toolsets` a déjà retiré les outils qui
         # pourraient la servir. La phrase et le retrait viennent du MÊME appel :
