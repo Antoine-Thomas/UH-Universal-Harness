@@ -52,7 +52,14 @@ FAKE_SYNTH = """
         lang: line.lang,
         voice: line.voice && line.voice.name,
       });
-      setTimeout(() => line.onend && line.onend(), 0);
+      // 400 ms et pas 0 : le libellé « Arrêter » (audio.js:272) reste posé jusqu'à
+      // `onend`, donc jusqu'à `onDone` puis `reset()` (« Écouter », audio.js:171-175).
+      // Mesuré sur Windows avec un délai nul : la fenêtre ne dure que 10,5 à 12,2 ms
+      // (8 tours sur 8), moins que le premier aller-retour de `expect(...).to_have_text`
+      // de Playwright sur un runner chargé — l'assertion tombait alors au hasard.
+      // 400 ms mettent la fenêtre hors de portée du bruit de mesure, au prix de 1,4 s
+      // sur ce test (8,5-8,8 s contre 7,1 s avec le délai nul).
+      setTimeout(() => line.onend && line.onend(), 400);
     },
     cancel: () => {
       window.__cancelled += 1;
@@ -146,8 +153,12 @@ def test_the_browser_voice_reads_sentence_by_sentence(browser, server) -> None:
 
         button.click()
         expect(button).to_have_text("Arrêter")
-        # La séquence avance à chaque `onend` : attendre le second morceau, pas le clic.
-        page.wait_for_function("() => window.__spoken.length >= 2", timeout=10000)
+        # La séquence avance à chaque `onend` : attendre la TROISIÈME prise de parole,
+        # pas le clic. Avec le faux à 400 ms, attendre la deuxième laissait 400 ms
+        # pendant lesquelles il n'y en avait que deux — et l'assertion lisait cet
+        # instant. Avec un `onend` instantané, les deux conditions étaient vraies au
+        # même moment, ce qui masquait ce couplage.
+        page.wait_for_function("() => window.__spoken.length >= 3", timeout=10000)
         spoken = page.evaluate("() => window.__spoken")
         assert len(spoken) == 3, f"trois phrases, trois prises de parole : {spoken}"
         assert spoken[0]["text"].startswith("Première phrase"), spoken[0]
