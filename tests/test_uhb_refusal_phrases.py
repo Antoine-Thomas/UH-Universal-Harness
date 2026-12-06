@@ -18,6 +18,7 @@ Le contrat testé :
 from __future__ import annotations
 
 import logging
+import re
 
 import httpx
 import pytest
@@ -95,3 +96,35 @@ def test_a_mode_refusal_keeps_its_message() -> None:
 
     assert "has no tool" in payload["error"]
     assert payload["reason"] == "mode_forbidden"
+
+
+#: Les cinq codes du lot G54-A+C, traduits ici AVANT que UHB ne les émette. Sans cette
+#: table, le jour de la livraison UHB le modèle lirait « code inconnu » — le lot serait
+#: correct côté serveur et muet côté interface.
+G54_CODES = (
+    "canonical_payload_drift",
+    "target_state_changed",
+    "target_unreadable",
+    "target_outside_workspace",
+    "approval_capacity",
+)
+
+
+@pytest.mark.parametrize("code", G54_CODES)
+def test_the_g54_codes_are_translated_not_unknown(code: str) -> None:
+    phrase = toolset._REFUSAL_PHRASES.get(code)
+
+    assert phrase, f"{code} n'a pas de phrase fixe"
+    sentence = toolset._refusal_because(refusal(code, LEAKY))
+    assert sentence == f"{code}: {phrase}"
+    assert toolset._REFUSAL_UNKNOWN not in sentence
+
+
+@pytest.mark.parametrize("code", G54_CODES)
+def test_no_g54_phrase_carries_a_hash_a_path_or_a_variable(code: str) -> None:
+    """Même règle que #119 : ni empreinte, ni chemin, ni nom de variable dans le texte lu."""
+    sentence = toolset._refusal_because(refusal(code, LEAKY))
+
+    for forbidden in ("sha256", "C:\\", "/home", ".uhb", "UHB_OPERATOR_TOKEN", "operator-token"):
+        assert forbidden not in sentence, (code, forbidden, sentence)
+    assert not re.search(r"[0-9a-f]{12,}", sentence), sentence

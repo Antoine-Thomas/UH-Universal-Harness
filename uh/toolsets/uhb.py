@@ -82,6 +82,30 @@ _REFUSAL_PHRASES: Dict[str, str] = {
     "approval_params_mismatch": (
         "L'approbation portait sur un autre contenu : redemande une approbation pour cette action."
     ),
+    # Les cinq codes du lot G54-A+C. UH les traduit AVANT que UHB ne les émette : un UH
+    # déployé en retard lirait « code inconnu », et c'est le modèle qui paierait l'ordre
+    # de livraison. Deux existent déjà côté UHB ancien (`approval_params_mismatch`
+    # ci-dessus reste pour eux), trois n'existeront qu'avec le lot.
+    "canonical_payload_drift": (
+        "L'approbation ne couvre plus l'action demandée : son empreinte de contenu a changé. "
+        "Redemande-la pour cette action, sans refaire de plan."
+    ),
+    "target_state_changed": (
+        "Ce que cette action visait a changé depuis l'approbation : refais le plan, puis "
+        "redemande une approbation pour la nouvelle action."
+    ),
+    "target_unreadable": (
+        "L'état de ce que cette action visait n'a pas pu être lu de façon cohérente : rien "
+        "n'a été exécuté. Vérifie que le fichier ne bouge plus, puis redemande."
+    ),
+    "target_outside_workspace": (
+        "Ce que cette action visait est hors du périmètre autorisé : rien n'a été exécuté. "
+        "Reste dans le workspace du projet, puis redemande."
+    ),
+    "approval_capacity": (
+        "Trop d'approbations sont déjà en attente : attends qu'elles soient utilisées ou "
+        "qu'elles expirent, puis redemande."
+    ),
     "approval_check_failed": ("UHB n'a pas pu vérifier l'approbation ; rien n'a été exécuté."),
     # Les deux refus que UH produit lui-même (porte a2) : ils portent un code, comme
     # ceux de UHB, pour que le modèle lise une phrase fixe et que le détail — statut
