@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Iterator, List
 
 import pytest
+from conftest import uhb_status
 
 from uh.toolsets import uhb as uhb_mod
 from uh.toolsets.uhb import Uhbtoolset
@@ -60,6 +61,11 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler contract
+        if self.path == "/status":
+            # a2 : la politique d'approbation est relue à chaque mint ; un faux
+            # /status qui ne la publie pas ferait refuser toute exécution.
+            self._answer(200, uhb_status())
+            return
         self._answer(
             200,
             {

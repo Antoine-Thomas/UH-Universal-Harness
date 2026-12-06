@@ -218,3 +218,27 @@ def no_real_store():
     finally:
         Store.__init__ = original  # type: ignore[method-assign]
         assert not opened, f"a test opened the real store: {sorted(set(opened))[:3]}"
+
+
+#: Distingue « la clé approval_policy n'est pas publiée » de « approval_policy: None ».
+#: Les deux sont des refus côté UH, mais un test doit pouvoir nommer le premier.
+APPROVAL_POLICY_ABSENT = object()
+
+
+def uhb_status(*, approval_policy: object = 1, mode: str = "dev") -> dict:
+    """Le `GET /status` minimal, avec `approval_policy` **à côté** de `contract`.
+
+    UHB publie cette clé hors de WIRE (``uhb/entrypoints/panel.py:452``) : un faux qui
+    la placerait dans ``contract`` testerait une forme que personne n'envoie, et la
+    porte refuserait toujours. Cette fonction est le seul endroit qui décrit la forme,
+    pour que les tests d'intégration et ceux de la porte ne divergent pas.
+    """
+    payload: dict = {
+        "connected": True,
+        "mode": mode,
+        "tools": [],
+        "contract": {"name": "uh-uhb", "version": 1, "minor": 0},
+    }
+    if approval_policy is not APPROVAL_POLICY_ABSENT:
+        payload["approval_policy"] = approval_policy
+    return payload

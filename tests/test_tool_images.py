@@ -285,6 +285,7 @@ def test_two_different_charts_in_one_turn_are_both_kept() -> None:
 def test_execute_code_asks_uhb_to_inline_the_images(monkeypatch) -> None:
     """The chat renders data URLs, so the client asks for them — once, always."""
     import httpx
+    from conftest import uhb_status
 
     from uh.toolsets.uhb import Uhbtoolset
 
@@ -294,6 +295,8 @@ def test_execute_code_asks_uhb_to_inline_the_images(monkeypatch) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if request.url.path == "/status":
+                return httpx.Response(200, json=uhb_status())
             return httpx.Response(
                 200,
                 json={
@@ -328,6 +331,7 @@ def test_execute_code_asks_uhb_to_inline_the_images(monkeypatch) -> None:
 def test_a_model_cannot_turn_the_inlining_off(monkeypatch) -> None:
     """`include_base64: false` breaks the transcript, so it is not the model's call."""
     import httpx
+    from conftest import uhb_status
 
     from uh.toolsets.uhb import Uhbtoolset
 
@@ -337,6 +341,8 @@ def test_a_model_cannot_turn_the_inlining_off(monkeypatch) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if request.url.path == "/status":
+                return httpx.Response(200, json=uhb_status())
             return httpx.Response(
                 200,
                 json={

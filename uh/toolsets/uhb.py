@@ -83,6 +83,18 @@ _REFUSAL_PHRASES: Dict[str, str] = {
         "L'approbation portait sur un autre contenu : redemande une approbation pour cette action."
     ),
     "approval_check_failed": ("UHB n'a pas pu vérifier l'approbation ; rien n'a été exécuté."),
+    # Les deux refus que UH produit lui-même (porte a2) : ils portent un code, comme
+    # ceux de UHB, pour que le modèle lise une phrase fixe et que le détail — statut
+    # HTTP, valeur lue — reste au journal.
+    "approval_policy_missing": (
+        "UHB ne publie pas de politique d'approbation, ou une version antérieure à celle "
+        "que UH sait lire : UH n'émet aucun nonce qui ne couvrirait pas le code approuvé. "
+        "Mets UH et UHB à jour ensemble."
+    ),
+    "approval_policy_unverified": (
+        "UH n'a pas pu lire la politique d'approbation de UHB : aucun nonce n'est émis "
+        "sans savoir ce qu'il couvre. Vérifie que UHB répond, puis redemande."
+    ),
 }
 #: Réponse quand le code est présent mais inconnu de cette version de UH.
 _REFUSAL_UNKNOWN = "UHB a refusé l'approbation (code inconnu)."
@@ -90,6 +102,17 @@ _REFUSAL_UNKNOWN = "UHB a refusé l'approbation (code inconnu)."
 _CODE_SHAPE = re.compile(r"^[a-z_]{1,64}$")
 
 _log = logging.getLogger("uh.uhb")
+
+
+def _refusal_phrase(code: str) -> str:
+    """``code: phrase fixe`` pour un refus que UH produit lui-même.
+
+    Même forme que ``_refusal_sentence`` pour les refus de UHB : le code est un
+    identifiant, la phrase est la seule chose que le modèle lit, et le détail reste au
+    journal. Sans cette forme, un refus local arriverait au modèle en texte libre —
+    exactement ce que #119 a fermé pour les refus du serveur.
+    """
+    return f"{code}: {_REFUSAL_PHRASES[code]}"
 
 
 def _refusal_parts(payload: Optional[Dict[str, Any]]) -> tuple[str, str]:
@@ -701,6 +724,31 @@ class Uhbtoolset:
             "reason": "contract_mismatch",
         }
 
+    def _policy_refusal(self) -> str:
+        """Pourquoi UH ne peut pas affirmer que ce nonce couvrira ce code — ou ``""``.
+
+        a2 : la politique est **relue à chaque émission de nonce**, par un GET. Un
+        `/status` lu une fois au démarrage ne dit rien du serveur qui répond
+        maintenant — et c'est précisément le cas mesuré le 04/12 (matrice, combinaison
+        B) : un UHB d'avant P0-1 mint un nonce qui ne regarde pas le corps de l'appel,
+        l'exécution marche, et l'approbation ne porte plus sur le code approuvé.
+
+        Fail-closed à chaque doute : GET en échec, clé absente, valeur qui n'est pas un
+        entier (``True`` n'est pas 1), valeur < ``APPROVAL_POLICY``. Le détail part au
+        journal ; le modèle ne lit que la phrase fixe du code.
+        """
+        from .. import contract as uh_contract
+
+        payload = self._get("/status")
+        if "error" in payload:
+            _log.warning("approval policy unreadable: %s", payload.get("error"))
+            return _refusal_phrase("approval_policy_unverified")
+        policy = uh_contract.approval_policy(payload)
+        if policy is not None and policy >= uh_contract.APPROVAL_POLICY:
+            return ""
+        _log.warning("approval policy %r, UH speaks v%d", policy, uh_contract.APPROVAL_POLICY)
+        return _refusal_phrase("approval_policy_missing")
+
     def _approval_refusal(self, name: str, arguments: dict) -> Optional[dict]:
         """Refuse a call the operator did not authorise, in the shared vocabulary.
 
@@ -752,11 +800,19 @@ class Uhbtoolset:
         all mean the same thing: nothing runs. Returning an empty string instead
         would push the decision to the next layer, which is exactly what the nonce
         exists to prevent.
+
+        a2 : avant de demander le nonce, la politique d'approbation est relue (un GET).
+        Un UHB qui ne la publie pas — ou pas à la version que UH sait lire — n'en reçoit
+        aucune : ce n'est pas un essai, c'est un refus.
         """
+        self._approval_error = ""
+        policy_refusal = self._policy_refusal()
+        if policy_refusal:
+            self._approval_error = policy_refusal
+            return None
         body: Dict[str, Any] = {"tool": EXECUTE_TOOL}
         if params is not None:
             body["params"] = params
-        self._approval_error = ""
         try:
             with _client(self.timeout, self.client) as http:
                 response = http.post(

@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Iterator
 
 import pytest
+from conftest import uhb_status
 
 from uh.toolsets import uhb as uhb_mod
 from uh.toolsets.uhb import Uhbtoolset
@@ -63,6 +64,9 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler contract
+        if self.path == "/status":
+            self._answer(uhb_status())
+            return
         self._answer(
             {
                 "tools": [

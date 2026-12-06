@@ -13,6 +13,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import uhb_status
 
 from uh.toolsets import build_toolsets, describe_toolsets
 from uh.toolsets import uhb as uhb_mod
@@ -552,6 +553,8 @@ def test_execute_code_is_offered_with_the_switch_and_goes_to_its_own_route(monke
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if request.url.path == "/status":
+                return httpx.Response(200, json=uhb_status())
             return httpx.Response(200, json=_catalogue_with_execute())
         if request.url.path == "/tools/approvals":
             return httpx.Response(
@@ -580,6 +583,8 @@ def test_a_refusal_from_uhb_keeps_its_type_and_message(monkeypatch) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if request.url.path == "/status":
+                return httpx.Response(200, json=uhb_status())
             return httpx.Response(200, json=_catalogue_with_execute())
         if request.url.path == "/tools/approvals":
             return httpx.Response(
