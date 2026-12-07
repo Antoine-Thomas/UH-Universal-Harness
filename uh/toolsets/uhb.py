@@ -98,6 +98,22 @@ _REFUSAL_PHRASES: Dict[str, str] = {
 }
 #: Réponse quand le code est présent mais inconnu de cette version de UH.
 _REFUSAL_UNKNOWN = "UHB a refusé l'approbation (code inconnu)."
+#: G54 : UH déclare la cible, UHB doit PROUVER qu'il l'a liée. Un serveur antérieur au
+#: lot ignore `target_path` en silence ; sans écho, UH croirait la cible liée alors que
+#: le contrôle serait absent — un contrôle absent qui se tait est pire qu'un refus.
+TARGET_ECHO_MISSING = (
+    "UHB n'a pas confirmé le fichier visé par cette action : rien n'est exécuté. "
+    "Redemande l'approbation ; si cela se répète, le serveur ne sait pas encore lier une cible."
+)
+#: G54/F2 : seuls les chemins ABSOLUS sont acceptés. Le mint résout un relatif contre le
+#: cwd du serveur, l'extrait tourne dans le dossier du run : deux fichiers différents pour
+#: une même écriture. On refuse avant de demander un nonce, plutôt que de lier autre chose.
+TARGET_NOT_ABSOLUTE = (
+    "La cible déclarée doit être un chemin ABSOLU : l'extrait s'exécute dans son propre "
+    "dossier, un chemin relatif désignerait un autre fichier. Rien n'est exécuté."
+)
+#: Forme d'un état de cible renvoyé par UHB : `absent` ou `sha256:<64 hex>`.
+_TARGET_STATE_SHAPE = re.compile(r"^(absent|sha256:[0-9a-f]{64})$")
 #: Un code venu du réseau est validé avant d'être cherché : ni espace, ni saut de ligne.
 _CODE_SHAPE = re.compile(r"^[a-z_]{1,64}$")
 
@@ -113,6 +129,26 @@ def _refusal_phrase(code: str) -> str:
     exactement ce que #119 a fermé pour les refus du serveur.
     """
     return f"{code}: {_REFUSAL_PHRASES[code]}"
+
+
+def _target_echo_ok(echoed: object) -> bool:
+    """L'écho du mint prouve-t-il que la cible a été liée ?
+
+    On ne peut pas comparer au chemin demandé : la canonisation (`realpath`, `normcase`)
+    est l'affaire du serveur, et UH n'a pas à la refaire. Ce qui EST vérifiable côté
+    client : la forme. Un chemin non vide et un état parmi `absent` / `sha256:<64 hex>`
+    — c'est-à-dire un serveur qui a réellement capturé quelque chose.
+    """
+    if not isinstance(echoed, dict):
+        return False
+    path = echoed.get("path")
+    state = echoed.get("state")
+    return (
+        isinstance(path, str)
+        and bool(path.strip())
+        and isinstance(state, str)
+        and bool(_TARGET_STATE_SHAPE.match(state))
+    )
 
 
 def _refusal_parts(payload: Optional[Dict[str, Any]]) -> tuple[str, str]:
@@ -787,7 +823,9 @@ class Uhbtoolset:
             "reason": "approval_refused",
         }
 
-    def _mint_approval(self, params: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    def _mint_approval(
+        self, params: Optional[Dict[str, Any]] = None, target_path: Optional[str] = None
+    ) -> Optional[str]:
         """Ask UHB for the nonce one run is allowed to carry; `None` on any doubt.
 
         ``params`` est l'action que le nonce couvre. Le champ est additif : un UHB qui
@@ -806,6 +844,9 @@ class Uhbtoolset:
         aucune : ce n'est pas un essai, c'est un refus.
         """
         self._approval_error = ""
+        if target_path is not None and not os.path.isabs(target_path):
+            self._approval_error = TARGET_NOT_ABSOLUTE
+            return None
         policy_refusal = self._policy_refusal()
         if policy_refusal:
             self._approval_error = policy_refusal
@@ -813,6 +854,10 @@ class Uhbtoolset:
         body: Dict[str, Any] = {"tool": EXECUTE_TOOL}
         if params is not None:
             body["params"] = params
+        if target_path is not None:
+            # G54 : la cible est déclarée AU MINT, pas seulement à l'exécution — c'est au
+            # mint que son état est capturé, et l'empreinte porte le chemin et l'état.
+            body["target_path"] = target_path
         try:
             with _client(self.timeout, self.client) as http:
                 response = http.post(
@@ -828,6 +873,10 @@ class Uhbtoolset:
         nonce = (payload or {}).get("approval_id") if isinstance(payload, dict) else None
         if not nonce:
             self._approval_error = "UHB answered without an approval id"
+            return None
+        if target_path is not None and not _target_echo_ok((payload or {}).get("target")):
+            # Cible déclarée, binding non prouvé : refus fail-closed, aucun nonce.
+            self._approval_error = TARGET_ECHO_MISSING
             return None
         return str(nonce)
 
@@ -936,7 +985,11 @@ class Uhbtoolset:
             # The operator's answer was carried by `call()`. UHB wants its own proof:
             # a nonce it mints, single use, and checks itself. Without one, nothing
             # runs — including here, rather than sending a body that would be refused.
-            nonce = self._mint_approval({"code": body.get("code")})
+            declared = body.get("target_path")
+            nonce = self._mint_approval(
+                {"code": body.get("code")},
+                target_path=str(declared) if declared else None,
+            )
             if nonce is None:
                 return {
                     "error": (
