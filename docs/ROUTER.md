@@ -92,12 +92,56 @@ uh --local-only chat …     # force local-only for one command
 uh config set allow_remote true
 ```
 
-## Known gaps (next step: 6b)
+## Known gaps
 
-- No local HTTP endpoint yet: `uh router serve` (OpenAI-compatible, `127.0.0.1`
-  + token) is 6b.
 - Tool support comes from the catalogue or from the provider's own `/models`
   answer; a gateway that omits `supported_parameters` will therefore look
   tool-less to UH, which is the safe direction.
 - No pricing or quota accounting: only "did it answer".
 - A turn is not retried after partial output, by design.
+
+## Providers and their base URLs
+
+UH ships with Ollama, OmniRoute, Cloudflare and DeepSeek. Any OpenAI-compatible provider can be added
+in one command:
+
+| Provider | Base URL | Example model |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Mistral | `https://api.mistral.ai/v1` | `mistral-small-latest` |
+| Kimi (Moonshot) | `https://api.moonshot.ai/v1` | `kimi-k2` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-2.0-flash` |
+| Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| Together | `https://api.together.xyz/v1` | `meta-llama/Llama-3.3-70B-Instruct-Turbo` |
+
+```bash
+uh providers add openai --base-url https://api.openai.com/v1 --model gpt-4o-mini
+# then paste your key when prompted (stored in $UH_HOME/keys.toml, mode 0600)
+```
+
+**Claude is not natively OpenAI-compatible**: point UH at a gateway (LiteLLM, OpenRouter, or
+OmniRoute) that exposes `/v1/chat/completions`. The `uh web` API-keys panel carries the same presets
+behind a dropdown: picking one fills the base URL and the default model, you paste the key and save.
+
+## Discovering a local OmniRoute gateway
+
+`uh doctor` and `uh providers list` find the gateway from these sources, first hit wins:
+
+1. `UH_OMNIROUTER_URL` (explicit);
+2. `OMNIROUTE_BASE_URL` (the OmniRoute CLI's own variable);
+3. `BASE_URL=` in `~/.omniroute/.env`;
+4. `http://{HOST}:{PORT}` from that dotenv (`PORT` defaults to 20128);
+5. otherwise: "not configured" — nothing is invented.
+
+The key is read from `UH_OMNIROUTER_API_KEY`, then `OMNIROUTE_API_KEY`, then the same dotenv, and is
+only ever sent as an `Authorization` header, never printed.
+
+What the installed gateway actually looks like (OmniRoute 3.8.52, `omniroute --version`): data
+directory `~/.omniroute`, configuration a dotenv file plus a SQLite database (**no YAML/TOML**, so UH
+needs no parser dependency); the server answers on `http://127.0.0.1:20128` with `GET /v1/models` and
+`POST /v1/chat/completions` behind a `Bearer` key; streaming is SSE (`data: {...}` chunks,
+`data: [DONE]` terminator).
+
+One local observation, not a property of OmniRoute: on 2026-12-08 this machine's gateway answered a
+`/v1/models` call with **1632** ids, `auto/*` combos included. Another install will count differently,
+and the number moves as combos are added.

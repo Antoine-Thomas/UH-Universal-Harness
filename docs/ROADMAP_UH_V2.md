@@ -2387,37 +2387,58 @@ l'ancien fichier.
 
 ### G2 — Résultats web en cartes + galerie d'images libres de droits
 
-Constat : sortie texte de `/web`, un seul moteur d'images (Brave, avec clé),
-aucune route de vignettes (`thumb` absent de `uh/web/app.py`), et un
-récupérateur durci mais à hôte littéral dans `uh/images.py`.
+Constat, révisé le 2026-12-08 après revue du code : la sortie `/web` est rendue en
+cartes (`uh/web/static/cards.js`), **deux** moteurs d'images sans clé existent
+(`uh/image_search.py` : Openverse et Wikimedia Commons, champs mesurés le 24/11),
+la route de vignettes existe (`GET /api/media/thumb`, `uh/web/app.py`) derrière un
+proxy dédié (`uh/media_proxy.py` : hôtes listés, DNS résolu puis IP épinglée,
+redirections non suivies, type décidé par les magic bytes), et le récupérateur
+historique `uh/images.py` garde sa règle littérale. Ce qui reste ouvert : Brave
+Images, le plafond de débit anonyme, la confidentialité côté images, et les
+captures réelles de galerie.
 
-- [ ] Sortie structurée (type « liens ») rendue en cartes : titre cliquable,
-  domaine, extrait.
+- [x] Sortie structurée (type « liens ») rendue en cartes : titre cliquable,
+  domaine, extrait. — `cards.js` `webCards()`, e2e `tests/e2e/test_media_cards.py`.
 - [ ] Images : moteurs **sans clé** avec licence — Openverse (CC), Wikimedia
   Commons — puis Brave Images si clé. **Mesurer chaque API avant de promettre** :
   champs rendus (miniature, licence, auteur), plafond de débit anonyme. Aucune
-  affirmation sans appel réel (aujourd'hui : zéro mesure, zéro code).
-- [ ] Chaque vignette : `alt`, licence, auteur, lien vers la page source,
+  affirmation sans appel réel.
+  **État 2026-12-08 — partiel** : Openverse et Wikimedia livrés et mesurés
+  (`uh/image_search.py`, docstring daté du 24/11, `tests/test_image_search.py`) ;
+  **Brave Images absent** du code ; **plafond de débit anonyme non mesuré**.
+- [x] Chaque vignette : `alt`, licence, auteur, lien vers la page source,
   domaine. « Libre de droits » seulement si l'API le dit, sinon « licence
-  inconnue ».
-- [ ] `GET /api/media/thumb` : jeton + garde Origin/CSRF comme les autres
-  routes ; hôtes autorisés = ceux des moteurs configurés (`upload.wikimedia.org`,
-  `i.ytimg.com`, hôtes Openverse/Brave à confirmer par mesure) ; JPEG/PNG/WebP/GIF
+  inconnue ». — `cards.js` `imageGallery()`, champ `Hit` à sept membres.
+- [x] `GET /api/media/thumb` : jeton + garde Origin/CSRF comme les autres
+  routes ; hôtes autorisés = les quatre de `ALLOWED_HOSTS`
+  (`api.openverse.org`, `thumb.wikimedia.org`, `upload.wikimedia.org`,
+  `i.ytimg.com`) ; JPEG/PNG/WebP/GIF
   seulement, **SVG refusé** ; ≤ 2 Mo ; délai court ; **résolution DNS puis refus
   de toute IP privée / loopback / lien-local / métadonnées cloud** ; connexion
   épinglée sur l'IP résolue ; redirections non suivies (ou revalidées à chaque
   saut) ; sans cookies ni Referer ; cache disque borné ; débit limité par
-  session. La CSP ne change pas.
-- [ ] Écrire dans le code pourquoi la règle diffère de `_host_is_local` : le
-  proxy résout et épingle, l'ancienne fonction non (son commentaire le dit).
+  session. La CSP ne change pas. — `app.py` (jeton, débit, cache, en-têtes),
+  `uh/media_proxy.py`, 45 tests dont `169.254.169.254`, hôte hors liste, SVG,
+  corps au-delà du plafond et redirection vers les métadonnées.
+- [x] Écrire dans le code pourquoi la règle diffère de `_host_is_local` : le
+  proxy résout et épingle, l'ancienne fonction non (son commentaire le dit). —
+  `uh/media_proxy.py` (docstring) et `uh/images.py` `_host_is_local`.
 - [ ] Confidentialité documentée : les sites distants voient l'IP du serveur UH,
   pas le navigateur.
+  **État 2026-12-08 — partiel** : la phrase existe pour l'aperçu de liens
+  (`uh/link_preview.py`, exposée par les routes de réglages) ; **rien pour la
+  recherche d'images**, et rien dans `docs/`.
 - [ ] Relecture sécurité **avant** d'écrire la route (surface réseau neuve).
+  **État 2026-12-08 — non vérifiable** : aucun artefact dans le dépôt ne
+  l'atteste ni ne l'infirme. Ne pas en conclure qu'elle n'a pas eu lieu.
 
 Tests SSRF refusés : `127.0.0.1`, `169.254.169.254`, un nom qui résout vers une
 IP privée, une redirection vers une IP privée, un SVG, une image > 2 Mo, un hôte
-hors liste. Critère de preuve : ces tests verts, plus une galerie réelle avec
-licence et auteur affichés (captures clair et sombre).
+hors liste — **tous verts** (`tests/test_media_proxy.py`,
+`tests/test_media_route.py`). Critère de preuve global **non satisfait** : il
+demande en plus une galerie réelle avec licence et auteur affichés, en captures
+clair et sombre ; ces captures n'existent pas (blocage T5 : aucune capacité de
+génération ou de lecture d'image disponible).
 
 ### G3 — Cartes vidéo YouTube
 

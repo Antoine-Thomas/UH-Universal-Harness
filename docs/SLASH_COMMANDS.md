@@ -60,6 +60,19 @@ An unknown `/xyz` prints a one-line error on stderr and proposes the closest
 known name (difflib): `unknown command /modl - did you mean /model ?`. It never
 consumes the line as a prompt: a leading `/` is always command intent.
 
+## Console header and per-turn metrics
+
+`uh` on a terminal opens with the logo (ASCII art only when the console encoding cannot carry the
+box-drawing characters), then a dim three-line header: `provider · model · stream`,
+`workspace · session`, `messages · context estimate`. After each turn a dim line reports the model
+that **really** answered — a gateway may route `auto/best-free` to a concrete model — and what it cost:
+`omnirouter  qwen3:8b  1234 tok (in 312 / out 922)  total session 3456 tok`. A provider that reports no
+counters prints `tokens non rapportés`; `/status` repeats both numbers.
+
+`UH_QUIET=1` silences the banner, the header and the startup tip; answers, tool activity and the
+metrics line stay. Piped (`echo … | uh`), the console still prints help — nothing about a script
+changes because a terminal is absent.
+
 ## Jalon 7b.1 — parité console / CLI / web
 
 The provider and key commands are not a second implementation: the console, the

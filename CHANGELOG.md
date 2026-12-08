@@ -15,15 +15,19 @@ Conventions worth knowing:
 
 ## [Unreleased]
 
-Rien : les deux entrées qui étaient ici sont passées dans la 1.9.3 ci-dessous.
+## [1.10.0] — à publier
 
-## [1.9.3] — à publier (numéro à confirmer : 1.10.0 si la galerie d'images de G2
-entre dans la même version)
-
-Tout ce qui est sur `main` depuis `v1.9.2`, plus ce que portent les PR du lot 3
-(G0, G1, G4, G6) — la note ne devient vraie qu'une fois ces PR fusionnées.
+Cette version inclut les changements fusionnés sur `main` depuis `v1.9.2`, lot 3 compris.
 
 ### Added
+
+- **G54 — l'approbation couvre l'état du fichier** (#124, #125) : UH déclare `target_path` à
+  l'émission du nonce, refuse un chemin relatif avant même de le demander, et refuse d'exécuter si
+  l'écho (`sha256:…` ou `absent`) manque dans la réponse. Un fichier modifié entre l'approbation et
+  l'exécution ne s'exécute pas.
+- **Les cinq codes de refus sont traduits avant d'atteindre le modèle** (#126) :
+  `target_state_changed`, `target_unreadable`, `target_outside_workspace`, `approval_capacity`,
+  `canonical_payload_drift`. L'interface dit ce qui s'est passé au lieu de « code inconnu ».
 
 - **Dictée GPU** (`uh/voice_gpu.py`, `uh/voice_plan.py`) : le plan de voix nomme
   le moteur qui sert (`cpu`, `cuda`), pourquoi, et ce qui manque ; la VRAM libre
@@ -52,6 +56,13 @@ Tout ce qui est sur `main` depuis `v1.9.2`, plus ce que portent les PR du lot 3
 
 ### Changed
 
+- **CI — l'intégration teste le UHB publié, pas l'avant-dernier** (#127) : le job épingle désormais
+  `5864b9c` (UHB après #31) au lieu de `62fbf91`, et le commentaire du pin dit ce que ce SHA apporte.
+- **Faux serveur du test de contrat** (#128) : `do_POST` consomme le corps de la requête. Sans cela,
+  Windows ferme la connexion avec des octets non lus, envoie un RST, et le client lit
+  `WinError 10053` au lieu de la réponse — mesuré 21/400 avec un corps de 20 octets, 26/30 avec 1 Mo,
+  zéro après correction. Le test gagne aussi une attente de disponibilité bornée (5 s) et une
+  assertion sur l'état du contrat, qui interdisent un vert sans lecture réelle.
 - **Panneaux en français, contrastes relevés** (`style.css`, `app.js`) : textes
   traduits, bordure des contrôles à 4.5:1.
 - **Une barre de retour par réponse** : `Écouter` n'apparaît que sur de la vraie
