@@ -101,6 +101,53 @@ support multimodal requests", which used to cost the whole turn.
 route that describes a stored key returns a mask (`••••` + 4 characters) and nothing
 else.
 
+### The store's guarantees
+
+`$UH_HOME/uh.db` is a SQLite database, schema v1, opened with `PRAGMA journal_mode=WAL`
+and foreign keys ON. Two tables (`sessions`, `messages`) plus an **external-content
+FTS5** index kept in sync by three triggers (`messages_ai`, `messages_ad`, `messages_au`
+— insert, delete, update); `search` returns a snippet and a `bm25(messages_fts)` rank,
+so relevance is the engine's, not a `LIKE` approximation. Deleting a session cascades to
+its messages and to the index.
+
+Two refusals matter more than the rest:
+
+- **a database written by a newer build is refused** (`StoreError`, raised before any
+  write) rather than downgraded silently — a newer schema is not readable by guesswork;
+- **no FTS5 in the SQLite build means no store at all**, with the reason named, instead
+  of a store that silently loses `uh sessions search`.
+
+Configuration is layered, lowest to highest: defaults, `$UH_HOME/config.toml` (`~/.uh` by default),
+`./uh.toml`, `UH_*` environment, CLI flags. `uh config show` prints the source of every value. Unknown
+keys warn and are ignored; the writer handles **flat keys only** (booleans, integers,
+strings) and refuses anything else — which is why a hand-written `[providers.file]`
+table survives `uh config set` instead of being dropped.
+
+### The shell is a seatbelt, not a sandbox
+
+`terminal` applies the same destination rule as the file toolset — inside the workspace or
+an allowed path, never a system directory — but it can only judge what it can parse, and
+it says so. Intercepted shapes:
+
+| Shape | What is checked |
+| --- | --- |
+| `> target`, `>> target` | the redirect destination |
+| `mkdir`, `md`, `touch`, `tee` | every argument |
+| `cp`, `copy`, `xcopy` | the last argument (the destination) |
+| `robocopy` | the second argument |
+| `mklink` | the first argument |
+| `rm`, `rmdir`, `rd`, `del`, `erase`, `unlink`, `shred`, `truncate` | the targets — a deletion outside the sandbox is refused under the same policy as an out-of-scope write, because it is just as irreversible and worse |
+
+Everything else goes through: `python -c "open(...)"`, a script the model writes and runs,
+an editor, `cmd /c`. **The file toolset is the enforced path; the shell guard stops
+accidents, not a determined author.** That sentence is the honest limit of the design, and
+the reason the two toolsets do not share one code path — merging them would let a parser
+quirk become a permission.
+
+Write absolute paths: `cmd.exe` does not expand `~` (a POSIX shell does), so `> ~/Desktop/x`
+passes the guard and then fails in the shell. The file toolset expands `~`; here, pass the
+resolved path or use `%USERPROFILE%`.
+
 ## The frame contract (every type, both ends)
 
 `uh/console.py` and `uh/web/app.py` emit; `uh/web/static/app.js` consumes. A test
