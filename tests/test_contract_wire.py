@@ -10,8 +10,10 @@ Trois preuves, chacune par une entrée réelle :
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,10 @@ from uh.web.app import create_app
 TOKEN = "test-token-0123456789"
 BASE = "http://127.0.0.1:8765"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+#: Borne du démarrage du faux serveur. Un démarrage normal prend quelques millisecondes ;
+#: cinq secondes ne se dépassent pas sans qu'il y ait un vrai problème à nommer.
+READY_TIMEOUT = 5.0
 
 
 class FakeUHB:
@@ -63,6 +69,14 @@ class FakeUHB:
                 self._send(payload)
 
             def do_POST(self) -> None:
+                # Le corps n'est pas sous test, mais il doit être consommé : répondre
+                # puis fermer la connexion avec des octets non lus fait envoyer un RST
+                # par Windows, et le client lit `WinError 10053` au lieu de la réponse.
+                # Mesuré avant ce drain : 13 à 15 échecs sur 400 appels avec le corps
+                # minuscule du test, 8 sur 15 dès que le corps dépasse le tampon.
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
                 outer.posts.append(self.path)
                 self._send({"ok": True})
 
@@ -70,6 +84,41 @@ class FakeUHB:
         threading.Thread(
             target=lambda: self.httpd.serve_forever(poll_interval=0.01), daemon=True
         ).start()
+        self._wait_until_answering()
+
+    def _wait_until_answering(self) -> None:
+        """Ne rend la main qu'une fois le serveur capable de répondre, ou échoue en le disant.
+
+        `ThreadingHTTPServer` écoute dès sa construction, mais ne répond qu'une fois son
+        fil `serve_forever` ordonnancé : un client qui se connecte avant attend dans la
+        file du noyau, et son propre délai (10 s dans ces tests) commence à courir. Le
+        toolset avale ce délai (`_get` rend « UHB muet », le contrat passe à « inconnu »),
+        si bien que le test pouvait réussir en 10 s sans avoir lu le contrat — ou échouer
+        si le POST subissait le même retard. L'attente est ici, bornée et nommée.
+
+        Ce n'est pas la cause des échecs observés sur Windows (aucun ne dépassait 91 ms,
+        mesuré sur 300 appels) : c'est la porte fermée au faux vert « contrat inconnu ».
+        """
+        deadline = time.monotonic() + READY_TIMEOUT
+        last: Exception | None = None
+        while time.monotonic() < deadline:
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", self.httpd.server_address[1], timeout=0.5
+            )
+            try:
+                connection.request("GET", "/status")
+                connection.getresponse().read()
+                return
+            except (OSError, http.client.HTTPException) as error:
+                last = error
+                time.sleep(0.01)
+            finally:
+                connection.close()
+        # Pas de `shutdown()` : sans boucle `serve_forever` en cours, il attendrait sans fin.
+        self.httpd.server_close()
+        raise RuntimeError(
+            f"FakeUHB ne répond pas après {READY_TIMEOUT:g} s (dernière erreur : {last!r})"
+        )
 
     @property
     def url(self) -> str:
@@ -217,6 +266,11 @@ def test_the_toolset_calls_a_version_one_uhb() -> None:
 
     assert uhb.posts == ["/tools/read_file"], "le contrat compatible laisse passer"
     assert answer.get("ok") is True
+    # Lu, et compatible. Sans cette ligne, un `/status` qui expire passait pour
+    # « contrat inconnu » : le test restait vert sans avoir prouvé la compatibilité.
+    assert tools._contract_state is not None and tools._contract_state[0] == wire.STATE_OK, (
+        f"contrat non lu par le toolset : {tools._contract_state!r}"
+    )
 
 
 # -- une version publiée mais illisible n'est pas « un vieux UHB » ------------- #
