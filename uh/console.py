@@ -1330,9 +1330,15 @@ class ChatSession:
             )
             # The error bubble is live only; the stored turn needs its own
             # sentence, otherwise a reload shows a user message and a silence.
-            self._end_without_answer(
-                PROVIDER_FAILED_NOTICE.format(error=type(exc).__name__), emit=False
-            )
+            #
+            # `exc.reason` et non `type(exc).__name__` : la phrase est ce qui reste
+            # après rechargement, et « ProviderError » y effaçait la cause. Mesuré
+            # sur la session 20261119-1210-5c05 : quatre tours, trois causes
+            # différentes (trois 400 reasoning_content côté DeepSeek, un refus
+            # d'appel d'outil côté OmniRoute), une seule phrase identique en base.
+            # `reason` est la clause classée du provider (« 429 rate limit »,
+            # « timeout »), jamais le corps de la réponse ni une clé.
+            self._end_without_answer(PROVIDER_FAILED_NOTICE.format(error=exc.reason), emit=False)
             return 1
 
         for message in updated[before:]:
