@@ -57,10 +57,11 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import List
+from typing import Callable, List
 
 from .. import sandbox
 from ..effects import ALL as ALL_EFFECTS
+from ..shellguard import classify, scan_command
 from .file import default_workspace
 
 MAX_OUTPUT_CHARS = 20_000
@@ -221,83 +222,6 @@ def check_config_folder(command: str) -> dict | None:
     return None
 
 
-def _scan_command(command: str) -> tuple[list[list[str]], list[str]]:
-    """Split a shell line into token segments plus redirection targets.
-
-    Quote-aware and backslash-preserving: ``echo "a > b"`` is one token with no
-    redirect, and ``C:\\Users\\x`` keeps its backslashes. ``;``, ``&&``, ``||``
-    and ``|`` start a new segment, so only the command that owns a destination
-    is judged.
-    """
-    segments: list[list[str]] = [[]]
-    targets: list[str] = []
-    token: list[str] = []
-    quote: str | None = None
-    index = 0
-
-    def flush() -> None:
-        nonlocal token
-        if token:
-            segments[-1].append("".join(token))
-            token = []
-
-    while index < len(command):
-        char = command[index]
-        if quote:
-            if char == quote:
-                quote = None
-            else:
-                token.append(char)
-            index += 1
-            continue
-        if char in "\"'":
-            quote = char
-            index += 1
-            continue
-        if char == ">":
-            flush()
-            if segments[-1] and segments[-1][-1].isdigit() and len(segments[-1][-1]) <= 2:
-                segments[-1].pop()  # "2>" names a file descriptor, not an argument
-            index += 1
-            if index < len(command) and command[index] == ">":
-                index += 1
-            while index < len(command) and command[index].isspace():
-                index += 1
-            chunk: list[str] = []
-            inner: str | None = None
-            while index < len(command):
-                current = command[index]
-                if inner:
-                    if current == inner:
-                        inner = None
-                    else:
-                        chunk.append(current)
-                elif current in "\"'":
-                    inner = current
-                elif current.isspace() or current in ";&|<>":
-                    break
-                else:
-                    chunk.append(current)
-                index += 1
-            if chunk:
-                targets.append("".join(chunk))
-            continue
-        if char in ";&|":
-            flush()
-            segments.append([])
-            index += 1
-            continue
-        if char.isspace():
-            flush()
-            index += 1
-            continue
-        token.append(char)
-        index += 1
-
-    flush()
-    return [segment for segment in segments if segment], targets
-
-
 def _path_arguments(segment: list[str], table: dict[str, str]) -> list[str]:
     """Path arguments declared by one command segment (empty for the rest)."""
     words = list(segment)
@@ -345,7 +269,7 @@ def check_writes(
     own (``python -c``, an editor, a script the model just created) is out of
     reach, and the module docstring says so.
     """
-    segments, targets = _scan_command(command)
+    segments, targets = scan_command(command)
     destinations = list(targets)
     for segment in segments:
         destinations.extend(_path_arguments(segment, WRITE_COMMANDS))
@@ -374,6 +298,7 @@ class TerminalToolset:
         self,
         workspace: str | os.PathLike[str] | None = None,
         allowed: list[Path] | None = None,
+        approver: Callable[[str, str], bool] | None = None,
     ) -> None:
         self.workspace = (
             Path(workspace).expanduser().resolve() if workspace else default_workspace()
@@ -381,6 +306,10 @@ class TerminalToolset:
         self.allowed = (
             list(allowed) if allowed is not None else sandbox.allowed_paths(self.workspace)
         )
+        #: Qui accorde une commande irréversible. ``None`` = personne : on refuse.
+        #: Le pont vers l'approbation UHB (nonce, TTL, empreinte) se branche ici ;
+        #: tant qu'il n'est pas branché, le défaut est le refus, jamais le passage.
+        self.approver = approver
 
     def set_workspace(self, workspace: str | os.PathLike[str]) -> None:
         """Move the shell's cwd and the write whitelist with it."""
@@ -408,6 +337,24 @@ class TerminalToolset:
         escape = check_writes(command, self.workspace, self.allowed)
         if escape:
             return escape
+
+        # Ce que la ligne fait, avant qu'elle parte. Une commande qu'on ne peut pas
+        # défaire (push, commit, reset --hard, rm -rf, curl -X POST…) demande un
+        # accord explicite : le nom de l'outil ne suffit pas à la rendre inoffensive,
+        # c'est le lot E5 de la roadmap (« découpage fin par commande »).
+        effect = classify(command)
+        if effect == "irreversible":
+            granted = bool(self.approver and self.approver(command, effect))
+            if not granted:
+                return {
+                    "error": (
+                        "refused: this command is irreversible (push, commit, force reset, "
+                        "recursive delete, or an upload) and needs an explicit approval; "
+                        "nothing was executed"
+                    ),
+                    "refused": True,
+                    "effect": effect,
+                }
 
         seconds = max(1, min(int(timeout or 60), MAX_TIMEOUT))
         try:
