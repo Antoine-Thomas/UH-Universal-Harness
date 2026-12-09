@@ -2952,7 +2952,11 @@ async function sendMessage(text) {
             refreshFeedbackTargets();
           });
           guardedStep("done", () => {
-            if (!assistantText && !assistantContent.textContent.trim()) {
+            // `failed` d'abord : une erreur déjà affichée (trame `error` suivie d'un
+            // `done`) ne doit pas être recouverte par « Le modèle n'a rien renvoyé ».
+            // Mesuré le 09/12 : deux bulles contradictoires, la fausse au-dessus de la
+            // vraie, parce que ce test ne regardait que le texte de la bulle vide.
+            if (!failed && !assistantText && !assistantContent.textContent.trim()) {
               // A bubble that disappears looks like the app ate the question.
               markFailed(assistant);
               assistantContent.textContent =
