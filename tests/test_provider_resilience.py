@@ -271,7 +271,11 @@ def test_an_empty_failure_stores_no_ghost_answer(
     # question and nothing else.
     assert roles == ["user", "system"], "the question is kept, and the silence is explained"
     assert not [m for m in stored if m["role"] == "assistant"], "no empty answer is invented"
-    assert stored[-1]["content"] == console.PROVIDER_FAILED_NOTICE.format(error="ProviderError")
+    # La phrase stockée porte la RAISON classée, pas le nom de la classe : c'est
+    # elle qui reste après rechargement, et « ProviderError » y effaçait la cause
+    # (session 20261119-1210-5c05 : quatre tours, trois causes, une seule phrase).
+    assert stored[-1]["content"] == console.PROVIDER_FAILED_NOTICE.format(error="transport")
+    assert "ProviderError" not in stored[-1]["content"]
     store.close()
 
 
