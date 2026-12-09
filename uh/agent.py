@@ -60,6 +60,8 @@ from typing import (
     runtime_checkable,
 )
 
+from . import turnlog
+
 if TYPE_CHECKING:  # the manager imports a provider module, not this one
     from .context import ContextManager
 
@@ -673,6 +675,16 @@ def run_turn(
         # declare (a strict gateway refuses the whole request otherwise). That is a
         # fact about the conversation, so it is said once, plainly, instead of
         # disappearing into a log nobody reads.
+        # Journalisé, en plus de l'avis : une notice vit à l'écran et meurt au
+        # rechargement, alors qu'un refus d'appel est ce qui explique un 400 d'amont
+        # des jours plus tard (mesuré le 08/12 : « attempted to call tool
+        # 'execute_code' which … », cause introuvable après coup).
+        for dropped in drops:
+            turnlog.event(
+                "tool_dropped",
+                tool=str(dropped.get("tool") or "?"),
+                reason=str(dropped.get("reason") or "?"),
+            )
         if on_notice is not None:
             for dropped in drops:
                 on_notice(

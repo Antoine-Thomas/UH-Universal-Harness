@@ -2383,6 +2383,10 @@ def create_app(
         )
 
         def work() -> None:
+            # Le tour courant, dans CE fil : les lignes de journal écrites au fond
+            # de l'agent (retrait d'appel d'outil) portent alors le même `turn=`
+            # que les lignes du haut, sans le faire passer de main en main.
+            turnlog.set_turn(turn_id)
             store = None
             session_obj = None
             # Built here, not before: an HTTP/SSE toolset needs `emit` to ask its

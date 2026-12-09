@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextvars import ContextVar
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Optional
@@ -24,6 +25,11 @@ MAX_BYTES = 1_000_000
 BACKUPS = 3
 #: A single field never needs more than this to be useful.
 FIELD_LIMIT = 120
+
+#: Le tour courant, quand l'appelant en a un. Posé par le fil du tour (la page le
+#: fait), lu par `event()` : une ligne de journal écrite au fond de l'agent porte
+#: alors le même `turn=` que les lignes du haut, sans le faire passer de main en main.
+_TURN: ContextVar[str] = ContextVar("uh_turn", default="")
 
 _LOGGER: Optional[logging.Logger] = None
 _LOCK = threading.Lock()
@@ -60,6 +66,16 @@ def _logger() -> logging.Logger:
         return logger
 
 
+def set_turn(turn_id: str) -> None:
+    """Lie le tour courant à ce contexte (le fil du tour, pas le processus)."""
+    _TURN.set(str(turn_id or ""))
+
+
+def current_turn() -> str:
+    """Le tour lié à ce contexte, ou ``""``."""
+    return _TURN.get()
+
+
 def event(kind: str, **fields: Any) -> None:
     """Write one line. Failures are swallowed: a turn never fails on its journal.
 
@@ -67,6 +83,10 @@ def event(kind: str, **fields: Any) -> None:
     and greppable (``turn tool_end turn=ab12 tool=execute_code ms=4210 status=ok``).
     """
     try:
+        if "turn" not in fields and _TURN.get():
+            # Le tour vient du contexte : un appel écrit au fond de l'agent
+            # (retrait d'un appel d'outil, par exemple) reste corrélable.
+            fields = {"turn": _TURN.get(), **fields}
         payload = " ".join(
             f"{key}={_clean(value)}" for key, value in fields.items() if value is not None
         )
