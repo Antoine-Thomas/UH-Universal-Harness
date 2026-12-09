@@ -17,6 +17,7 @@ so adding a provider means adding one module and one registry entry.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import uuid
@@ -91,6 +92,15 @@ class ProviderError(RuntimeError):
             return self.kind
         return type(self).__name__
 
+
+#: Le drapeau qui donne à ``tools=None`` le sens « aucun outil ». Nommé côté UH
+#: parce que c'est ici que la frontière des outils existe : UHB ne voit jamais
+#: ``request_messages`` et ne peut donc pas décider de ce filtrage.
+#:
+#: Variable d'environnement pour l'instant : flag expérimental, à exposer dans
+#: ``config.toml`` après validation (lot « config avancée », 1.11.0). Pas de
+#: migration de config tant que le sens par défaut n'est pas éprouvé.
+STRICT_EMPTY_TOOLS_ENV = "UH_STRICT_EMPTY_TOOLS"
 
 #: One provider call is retried this many times on a transport failure, and no
 #: more: three attempts cost at most 1.5 s, and a fourth delays the fallback the
@@ -315,14 +325,32 @@ def collect_drops() -> Iterator[List[dict]]:
         _DROPS.reset(token)
 
 
+def strict_empty_tools() -> bool:
+    """Le mode strict : ``tools=None`` veut-il dire « aucun outil » ?
+
+    Non par défaut, et c'est un contrat, pas un oubli : ``/router/serve`` transmet
+    ce qu'on lui donne, et « pas de liste » y a toujours signifié « ne filtre pas ».
+    Basculer ce sens pour tout le monde casserait les clients existants ; le drapeau
+    permet d'être strict là où l'appelant contrôle sa requête (UH lui-même).
+    """
+    return str(os.environ.get(STRICT_EMPTY_TOOLS_ENV, "")).strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def _declared_tool_names(tools: Optional[List[dict]]) -> Optional[set]:
     """The names this request offers, or ``None`` when the caller did not say.
 
     ``None`` means "do not filter": every existing caller that passes no tool list
-    keeps the behaviour it had, filtering is opt-in and therefore testable.
+    keeps the behaviour it had, filtering is opt-in and therefore testable. Sauf en
+    mode strict (``UH_STRICT_EMPTY_TOOLS``), où « pas de liste » veut dire « aucun
+    outil » et où les appels sont retirés comme devant une liste vide.
     """
     if tools is None:
-        return None
+        return set() if strict_empty_tools() else None
     names = set()
     for tool in tools:
         if not isinstance(tool, dict):
