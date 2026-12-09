@@ -24,6 +24,7 @@ from typing import Callable
 import httpx
 import pytest
 
+from .enter_probe import PROBE_INIT, TAIL
 from .fake_openai import FAKE_KEY
 from .page_guard import guard_context
 
@@ -315,6 +316,39 @@ def page_error_guard(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
     _GUARD_SINK = None
 
 
+# --- sonde Entrée (branche jetable, jamais fusionnable) --------------------- #
+#: Les événements du test en cours. Imprimés au fil de l'eau (visibles dans le
+#: journal capturé par pytest) et re-joués à l'échec, pour ne pas avoir à lire
+#: tout le test quand seul le dernier geste compte.
+_PROBE_LOG: list[str] = []
+
+
+def _capture_probe(text: str) -> None:
+    if text.startswith("PROBE "):
+        _PROBE_LOG.append(text)
+        print(f"[enter-probe] {text}", flush=True)
+
+
+@pytest.fixture(autouse=True)
+def enter_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Instrumente chaque page ouverte : touche, submit, fetch, état des écouteurs."""
+    global _PROBE_LOG
+    _PROBE_LOG = []
+
+    from playwright.sync_api import BrowserContext
+
+    original = BrowserContext.new_page
+
+    def patched(self, *args, **kwargs):
+        page = original(self, *args, **kwargs)
+        page.add_init_script(PROBE_INIT)
+        page.on("console", lambda message: _capture_probe(message.text))
+        return page
+
+    monkeypatch.setattr(BrowserContext, "new_page", patched)
+    yield
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
     """L'échec est un vrai ``FAILED``, pas une ``ERROR at teardown``.
@@ -322,10 +356,25 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
     Mesuré sur #94 : la garde y remontait en erreur de démontage, ce qui se lit
     comme un problème d'infrastructure et se trie comme tel. Une erreur de la page
     est un échec du test qui l'a provoquée.
+
+    La sonde, elle, ne décide de rien : elle joint ses derniers événements au
+    rapport quand le test échoue, pour ne pas avoir à relire tout le run.
     """
     outcome = yield
     report = outcome.get_result()
-    if report.when != "call" or report.failed or report.skipped:
+    if report.when != "call":
+        return
+    if report.failed:
+        if _PROBE_LOG:
+            tail = _PROBE_LOG[-TAIL:]
+            dump = "\n".join(f"  {line}" for line in tail)
+            print(
+                f"\n[enter-probe] 30 derniers evenements ({item.nodeid}) :\n{dump}",
+                flush=True,
+            )
+            report.sections.append(("enter-probe", dump))
+        return
+    if report.skipped:
         return
     if not _GUARD_SINK or item.get_closest_marker("pageerror_ok") is not None:
         return
