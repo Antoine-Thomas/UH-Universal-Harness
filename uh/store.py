@@ -185,6 +185,11 @@ class Store:
     _LATE_COLUMNS: tuple[tuple[str, str, str], ...] = (
         ("messages", "tool_call_id", "TEXT"),
         ("messages", "artifacts", "TEXT"),
+        #: DeepSeek's thinking mode requires the reasoning of every earlier turn to
+        #: be replayed when the request carries `tools` (400 otherwise). It is kept
+        #: in its own column so it never becomes visible content: the interface
+        #: renders `content`, and the model reads `reasoning_content`.
+        ("messages", "reasoning", "TEXT"),
     )
 
     def _ensure_late_columns(self) -> None:
@@ -372,13 +377,15 @@ class Store:
         payload = json.dumps(tool_calls, ensure_ascii=False) if tool_calls else None
         artifacts = message.get("artifacts")
         images = json.dumps(artifacts, ensure_ascii=False) if artifacts else None
+        reasoning = message.get("reasoning_content")
+        reasoning_text = str(reasoning) if reasoning else None
         now = _now()
         with self.conn:
             cursor = self.conn.execute(
                 "INSERT INTO messages "
                 "(session_id, role, content, tool_name, tool_calls, tool_call_id, "
-                "created_at, artifacts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "created_at, artifacts, reasoning) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     session_id,
                     role,
@@ -388,6 +395,7 @@ class Store:
                     str(message.get("tool_call_id") or "") or None,
                     now,
                     images,
+                    reasoning_text,
                 ),
             )
             message_id = int(cursor.lastrowid or 0)
@@ -422,6 +430,12 @@ class Store:
                 data["tool_calls"] = json.loads(raw)
             except json.JSONDecodeError:
                 data["tool_calls"] = []
+        # The reasoning of a thinking model is replayed to the API, never shown:
+        # it comes back under the key the provider expects, and `content` stays
+        # exactly what the user saw.
+        reasoning = data.pop("reasoning", None)
+        if reasoning:
+            data["reasoning_content"] = reasoning
         if data.get("tool_name"):
             data["name"] = data["tool_name"]
         if not data.get("tool_call_id"):

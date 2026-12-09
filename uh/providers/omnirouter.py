@@ -243,6 +243,27 @@ class OmniRouterProvider(Provider):
             kind="timeout" if isinstance(exc, httpx.TimeoutException) else "transport",
         )
 
+    def _client_error(self, status: int, body: str) -> ProviderError:
+        """A refusal from the API, named when the cause is a known one.
+
+        DeepSeek answers 400 with a JSON body when a thinking turn did not carry
+        the reasoning of the earlier turns (``api-docs.deepseek.com/guides/
+        thinking_mode``, read 2026-12-08). The raw sentence is accurate but says
+        nothing an operator can act on, so it is replaced by what happened and
+        what to do; the body is kept in ``hint`` for the log, never in the text.
+        """
+        lowered = (body or "").lower()
+        if status == 400 and "reasoning_content" in lowered and "thinking" in lowered:
+            return ProviderError(
+                f"{self.label} a refusé le tour : le raisonnement d'un tour précédent "
+                "n'a pas été renvoyé (mode thinking). La conversation doit reprendre "
+                "sur un tour qui renvoie ce raisonnement, ou repartir d'un historique "
+                "neuf — un message manquant ne se répare pas en réessayant.",
+                status=status,
+                hint="reasoning_content absent d'un tour précédent",
+            )
+        return ProviderError(f"{self.label} HTTP {status}: {(body or '')[:300]}", status=status)
+
     # -- chat -------------------------------------------------------------- #
     def chat(
         self,
@@ -253,7 +274,11 @@ class OmniRouterProvider(Provider):
     ) -> dict:
         payload: dict = {
             "model": self.model,
-            "messages": request_messages(messages, tools=tools),
+            "messages": request_messages(
+                messages,
+                tools=tools,
+                replay_reasoning=self.supports_reasoning_replay,
+            ),
             "stream": on_token is not None,
         }
         if tools:
@@ -329,6 +354,12 @@ class OmniRouterProvider(Provider):
             "content": message.get("content") or "",
             "tool_calls": _normalise_tool_calls(message.get("tool_calls")),
         }
+        # DeepSeek's thinking mode returns the chain of thought beside the answer.
+        # It is kept under the key the API expects and never merged into
+        # `content`: the interface renders the text, the model reads the reasoning.
+        reasoning = message.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning.strip():
+            payload["reasoning_content"] = reasoning
         # OpenAI-compatible providers say "length" when max_tokens cut it. Only
         # when true: a flag on every payload would reach the store and come back.
         if choices[0].get("finish_reason") == "length":
@@ -337,6 +368,7 @@ class OmniRouterProvider(Provider):
 
     def _chat_streaming(self, payload: dict, on_token: Callable[[str], None]) -> dict:
         parts: List[str] = []
+        thoughts: List[str] = []
         fragments: dict = {}
         served_model: Optional[str] = None
         usage: object = None
@@ -350,11 +382,8 @@ class OmniRouterProvider(Provider):
                 timeout=self.timeout,
             ) as response:
                 if response.status_code != 200:
-                    body = "".join(response.iter_text())[:300]
-                    raise ProviderError(
-                        f"{self.label} HTTP {response.status_code}: {body}",
-                        status=response.status_code,
-                    )
+                    body = "".join(response.iter_text())[:600]
+                    raise self._client_error(response.status_code, body)
                 for line in response.iter_lines():
                     text = (line or "").strip()
                     if not text or not text.startswith("data:"):
@@ -387,6 +416,13 @@ class OmniRouterProvider(Provider):
                         if content:
                             parts.append(content)
                             on_token(content)
+                        # The chain of thought arrives on the same stream, under its
+                        # own key. It is collected for the replay DeepSeek demands
+                        # and deliberately NOT passed to `on_token`: the operator
+                        # sees the answer, not the model thinking out loud.
+                        thought = delta.get("reasoning_content")
+                        if isinstance(thought, str) and thought:
+                            thoughts.append(thought)
                         _merge_tool_call_fragments(fragments, delta.get("tool_calls"))
         except httpx.HTTPError as exc:
             raise self._error(exc) from exc
@@ -397,6 +433,8 @@ class OmniRouterProvider(Provider):
             "content": "".join(parts),
             "tool_calls": [fragments[index] for index in sorted(fragments)],
         }
+        if thoughts:
+            streamed["reasoning_content"] = "".join(thoughts)
         if stop_reason == "length":
             streamed["truncated"] = True
         return streamed
@@ -422,10 +460,7 @@ class OmniRouterProvider(Provider):
                 hint="clé OmniRoute refusée",
             )
         if response.status_code != 200:
-            raise ProviderError(
-                f"{self.label} HTTP {response.status_code}: {(response.text or '')[:300]}",
-                status=response.status_code,
-            )
+            raise self._client_error(response.status_code, response.text or "")
         try:
             data = response.json()
         except ValueError as exc:

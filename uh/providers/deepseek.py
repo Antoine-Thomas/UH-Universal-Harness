@@ -50,6 +50,11 @@ class DeepSeekProvider(OmniRouterProvider):
     name = "deepseek"
     label = "DeepSeek"
     chat_path = CHAT_PATH
+    #: DeepSeek's thinking mode is the provider the documentation says *demands* the
+    #: reasoning of earlier turns when the request carries `tools`. Its 400 is
+    #: documented (guides/thinking_mode) but was NOT reproduced against the real API
+    #: on 2026-12-08 (13 calls, all 200); the fake server applies the documented rule.
+    supports_reasoning_replay = True
 
     def __init__(
         self,

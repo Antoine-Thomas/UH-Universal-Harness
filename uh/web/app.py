@@ -1178,7 +1178,11 @@ def create_app(
         for row in rows:
             if row.get("role") == "user":
                 turn += 1
-            numbered.append({**row, "turn": turn})
+            # The chain of thought is replayed to the API, never rendered: it is
+            # stripped here so the page never receives text the operator did not
+            # see (the stored row keeps it, the provider needs it).
+            visible = {k: v for k, v in row.items() if k != "reasoning_content"}
+            numbered.append({**visible, "turn": turn})
         return {
             "session": {**session, "short_id": display_id(session["id"])},
             "messages": numbered,
