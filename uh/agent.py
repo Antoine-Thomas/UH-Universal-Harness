@@ -658,6 +658,10 @@ def run_turn(
     nudges_left = 0 if wants_code else (_NUDGE_LIMIT if runnable else 0)
     #: Per (tool, arguments): how many more refusals the loop tolerates this turn.
     refusals_left: Dict[tuple[str, str], int] = {}
+    #: Per (tool, reason): how many times the boundary removed the same call in
+    #: this turn. The notice is printed once; the count keeps the repetition
+    #: visible without repeating the sentence (see the drop notice below).
+    dropped_seen: Dict[tuple[str, str], int] = {}
     #: How many provider protocol failures this turn tolerates before it stops. A
     #: separate budget on purpose: a broken gateway must not spend the counter that
     #: exists to stop a model hammering a locked door, and a locked door must not be
@@ -679,14 +683,24 @@ def run_turn(
         # rechargement, alors qu'un refus d'appel est ce qui explique un 400 d'amont
         # des jours plus tard (mesuré le 08/12 : « attempted to call tool
         # 'execute_code' which … », cause introuvable après coup).
+        #
+        # Once per (tool, reason) and per TURN, not once per iteration: the call
+        # stays in the history, so every request of the same turn drops it again
+        # and the console said the same sentence five times for one removal
+        # (measured 08/12). Later iterations drop the call silently: the counter
+        # exists to know a removal repeated, not to print it again.
         for dropped in drops:
+            signature = (str(dropped["tool"]), str(dropped["reason"]))
+            dropped_seen[signature] = dropped_seen.get(signature, 0) + 1
+            if dropped_seen[signature] > 1:
+                continue
             turnlog.event(
                 "tool_dropped",
-                tool=str(dropped.get("tool") or "?"),
-                reason=str(dropped.get("reason") or "?"),
+                tool=signature[0],
+                reason=signature[1],
+                repeat=dropped_seen[signature],
             )
-        if on_notice is not None:
-            for dropped in drops:
+            if on_notice is not None:
                 on_notice(
                     f"appel d'outil retiré de l'historique : `{dropped['tool']}` "
                     f"({dropped['reason']}) — l'outil n'est plus proposé dans cette requête"
@@ -766,9 +780,10 @@ def run_turn(
             except (TypeError, ValueError):
                 pass
             if on_notice is not None:
+                used = _REFUSAL_LIMIT - max(refusals_left[signature], 0)
                 on_notice(
                     f"`{name}` refusé ({reason}) : {detail} "
-                    f"(il en reste {max(refusals_left[signature], 0)})"
+                    f"(refus {used}/{_REFUSAL_LIMIT} pour ces arguments)"
                 )
             if refusals_left[signature] <= 0:
                 # The model keeps asking for the same thing. Continuing would burn

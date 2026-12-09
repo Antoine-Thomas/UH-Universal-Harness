@@ -140,7 +140,10 @@ def retry_transport(
 
 
 def request_messages(
-    messages: List[dict], wire: str = "openai", tools: Optional[List[dict]] = None
+    messages: List[dict],
+    wire: str = "openai",
+    tools: Optional[List[dict]] = None,
+    replay_reasoning: bool = False,
 ) -> List[dict]:
     """Copy of ``messages`` as a provider should see it - never the stored dicts.
 
@@ -198,6 +201,14 @@ def request_messages(
             last_calls = [call["id"] for call in _wire_tool_calls(message.get("tool_calls"), wire)]
         if "tool_calls" in message and not message["tool_calls"]:
             message = {key: value for key, value in message.items() if key != "tool_calls"}
+        # DeepSeek's thinking mode demands the reasoning of every earlier turn when
+        # the request carries `tools` (400 otherwise, measured by the fake server in
+        # tests/fake_reasoning_server.py). Every other wire gets nothing: an unknown
+        # field is a request the provider may reject, and the reasoning is not part
+        # of what the user saw.
+        keep_reasoning = replay_reasoning and bool(declared)
+        if message.get("reasoning_content") and not keep_reasoning:
+            message = {key: value for key, value in message.items() if key != "reasoning_content"}
         if message.get("artifacts"):
             # An answer may carry images (data URLs) for the interface. A provider
             # pays for them in tokens and cannot read them: the text survives, the
@@ -553,6 +564,14 @@ class Provider(ABC):
     """Base class for every provider (local or remote)."""
 
     name = "base"
+
+    #: Whether the wire expects the reasoning of earlier turns to be replayed on
+    #: assistant messages. Only DeepSeek documents the requirement, and only when
+    #: the request carries `tools`: without it, the API ignores the field, and a
+    #: provider that does not know it may reject the whole request. Default is
+    #: therefore "never send it", and the store keeps the text for the one
+    #: provider that asks.
+    supports_reasoning_replay = False
 
     # Usage reporting is optional: a provider that cannot report counters leaves
     # these at their defaults and the console prints "tokens non rapportés".

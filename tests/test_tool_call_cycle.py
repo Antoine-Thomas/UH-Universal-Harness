@@ -426,3 +426,61 @@ def test_a_dropped_call_is_announced_in_the_conversation(tmp_path: Path) -> None
         on_notice=later.append,
     )
     assert later == [], "reported once, not on every following turn"
+
+
+def test_the_drop_notice_is_printed_once_per_turn_not_once_per_request(tmp_path) -> None:
+    """Un seul appel retiré = une seule phrase, même si le tour fait deux requêtes.
+
+    Mesuré le 08/12 : l'avis sortait à chaque itération (cinq lignes pour un seul
+    appel retiré), parce que l'appel reste dans l'historique et que chaque requête
+    le retire de nouveau. Le compteur garde la répétition visible sans la répéter.
+    """
+    from uh.providers import request_messages
+
+    class WireProvider(ScriptedProvider):
+        def chat(self, messages: list[dict], tools: list[dict]) -> dict:
+            request_messages(messages, tools=tools)
+            return super().chat(messages, tools)
+
+    gone = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "call_gone",
+                "type": "function",
+                "function": {"name": "execute_code", "arguments": "{}"},
+            }
+        ],
+    }
+    history = [
+        {"role": "user", "content": "dessine"},
+        gone,
+        {"role": "tool", "tool_call_id": "call_gone", "content": "{}"},
+    ]
+    notices: list[str] = []
+
+    run_turn(
+        history,
+        WireProvider(
+            [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_read",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"path": "x.txt"}'},
+                        }
+                    ],
+                },
+                final("ok"),
+            ]
+        ),
+        {"file": FileToolset(workspace=tmp_path)},
+        on_notice=notices.append,
+    )
+
+    drops = [line for line in notices if "retiré de l'historique" in line]
+    assert len(drops) == 1, f"un seul avis attendu, reçu {len(drops)} : {drops}"
