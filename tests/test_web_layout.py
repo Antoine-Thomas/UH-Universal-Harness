@@ -407,7 +407,7 @@ def test_a_finished_turn_never_rebuilds_the_thread() -> None:
     reply the user had just read; the turn now reconciles in place instead.
     """
     script = script_text()
-    body = script.split("async function sendMessage(text) {", 1)[1].split(
+    body = script.split("async function sendMessage(text, options = {}) {", 1)[1].split(
         "async function stopTurn()", 1
     )[0]
 

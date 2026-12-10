@@ -40,11 +40,22 @@ def test_an_unknown_model_gets_no_num_ctx(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_num_ctx_reaches_the_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le champ part bien dans ``options`` — avec la fenêtre que le tour demande.
+
+    Ce test exigeait 32768 pour tout tour. Mesuré le 2026-12-09 : à 32768 tokens un
+    modèle 8B charge 10,33 Go et déborde à 38,6 % sur le CPU (31 s), à 8192 il tient
+    6,19 Go et reste à 0 % (9,7 s). Un tour court demande donc la base, pas le plafond.
+    """
     monkeypatch.setattr(
         capabilities, "describe", lambda provider, model: {"context": 32768, "verified": True}
     )
-    options = ollama_provider.chat_options({"temperature": 0.2}, model="qwen3.5:9b")
-    assert options["num_ctx"] == 32768 and options["temperature"] == 0.2
+    options = ollama_provider.chat_options(
+        {"temperature": 0.2},
+        model="qwen3.5:9b",
+        messages=[{"role": "user", "content": "quelle heure ?"}],
+    )
+    assert options["num_ctx"] == ollama_provider.BASE_CTX
+    assert options["temperature"] == 0.2
 
 
 def test_a_video_sends_frames_and_keeps_the_soundtrack_apart(tmp_path: Path) -> None:

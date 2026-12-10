@@ -2727,7 +2727,7 @@ function submitComposer() {
   sendMessage(text);
 }
 
-async function sendMessage(text) {
+async function sendMessage(text, options = {}) {
   if (!canSend()) return;
   // The lock is taken BEFORE the first await: `newSession()` used to run unter the
   // same flag, so a double Enter could create two sessions and two turns.
@@ -2796,6 +2796,8 @@ async function sendMessage(text) {
       body: JSON.stringify({
         message: text,
         attachments,
+        // `retry` : ce tour a déjà sa bulle et sa ligne en base (relance après échec).
+        retry: Boolean(options.retry),
         skill: state.skill ? state.skill.name : "",
         settings: state.llm,
       }),
@@ -2904,6 +2906,59 @@ async function sendMessage(text) {
             markFailed(bubble);
             if (info.text !== failed) decorateError(bubble, failed, info);
             else decorateError(bubble, failed, { actions: info.actions.length ? info.actions : ["reload"] });
+            // Un modèle local qui ne répond plus n'a pas de repli : la chaîne est vide
+            // dès qu'un modèle est choisi. Le serveur propose donc un fournisseur, et
+            // la page le dit AVANT le clic - un envoi payant n'est pas un effet de bord.
+            if (data.offer && data.offer.provider) {
+              const label = data.offer.label || data.offer.provider;
+              // « tiers payant », pas seulement « payant » : quelqu'un qui a choisi un
+              // modèle local le fait souvent pour la confidentialité, et la phrase doit
+              // dire que TOUTE la conversation quitte la machine.
+              const suffix = data.offer.paid ? " (tiers payant)" : "";
+              const offer = el("button", "notice-action failover", `Essayer ${label}${suffix}`);
+              offer.type = "button";
+              offer.setAttribute("aria-describedby", "failover-note");
+              offer.title = data.offer.paid
+                ? `Toute cette conversation sera envoyée à ${label}, un fournisseur tiers payant`
+                : `Relancer ce tour sur ${label}`;
+              offer.addEventListener("click", async () => {
+                offer.disabled = true;
+                offer.textContent = `Bascule vers ${label}…`;
+                try {
+                  await api("/api/model", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      provider: data.offer.provider,
+                      model: data.offer.model,
+                      session_id: state.sessionId,
+                    }),
+                  });
+                  // Dit une fois, à l'écran seulement : le changement vaut pour la
+                  // suite de la conversation, et quelqu'un qui a choisi un modèle
+                  // local pour sa confidentialité doit le savoir sans le deviner.
+                  appendMessage(
+                    "system",
+                    `Cette conversation continue maintenant sur ${label} (tiers payant). ` +
+                      "Pour revenir au modèle local, utilise le sélecteur du haut."
+                  );
+                  const again = state.lastUserText;
+                  if (again) {
+                    // `retry` : le message est déjà dans l'historique et dans le store.
+                    // Sans ce drapeau, le tour relancé empilerait une seconde bulle
+                    // identique et le modèle lirait deux fois la même question.
+                    await sendMessage(again, { retry: true });
+                    return;
+                  }
+                  offer.textContent = `Essayer ${label}${suffix}`;
+                  offer.disabled = false;
+                } catch (error) {
+                  modelNote(error.message, "warn");
+                  offer.textContent = `Essayer ${label}${suffix}`;
+                  offer.disabled = false;
+                }
+              });
+              bubble.appendChild(offer);
+            }
             if (data.partial) {
               // The provider died after the model had already spoken: the words
               // on screen are real, and the answer was cut. Continuing is a

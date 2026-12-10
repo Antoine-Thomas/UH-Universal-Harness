@@ -43,6 +43,31 @@ def _tool_calls_from(message: dict) -> List[dict]:
 #: card, where a 128k window would be the opposite failure.
 NUM_CTX_CAP = 32768
 
+#: The window we ask for when the turn does not need more. Measured on the 8 GB card
+#: (2026-12-09, VRAM cleared between each run, same prompt, same tools):
+#:
+#:     qwen3:8b    4096 -> 5.59 GB,   0 % CPU,  9.7 s   |  8192 -> 6.19 GB,  0 % CPU
+#:                 16384 -> 7.84 GB, 19.7 % CPU         | 32768 -> 10.33 GB, 38.6 % CPU
+#:     qwen3.5:9b  4096 -> 5.61 GB,  0 % CPU,  9.1 s   | 32768 -> 7.34 GB, 24.1 % CPU
+#:
+#: Asking 32768 for every turn is what pushed an 8B model onto the CPU: the weights
+#: fit, the KV cache does not. 8192 is the largest window where both stayed on the GPU.
+BASE_CTX = 8192
+
+#: ESTIMATION, pas une constante d'architecture : bytes de cache KV par token de
+#: fenêtre, tirée d'un seul modèle mesuré le 09/12 (qwen3:8b : (10,33 - 5,59) Go sur
+#: 28 672 tokens). Un autre modèle peut être deux fois plus gourmand ; cette valeur
+#: ne sert qu'à refuser une fenêtre qui ne tiendrait visiblement pas.
+CTX_BYTES_PER_TOKEN = 165_000
+
+#: How much an image costs in tokens. Measured through UH: three 1536px pictures
+#: pushed a turn to 9 641 tokens against Ollama's 8 192 default, so ~3 000 each.
+#: Under-estimating this is what makes a vision turn die on a 400.
+IMAGE_TOKENS = 3000
+
+#: Room kept free for the desktop and the other processes of the card.
+WINDOW_HEADROOM_BYTES = 512 * 1024 * 1024
+
 
 def context_window(model: str) -> int:
     """The window to ask Ollama for: the measured one, bounded, never a guess.
@@ -63,7 +88,149 @@ def context_window(model: str) -> int:
     return min(max(context, 4096), NUM_CTX_CAP)
 
 
-def chat_options(params: dict, model: str = "") -> dict:
+def turn_tokens(messages: Optional[List[dict]], tools: Optional[List[dict]] = None) -> int:
+    """A cheap, deliberately rough token count for the window decision.
+
+    Four characters per token is the usual rule of thumb, and an image counts as
+    ``IMAGE_TOKENS``: the point is to tell 4 000 from 40 000, not to be exact.
+
+    The tool definitions are counted too, and they are not optional: eight to twelve
+    JSON schemas weigh 800 to 1 500 tokens on their own. Left out, a turn could ask
+    8 192 while sending 9 000 - Ollama truncates the oldest messages without saying
+    so, and the model quietly "forgets" the start of the conversation.
+    """
+    total = 0
+    if tools:
+        # The schemas travel as JSON; a quarter of their serialised length is the
+        # same rough rule as the text, and it is deliberately generous.
+        total += len(json.dumps(tools, ensure_ascii=False)) // 4
+    for message in messages or []:
+        content = message.get("content")
+        if isinstance(content, str):
+            total += len(content) // 4
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict):
+                    text = part.get("text")
+                    if isinstance(text, str):
+                        total += len(text) // 4
+        images = message.get("images")
+        if isinstance(images, list):
+            total += IMAGE_TOKENS * len(images)
+    return total
+
+
+def has_images(messages: Optional[List[dict]]) -> bool:
+    """True when the turn carries at least one image for the model to read."""
+    for message in messages or []:
+        images = message.get("images")
+        if isinstance(images, list) and images:
+            return True
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and part.get("type") == "image_url" for part in content
+        ):
+            return True
+    return False
+
+
+def window_fits(model: str, window: int) -> bool:
+    """Would this window keep the model on the GPU?
+
+    Answers from measurements, not from a hope: the model's size comes from
+    ``/api/tags`` (cached a minute), the free VRAM from ``nvidia-smi`` (cached a few
+    seconds). With no measurement available the answer is ``False`` - a guess about
+    VRAM is how the desktop starts swapping.
+    """
+    try:
+        from .. import telemetry as uh_telemetry
+
+        usage = uh_telemetry.vram_usage()
+    except Exception:  # noqa: BLE001 - a probe is never worth a failed turn
+        usage = None
+    free = _free_vram_bytes(usage)
+    size = _model_size_bytes(model)
+    if free is None or not size:
+        # Pas de mesure = pas de promesse : on refuse la grande fenêtre (fail-closed),
+        # et on le journalise. Sans cette ligne, un tour avec image retombait sur une
+        # fenêtre plus petite sans que rien ne dise pourquoi - la qualité baissait en
+        # silence. ``reason`` nomme la mesure qui manque, jamais une valeur supposée.
+        from .. import turnlog as uh_turnlog
+
+        uh_turnlog.event(
+            "window_no_measure",
+            model=model,
+            window=int(window),
+            free=free,
+            size=size,
+            reason="no_vram_measure" if free is None else "no_model_size",
+        )
+        return False
+    needed = size + int(window * CTX_BYTES_PER_TOKEN) + WINDOW_HEADROOM_BYTES
+    return needed <= free
+
+
+def _free_vram_bytes(usage: Optional[dict]) -> Optional[int]:
+    if not isinstance(usage, dict):
+        return None
+    total = usage.get("total_mb") or usage.get("total")
+    used = usage.get("used_mb") or usage.get("used")
+    if not isinstance(total, (int, float)) or not isinstance(used, (int, float)):
+        return None
+    return int(max(0.0, float(total) - float(used)) * 1024 * 1024)
+
+
+_SIZES: dict = {"at": 0.0, "table": {}}
+
+
+def _model_size_bytes(model: str) -> int:
+    """Size on disk of ``model``, from ``/api/tags``, remembered for a minute."""
+    import time as _time
+
+    now = _time.monotonic()
+    table = _SIZES.get("table") or {}
+    if not table or now - float(_SIZES.get("at") or 0.0) > 60.0:
+        try:
+            table = {str(entry.get("name")): int(entry.get("size") or 0) for entry in list_models()}
+        except ProviderError:
+            table = {}
+        _SIZES["at"] = now
+        _SIZES["table"] = table
+    return int(table.get(str(model)) or 0)
+
+
+def turn_window(
+    model: str,
+    messages: Optional[List[dict]],
+    tools: Optional[List[dict]] = None,
+) -> int:
+    """The window this turn needs, and nothing more.
+
+    A short conversation and no image ask ``BASE_CTX``: on an 8 GB card that is the
+    difference between an 8B model on the GPU (9 s) and the same model split across
+    CPU and GPU (31 s, measured). A longer history rounds up to the next 4096, a
+    picture asks the measured window - but only if it fits, otherwise the smallest
+    one that can hold the request is asked, because a window too small is a 400.
+    """
+    desired = context_window(model)
+    if not desired:
+        return 0
+    base = min(desired, BASE_CTX)
+    needed = turn_tokens(messages, tools)
+    rounded = min(desired, max(base, ((needed + 4095) // 4096) * 4096))
+    if has_images(messages):
+        return desired if (desired <= base or window_fits(model, desired)) else rounded
+    if needed <= base:
+        return base
+    return rounded
+
+
+def chat_options(
+    params: dict,
+    model: str = "",
+    messages: Optional[List[dict]] = None,
+    tools: Optional[List[dict]] = None,
+) -> dict:
     """Ollama's ``options`` block from the session's parameters.
 
     Only the keys ``/api/chat`` documents, and ``max_tokens`` becomes
@@ -78,7 +245,7 @@ def chat_options(params: dict, model: str = "") -> dict:
             options[key] = params[key]
     if "max_tokens" in params:
         options["num_predict"] = int(params["max_tokens"])
-    window = context_window(model) if model else 0
+    window = turn_window(model, messages, tools) if model else 0
     if window:
         options["num_ctx"] = window
     return options
@@ -99,6 +266,10 @@ class OllamaProvider(Provider):
         self.model = model
         self.base_url = (base_url_override or base_url()).rstrip("/")
         self.timeout = timeout
+        #: Compteur de réflexion : le nombre de caractères déjà pensés, jamais le
+        #: texte. Branché par l'appelant qui veut rassurer l'utilisateur pendant le
+        #: silence (la page), laissé à ``None`` partout ailleurs.
+        self.on_reasoning: Optional[Callable[[int], None]] = None
 
     # -- chat -------------------------------------------------------------- #
     def chat(
@@ -116,7 +287,10 @@ class OllamaProvider(Provider):
         if tools:
             payload["tools"] = tools
         options = chat_options(
-            getattr(self, "request_params", {}) or {}, model=str(self.model or "")
+            getattr(self, "request_params", {}) or {},
+            model=str(self.model or ""),
+            messages=messages,
+            tools=tools,
         )
         if options:
             payload["options"] = options
@@ -212,6 +386,13 @@ class OllamaProvider(Provider):
                             on_token(delta)
                         if message.get("thinking"):
                             reasoning_parts.append(str(message["thinking"]))
+                            # La réflexion n'est jamais affichée, mais on peut dire
+                            # qu'elle avance : un compteur de caractères, pas le texte.
+                            if self.on_reasoning is not None:
+                                try:
+                                    self.on_reasoning(sum(len(part) for part in reasoning_parts))
+                                except Exception:  # noqa: BLE001 - jamais bloquant
+                                    pass
                         calls = _tool_calls_from(message)
                         if calls:  # Ollama sends the complete list in the final chunk
                             tool_calls = calls

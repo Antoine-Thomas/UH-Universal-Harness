@@ -51,6 +51,7 @@ from .. import commands as uh_commands
 from .. import config as uh_config
 from .. import roles as uh_roles
 from .. import skill_prefs as uh_skill_prefs
+from .. import wait_notice as uh_wait_notice
 from ..console import ChatSession, Console
 from ..providers import Provider, ProviderError
 from ..sandbox import default_workspace
@@ -316,6 +317,98 @@ def _expose_workshop_when_uhb_is_in_dev(*, force: bool = False) -> bool:
         os.environ["UH_UHB_EXECUTE"] = "1"
         return True
     return False
+
+
+#: Ce qu'on propose quand un modèle local échoue : le tour peut repartir sur un
+#: fournisseur payant, mais seulement sur un clic — la chaîne est vide dès qu'un
+#: modèle est choisi pour la conversation (`_chain_for`), donc rien ne repart tout
+#: seul, et un envoi payant ne doit jamais être un effet de bord.
+LOCAL_FAILOVER = {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "label": "DeepSeek",
+    "paid": True,
+}
+
+
+#: Ce qu'on dit quand la bascule est impossible : le réglage manquant, nommé.
+MISSING_KEY_NOTE = (
+    " Aucune clé DeepSeek n'est configurée : renseigne-la dans l'onglet Fournisseurs "
+    "pour pouvoir basculer sur un modèle distant."
+)
+
+
+def deepseek_ready() -> bool:
+    """Une clé DeepSeek est-elle réellement configurée ?
+
+    L'offre ne doit pas exister quand le clic ne peut que produire une erreur : un
+    bouton qui échoue est pire que pas de bouton. La clé n'est jamais lue en clair
+    ici, seulement testée.
+    """
+    try:
+        from ..providers.deepseek import resolve_api_key
+
+        return bool(resolve_api_key())
+    except Exception:  # noqa: BLE001 - une lecture de clé ne casse jamais une erreur
+        return False
+
+
+def _failover_offer(kind: str) -> dict:
+    """L'offre de relance pour un échec local, vide pour tout le reste."""
+    if str(kind or "") != "ollama":
+        return {}
+    return dict(LOCAL_FAILOVER) if deepseek_ready() else {}
+
+
+def _error_offer(kind: str, message: str) -> dict:
+    """L'offre à joindre à une trame d'erreur, ou rien.
+
+    Un arrêt demandé par l'utilisateur n'est pas une panne : lui proposer un
+    fournisseur payant reviendrait à relancer un tour qu'il vient d'interrompre.
+    """
+    if str(message or "").strip().lower() == "stopped":
+        return {}
+    return _failover_offer(kind)
+
+
+def _retry_allowed(store, session_id: str, text: str) -> bool:
+    """Le drapeau ``retry`` du client mérite-t-il d'être cru ?
+
+    Un paramètre venu du navigateur ne fait pas foi : on n'omet l'ajout du message
+    utilisateur QUE si le dernier message enregistré est bien ce message, sans
+    réponse après lui. Sinon le tour est traité normalement — sinon un client
+    maladroit (ou malveillant) pourrait faire disparaître la question de l'historique.
+    """
+    try:
+        rows = store.get_messages(session_id) if store is not None else []
+    except Exception:  # noqa: BLE001 - un store illisible => tour normal
+        return False
+    if not rows:
+        return False
+    last = rows[-1]
+    if str(last.get("role") or "") != "user":
+        return False
+    return str(last.get("content") or "").strip() == str(text or "").strip()
+
+
+def _turn_window_or_zero(kind: str, model: str, images: list[str]) -> int:
+    """La fenêtre que ce tour demandera **au moins**, pour la nommer dans l'avis.
+
+    Approximation assumée : les schémas d'outils ne sont pas connus ici (ils sont
+    construits plus bas, et pèsent 800 à 1 500 tokens à eux seuls). Le tour peut donc
+    demander *plus* que ce nombre, jamais moins - c'est pourquoi la phrase dit
+    « fenêtre ≥ N » et non « fenêtre N » : annoncer une valeur fausse dans un message
+    qui se veut exact serait pire que de n'en rien dire.
+    """
+    if str(kind or "") != "ollama":
+        return 0
+    try:
+        from ..providers.ollama import turn_window
+
+        messages = [{"role": "user", "content": "", "images": list(images)}] if images else []
+        return int(turn_window(str(model or ""), messages) or 0)
+    except Exception:  # noqa: BLE001 - un avis n'échoue jamais un tour
+        return 0
 
 
 def _toolsets(
@@ -2261,6 +2354,25 @@ def create_app(
             kind, model, provider = _provider_for(app, session["id"])
         except ProviderError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        # Le silence d'un modèle local doit dire qu'il réfléchit, sans montrer sa
+        # réflexion : le fournisseur ne pousse qu'un compteur (ollama), les autres
+        # n'ont pas ce signal et rien ne leur est inventé.
+        _reasoning_sink: dict = {}
+        _turn_state: dict = {"chain_kind": str(kind or "")}
+        #: Relance d'un tour déjà enregistré (bouton « Essayer DeepSeek ») : le
+        #: message de l'utilisateur ne doit pas être empilé une seconde fois.
+        is_retry = bool(body.get("retry"))
+
+        def _note_reasoning(chars: int) -> None:
+            _reasoning_sink["chars"] = int(chars)
+            holder = _reasoning_sink.get("watcher")
+            if holder is not None:
+                holder.reasoning(int(chars))
+
+        try:
+            provider.on_reasoning = _note_reasoning  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - un fournisseur sans ce signal reste muet
+            pass
         # A skill is attached to this turn only: the block rides on the system
         # message, so the transcript keeps saying who said what.
         skill_name = str(body.get("skill") or "").strip()
@@ -2310,6 +2422,23 @@ def create_app(
         def emit(event: dict) -> None:
             nonlocal turn_reason, tool_calls_made
             kind = str(event.get("type") or "")
+            if kind == "error":
+                offer = _error_offer(
+                    str(_turn_state.get("chain_kind") or ""),
+                    str(event.get("message") or ""),
+                )
+                if offer:
+                    # Le bouton propose un fournisseur PAYANT : la page le dit avant
+                    # le clic, et le clic seul relance le tour.
+                    event = {**event, "offer": offer}
+                elif str(_turn_state.get("chain_kind") or "") == "ollama":
+                    # Pas d'offre faute de clé : l'erreur doit dire ce qui manque,
+                    # sinon l'utilisateur cherche une panne qui n'existe pas.
+                    event = {**event, "message": f"{event.get('message') or ''}{MISSING_KEY_NOTE}"}
+            if kind == "token":
+                # Un signe de vie : le silence repart de zéro. C'est le seul endroit
+                # qui sait qu'un octet est arrivé au navigateur.
+                watcher.token(time.perf_counter())
             try:
                 if kind == "tool_call":
                     name = str(event.get("name") or "tool")
@@ -2385,6 +2514,24 @@ def create_app(
             model=model,
             budget=chat_params.get("max_tokens") if isinstance(chat_params, dict) else None,
         )
+
+        #: Le silence d'un tour local, nommé au premier palier franchi (mesuré le
+        #: 09/12 : qwen3:8b 89,8 s avant son premier mot, inkling 445 s). Sans cela
+        #: la page ne reçoit que des `ping` et l'écran vide se lit « il ne répond pas ».
+        watcher = uh_wait_notice.WaitNotice(
+            model=str(model or ""),
+            kind=str(kind or ""),
+            window=_turn_window_or_zero(kind, model, turn_images),
+            started=turn_started,
+        )
+        _reasoning_sink["watcher"] = watcher
+        stop_watch = threading.Event()
+
+        def watch_silence() -> None:
+            while not stop_watch.wait(1.0):
+                message = watcher.due(time.perf_counter())
+                if message:
+                    emit({"type": "notice", "message": message})
 
         def work() -> None:
             # Le tour courant, dans CE fil : les lignes de journal écrites au fond
@@ -2466,10 +2613,17 @@ def create_app(
                         if getattr(result, "cards", None):
                             emit({"type": "cards", "cards": result.cards})
                 else:
-                    session_obj.run_text(text, images=turn_images or None)
+                    session_obj.run_text(
+                        text,
+                        images=turn_images or None,
+                        # Le drapeau vient du client : il n'est cru que si le store
+                        # confirme que ce message est bien le dernier, sans réponse.
+                        append_user=not (is_retry and _retry_allowed(store, session["id"], text)),
+                    )
             except Exception as exc:  # noqa: BLE001 - reported to the browser
                 emit({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
             finally:
+                stop_watch.set()
                 app.state.active.pop(session["id"], None)
                 # What the model was actually offered, and what the mode withheld:
                 # one line per turn, so "the gate is real" is a measurement in the
@@ -2532,6 +2686,7 @@ def create_app(
                     store.close()
 
         threading.Thread(target=work, daemon=True, name=f"uh-chat-{session['id']}").start()
+        threading.Thread(target=watch_silence, daemon=True, name=f"uh-wait-{turn_id}").start()
 
         async def stream():
             yield frame(
