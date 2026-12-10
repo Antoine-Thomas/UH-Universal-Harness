@@ -867,7 +867,16 @@ class ChatSession:
             self.store.append_message(self.session_id, message)
 
     # -- one turn ---------------------------------------------------------- #
-    def run_text(self, text: str, images: Optional[List[str]] = None) -> int:
+    def run_text(
+        self, text: str, images: Optional[List[str]] = None, *, append_user: bool = True
+    ) -> int:
+        """``append_user=False`` relaie le tour DÉJÀ enregistré.
+
+        Le bouton « Essayer DeepSeek » relance le tour qui vient d'échouer : le message
+        de l'utilisateur est déjà dans l'historique et dans le store. L'empiler une
+        seconde fois ferait lire deux fois la même question au modèle et afficherait
+        deux bulles identiques dans la conversation.
+        """
         if images:
             # P1-14: bytes only go to a model measured as able to read them. The
             # warning already told the operator; sending anyway would turn that
@@ -887,7 +896,8 @@ class ChatSession:
         # this turn cannot redraw what it already drew, and the next turn starts
         # clean (Codex review on PR #25).
         self._artifact_keys: set[str] = set()
-        self.history.append({"role": "user", "content": text})
+        if append_user:
+            self.history.append({"role": "user", "content": text})
         chunks: list[str] = []
         usage_before = self._usage_snapshot()
 

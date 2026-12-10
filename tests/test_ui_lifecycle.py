@@ -162,7 +162,9 @@ def test_one_session_creation_path_only() -> None:
     state.sessionId in the middle of a turn.
     """
     script = script_text()
-    send = script.split("async function sendMessage(text) {", 1)[1].split("\nasync function ", 1)[0]
+    send = script.split("async function sendMessage(text, options = {}) {", 1)[1].split(
+        "\nasync function ", 1
+    )[0]
     assert "await newSession()" not in send, "sendMessage must go through ensureSession()"
     assert "await ensureSession()" in send
     assert "sessionPending" in script, "the in-flight creation must be memoised"
