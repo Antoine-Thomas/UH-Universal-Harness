@@ -15,7 +15,58 @@ Conventions worth knowing:
 
 ## [Unreleased]
 
-## [1.10.0] — à publier
+## [1.10.1] — 2026-12-09 (*PyPI*)
+
+Version de contenu : les six lots entrés depuis `v1.10.0` n'avaient pas touché
+`pyproject.toml`, donc le workflow de publication a d'abord refusé la release
+(« release tag 1.10.1 != pyproject version 1.10.0 »). `1.10.1` est `1.10.0` plus ces six
+lots, et `#137` ne fait que le bump.
+
+### Added
+
+- **Une commande shell est classée par son effet, avant d'être exécutée** (#135) : le garde
+  ne regardait que le nom de l'outil — bloquer `git_push` ne sert à rien si `terminal`
+  exécute `git push origin main`. `uh/shellguard.py::classify()` découpe la ligne
+  (guillemets respectés ; `;`, `&&`, `|` ouvrent un segment) et rend
+  `fs:read` | `net:egress` | `fs:write` | `irreversible` | `unknown` ; `echo "git push"`
+  est une lecture, `git push` est irréversible, `ls && git push` vaut son pire segment.
+  Une commande irréversible demande un **approbateur explicite** ; sans approbateur elle
+  est refusée et rien n'est lancé. Limites assumées, écrites dans le module : `python -c`
+  n'est reconnu qu'au motif quand l'ouverture est visible, et un script écrit puis lancé,
+  un éditeur ou un serveur MCP ne passent pas par là — une ceinture, pas un bac à sable.
+- **Un appel d'outil retiré laisse une ligne corrélable** (#131) : l'avis de retrait
+  n'existait qu'à l'écran et mourait au rechargement ; `turnlog` porte désormais le tour
+  courant (`ContextVar`), donc une ligne écrite au fond de l'agent porte le même `turn=`
+  que celles du haut. La ligne dit l'outil et la raison, jamais les arguments.
+
+### Fixed
+
+- **La cause d'un échec fournisseur est nommée** (#130, #136) : la phrase stockée après un
+  tour échoué disait toujours « (ProviderError) ». Mesuré sur la session
+  `20261119-1210-5c05` : quatre tours en échec, trois causes différentes, une seule phrase
+  identique en base — et c'est elle que la page affiche après rechargement.
+  `ProviderError.reason` (« 429 rate limit », « timeout »), sans corps de réponse, la
+  remplace.
+- **`reasoning_content` fait l'aller-retour** (#134) : le champ n'était ni lu à la
+  réception ni renvoyé au tour suivant. Mesuré le 08/12 : 13 appels réels (flash, v4-pro,
+  reasoner ; flux et bloquant ; historique mixte) ont tous répondu 200 en l'omettant — le
+  correctif est de **conformité au document**, pas la correction d'un 400 reproduit. Un
+  appel d'outil que la requête ne déclare pas est retiré de l'historique avec sa réponse et
+  remplacé par une note lisible ; le raisonnement n'est jamais rendu par l'API HTTP ni
+  réinjecté chez les fournisseurs qui ne le déclarent pas.
+- **Une trame `error` suivie d'un `done` n'ajoute plus de bulle vide** (#133) : la fausse
+  (« Le modèle n'a rien renvoyé ») s'affichait au-dessus de la vraie, parce que la garde ne
+  regardait que le texte de la bulle vide. Elle regarde d'abord l'état d'échec.
+
+### Changed
+
+- **Une liste d'outils vide veut dire « aucun appel d'outil », derrière
+  `UH_STRICT_EMPTY_TOOLS=1`** (#132) : le drapeau couvre le cas où `tools=None` alors que
+  l'historique porte un `tool_call` d'un outil non déclaré (OmniRoute refuse alors la
+  requête). Le sens par défaut **ne change pas** — « pas de liste » veut toujours dire « ne
+  filtre pas » ; basculer ce sens pour tout le monde serait une rupture de contrat.
+
+## [1.10.0] — 2026-12-08 (*PyPI*)
 
 Cette version inclut les changements fusionnés sur `main` depuis `v1.9.2`, lot 3 compris.
 
