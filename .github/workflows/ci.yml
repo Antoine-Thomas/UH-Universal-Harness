@@ -68,7 +68,7 @@ jobs:
           pip install playwright
 
       - name: Install Playwright Browsers
-        run: npx playwright install --with-deps chromium
+        run: python -m playwright install --with-deps chromium
 
       - name: Web tests
         run: pytest -q tests/test_web.py
@@ -116,7 +116,7 @@ jobs:
           pip install playwright
 
       - name: Install Playwright Browsers
-        run: npx playwright install --with-deps chromium
+        run: python -m playwright install --with-deps chromium
 
       - name: End-to-end suite (excluded from the default run)
         # `--durations=20` : si Windows reste lent, le prochain run dit *quels*
