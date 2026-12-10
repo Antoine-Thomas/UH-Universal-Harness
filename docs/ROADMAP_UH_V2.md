@@ -3570,10 +3570,19 @@ résolvent tous vers une route déclarée.
 | P-07 | `execute()` de UHB ne classe pas les échecs | `except Exception` → `type(exc).__name__` | aucune politique de repli (timeout ≠ 429) |
 | P-08 | Routes à effet sans idempotence | `POST /tools/<name>` | un client qui réessaie rejoue l'effet |
 | P-09 | `app.js` 10 059 l., `app.py` 4 784 l. | — | P2-11 non commencé |
-| P-10 | `pytest uhb/tests` échoue à la collecte sur ce poste | venv UHB = Python **3.10.11**, pytest 9.2.0 sans `tomli` | un rouge de collecte se lit comme un vert |
+| P-10 | ~~`pytest uhb/tests` échoue à la collecte sur ce poste~~ **résolu le 10/12** | `tomli` installé dans le venv UHB (Python **3.10.11**, pytest 9.2.0) | ~~un rouge de collecte se lit comme un vert~~ — la commande documentée passe : 566 passed, 9 skipped |
 | P-11 | Pas de libération de VRAM, pas de « rejouer le dernier tour » côté web | aucun `keep_alive`/`/api/ps` ; `retry()` n'existe qu'au CLI | l'opérateur cherche des boutons absents |
 | P-12 | `build/lib/` dans l'arbre (non suivi) | `.gitignore:7` | un grep trouve des routes dans une copie morte |
 | P-13 | Trois journaux de décision, aucun schéma commun | `turnlog`, `tool_dropped`, log UHB | pas de reconstitution d'un tour depuis une source unique |
+| P-14 | `scripts/push_gate.py` se rabat sur le `pytest` du `PATH` hors venv projet | `_tool()` : `.venv/Scripts/pytest.exe` absent dans un worktree → `shutil.which("pytest")` | un « green » obtenu avec l'interpréteur de l'agent (ici un venv hors projet) : le bon code est validé avec les mauvais paquets, et l'écart est masqué — mesuré le 10/12, 7 skips au lieu de 6 |
+
+**P-14 — correctif attendu, fail-closed.** `_tool()` ne doit pas se rabattre sur `PATH` :
+quand `<ROOT>/.venv/Scripts/pytest.exe` (ou `bin/pytest`) est absent, le gate doit
+échouer avec `push_gate: project venv not found at <path>, refusing to run with PATH
+pytest` et n'exécuter aucun des quatre contrôles — pas de repli, pas de verdict. Test
+rouge d'abord : un worktree sans `.venv` doit produire un exit non nul et ce message,
+là où il rend aujourd'hui un « green » ambigu (mesuré le 10/12 : 7 skips au lieu de 6,
+`uvicorn` chargé depuis un venv hors projet).
 
 ### 5. Lot 0 — environnement (à exécuter sur GO)
 
