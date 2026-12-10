@@ -130,3 +130,50 @@ def test_an_approver_that_refuses_still_blocks(tmp_path: Path) -> None:
 
     assert result.get("refused") is True
     assert "exit_code" not in result
+
+
+# --- D-4 : le refus dit la règle, jamais une approbation qui n'existe pas -- #
+
+#: Aucune de ces lignes ne peut être approuvée aujourd'hui : `approver` n'a aucun
+#: appelant de production (`uh/toolsets/__init__.py` construit le toolset sans
+#: approbateur). Un message qui promet une approbation envoie donc le modèle
+#: réessayer, ou raconter qu'il a agi.
+IRREVERSIBLE_WITHOUT_A_PATH = [
+    "git push origin main",
+    "rm -rf build",
+    "git reset --hard HEAD~1",
+]
+
+#: Ce qu'un refus honnête ne doit pas promettre. « approbation » et « autorisation »
+#: sont inclus : le refus est en anglais, mais un message mélangé reviendrait par
+#: la même porte.
+NO_PROMISE = ("approval", "approve", "approbation", "autorisation")
+
+
+@pytest.mark.parametrize("command", IRREVERSIBLE_WITHOUT_A_PATH)
+def test_an_irreversible_refusal_promises_no_approval(
+    command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-4 — la politique est « interdit » : le refus le dit et s'arrête là.
+
+    Rouge d'abord : sur 1.10.1 la phrase finissait par « needs an explicit
+    approval », une voie qu'aucun appelant ne peut emprunter. Le test vérifie
+    aussi que ``subprocess.run`` n'est pas appelé, pour que « nothing was
+    executed » soit prouvé et pas seulement écrit.
+    """
+    from uh.toolsets import terminal as terminal_module
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("une commande refusée est partie dans subprocess.run")
+
+    monkeypatch.setattr(terminal_module.subprocess, "run", boom)
+
+    result = _toolset(tmp_path).terminal(command)
+
+    assert result.get("refused") is True, f"la commande est partie : {result}"
+    assert result.get("effect") == "irreversible"
+    assert "exit_code" not in result, "rien ne doit avoir été lancé"
+    lowered = str(result.get("error") or "").lower()
+    for word in NO_PROMISE:
+        assert word not in lowered, f"le refus promet « {word} » : {result['error']}"
+    assert "nothing was executed" in lowered, "le refus doit dire l'effet réel"
