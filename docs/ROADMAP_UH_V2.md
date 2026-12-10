@@ -3444,9 +3444,9 @@ lot attend son GO distinct, comme P0-1 et P0-3A.
 
 | Lot | Objet | Propriétaire | Dépend de | Statut | Critère d'acceptation |
 | --- | --- | --- | --- | --- | --- |
-| **E1** | Crash fail-closed **et** transactionnalité de `commit()` : si le guard lève (exception, timeout, mode inconnu), aucune écriture ; si une IO échoue au k-ième fichier d'un lot, l'état final est décidé — rollback complet **ou** refus explicite nommant les fichiers déjà écrits | UHB (`uhb/hub/guard.py`) | — | **LIVRÉ LOCALEMENT** — en attente de validation, aucun commit | rouge d'abord : `raise Exception("Guard crashed")` → 0 fichier écrit ; échec injecté sur la 3ᵉ écriture → état final asserté ; ruff, mypy, suites ciblées |
-| **E1b** | Vérificateur d'empreinte en panne : `approval_digest` qui lève, ou qui rend une valeur qui n'est pas un sha256 → **500 `approval_check_failed`**, aucune exécution, nonce consommé, aucun détail interne dans la réponse (mesuré avant : traceback + connexion coupée) | UHB (`uhb/entrypoints/server.py`) | E1 (aucune dépendance fonctionnelle) | **LIVRÉ LOCALEMENT** — en attente de validation, aucun commit | 4 tests de rouge à vert : `TypeError` → 500 typé sans effet de bord ; empreinte illisible → 500 ; nonce non réutilisable après échec ; panne au mint → 500 sans nonce. Sonde sur serveur réel : avant `RemoteDisconnected`, après `{"code": "approval_check_failed"}` et aucun fichier créé |
-| **E2** | Classification **par effet** aux points d'appel : `fs:read`, `fs:write`, `net:egress`, `process:spawn`, `git:push`, dérivée des capacités déclarées et **non** du nom d'outil | UH (`uh/effects.py`, `uh/toolsets/*`, `uh/mode_gate.py`) puis UHB (`uhb/tools/catalog.py`) | E1 | **UH LIVRÉ LOCALEMENT** — en attente de validation · **moitié UHB non commencée** (décision ci-dessous) · aucun commit | le contournement « `curl` au lieu de `read_file` » est refusé ; un outil renommé garde son effet ; aucune règle sur le verbe — 10 tests dans `tests/test_effects.py`, dont la complétude des déclarations et la contre-épreuve (déclarer `write_file` en `fs:read` fait tomber 3 tests) |
+| **E1** | Crash fail-closed **et** transactionnalité de `commit()` : si le guard lève (exception, timeout, mode inconnu), aucune écriture ; si une IO échoue au k-ième fichier d'un lot, l'état final est décidé — rollback complet **ou** refus explicite nommant les fichiers déjà écrits | UHB (`uhb/hub/guard.py`) | — | **TERMINÉ + VÉRIFIÉ** — sur `origin/main` (`uhb/hub/guard.py`, `tests/test_guard_batch.py` : 9 tests) ; dernier commit `c80b5b1` ; publié dans 0.4.0 (*PyPI*). Vérifié le 10/12 par `git show origin/main:<fichier>` | rouge d'abord : `raise Exception("Guard crashed")` → 0 fichier écrit ; échec injecté sur la 3ᵉ écriture → état final asserté ; ruff, mypy, suites ciblées |
+| **E1b** | Vérificateur d'empreinte en panne : `approval_digest` qui lève, ou qui rend une valeur qui n'est pas un sha256 → **500 `approval_check_failed`**, aucune exécution, nonce consommé, aucun détail interne dans la réponse (mesuré avant : traceback + connexion coupée) | UHB (`uhb/entrypoints/server.py`) | E1 (aucune dépendance fonctionnelle) | **TERMINÉ + VÉRIFIÉ** — `5864b9c` (#31) ; `tests/test_approval_binding.py` couvre les quatre cas ; publié dans 0.4.0 (*PyPI*) | 4 tests de rouge à vert : `TypeError` → 500 typé sans effet de bord ; empreinte illisible → 500 ; nonce non réutilisable après échec ; panne au mint → 500 sans nonce. Sonde sur serveur réel : avant `RemoteDisconnected`, après `{"code": "approval_check_failed"}` et aucun fichier créé |
+| **E2** | Classification **par effet** aux points d'appel : `fs:read`, `fs:write`, `net:egress`, `process:spawn`, `git:push`, dérivée des capacités déclarées et **non** du nom d'outil | UH (`uh/effects.py`, `uh/toolsets/*`, `uh/mode_gate.py`) puis UHB (`uhb/tools/catalog.py`) | E1 | **UH : TERMINÉ + VÉRIFIÉ** — `2906e76` (#114), `uh/effects.py` + `tests/test_effects.py` suivis ; classement shell : `d4f2815` (#135) · **UHB : non commencée** (décision ci-dessous) | le contournement « `curl` au lieu de `read_file` » est refusé ; un outil renommé garde son effet ; aucune règle sur le verbe — 10 tests dans `tests/test_effects.py`, dont la complétude des déclarations et la contre-épreuve (déclarer `write_file` en `fs:read` fait tomber 3 tests) |
 | **E3** | Détection de secret à l'egress (`net:egress`) : entropie et motifs `.env`, fail-closed | UH + UHB | E2 | **À DÉVELOPPER** — GO non donné | seuil et corpus fixés **avant** la règle ; faux positifs mesurés (hashes, base64 d'images, clés publiques, ids de commit) ; taux publié |
 | **E4** | **P0-3C** — isolation de UHB sous une autre identité Windows (ACL, socket, lancement, supervision) | UHB + `uh/uhb_spawn.py` | décision de distribution du secret (a/b/c, voir plus bas) | **À DÉVELOPPER** — contrat non figé | mesure avant/après : un processus sous `searc` échoue à lire le secret **et** à exécuter ; refus vérifié, pas seulement ACL réputées correctes |
 | **E5** | **P0-2** — terminal : refus des commandes non analysables, approbation des destructions connues, `del /q` corrigé, matrice Windows/Linux | UH (`uh/toolsets/terminal.py`) | E2 | **À DÉVELOPPER** — GO non donné | les cinq formes mesurées le 02/12 (`del`, `cmd /c del`, `del && …`, `for %f … do del`, `del /q`) deviennent refus ou approbation ; plus aucun refus accidentel |
@@ -3491,3 +3491,179 @@ Un test rouge avant chaque correctif, un propriétaire par lot, aucune fusion
 distante sans accord, aucun push depuis l'agent. Un lot ne passe à
 **TERMINÉ + VÉRIFIÉ** que si son parcours réel est exercé (endpoint, `speak()`,
 `app.js`, e2e) et qu'il échoue sans le correctif.
+
+---
+
+## Version correctrice 1.10.2 — attentes utilisateur et état vérifié (2026-12-11)
+
+Cette section remplace le document de travail `UH_NEXT_STEPS_2026-12-11.md` : une seule
+carte, pas deux. Elle a été écrite pendant une session **de lecture seule** ; chaque ligne
+porte `[mesuré]` (une commande a été exécutée et sa sortie citée) ou `[à vérifier]`.
+
+### 1. État réel, mesuré le 2026-12-10 au soir
+
+| Point | UH | UHB |
+| --- | --- | --- |
+| `origin/main` | `4ddd217` (`chore(release): 1.10.1`, #137), tag `v1.10.1` | `7dc6df5` (merge `release/0.4.0`), tag `v0.4.0` |
+| PyPI | `uh-harness` **1.10.1** | `uhb-harness` **0.4.0** |
+| Clone local | `main` = `origin/main`, arbre propre | `main` = `62fbf91`, **3 commits derrière** |
+| Suite | `pytest tests --ignore=tests/e2e` : **2877 passed, 4 skipped** (7 min 50) | arbre local (0.3.0) : **532 passed, 9 skipped** |
+| e2e | 50 modules **non rejoués** → `[à vérifier]` | — |
+
+**Ce que lance le raccourci** `[mesuré]` : `uh-web.ps1` fait `Get-Command uh` → `where uh` =
+`…\Python310\Scripts\uh.exe` → roue `uh_harness-1.10.1` dans `site-packages` ; `uh --version`
+= **1.10.1**. Le `?v=1.10.0` observé dans un log de démarrage est donc une trace **antérieure**
+à la mise à jour de la roue, pas l'état courant. `UH web.lnk` n'existe plus ni sur le Bureau
+ni dans le menu Démarrer `[mesuré]` : le lancement passe par le `.ps1` ou par `uh web`.
+
+**UHB est la seule dérive** `[mesuré]` : les trois copies (`Python310` editable, `.venv`
+editable, shim `~/.local/bin/uhb.cmd`) pointent toutes vers **le même checkout**
+`C:\Users\searc\UHB-Universal-Harness-Backend`, resté en `62fbf91` (0.3.0). UH démarre UHB
+avec `Python310` (`uh.uhb_spawn.interpreter()`), donc un simple fast-forward du checkout
+suffit — aucune roue à réinstaller. `requires-python` et les dépendances ne changent pas
+entre `62fbf91` et `7dc6df5` `[mesuré]`.
+
+Conséquence : `target_path` n'est pas dans le catalogue 0.3.0, donc le binding de cible (G54)
+est **inerte** sur ce poste, et la branche `TARGET_ECHO_MISSING` (`uh/toolsets/uhb.py:901`)
+n'est jamais exercée.
+
+### 2. Déjà fait et vérifié — ne rien réimplémenter
+
+| Capacité | Preuve |
+| --- | --- |
+| Classification du shell par effet | `uh/shellguard.py` (`classify()`), `d4f2815` (#135), 14 tests |
+| Refus par défaut d'une commande irréversible | `uh/toolsets/terminal.py:345` ; `tests/test_shell_guard.py` |
+| Effets par outil (E2 côté UH) | `uh/effects.py`, `2906e76` (#114), consommé par `mode_gate`, `file`, `memory`, `terminal`, `web_search` |
+| Rejet d'un outil non déclaré / d'arguments invalides | `uh/agent.py::_execute` → `undeclared_tool_call`, `invalid_arguments` |
+| Approbation = une action, pas un nom d'outil | `approval_digest` = `sha256(tool, params, cwd, mode, policy)` |
+| Usage unique, TTL 120 s, nonce brûlé même en cas de refus | `APPROVAL_TTL`, `_TOMBSTONES`, tests T2/T3 |
+| Vérificateur qui plante → 500 typé, rien exécuté | `tests/test_approval_binding.py` (4 cas) |
+| Cible déclarée + écho serveur | `5864b9c` (#31), `tests/test_target_binding.py` |
+| **Arguments bruts montrés à l'approbateur** | `Ticket.public()` + `approvalCard()` (`app.js:681`) — **déjà fait** |
+| Conversation conservée au rechargement | historique SQLite, UI sans état local critique |
+| `uh doctor`, `uh install-shortcut`, spawn UHB (job object, log) | `uh/cli.py`, `uh/shortcut.py`, `uh/uhb_spawn.py` |
+| `POST /shutdown` (3 cibles, jeton, `dry_run`) | `uhb/entrypoints/shutdown.py` |
+
+Aucun bouton mort côté UI `[mesuré]` : les **95** appels `/api/…` littéraux de `app.js`
+résolvent tous vers une route déclarée.
+
+### 3. Fait mais inerte en production
+
+1. **Le terminal n'a pas d'approbateur** : `toolsets/__init__.py:95` construit
+   `TerminalToolset(workspace=ws)` sans approbateur, donc toute commande irréversible est
+   refusée — et le message promet une approbation **qui n'existe pas**. La branche
+   « accordée » n'est exercée que par des tests qui injectent un approbateur.
+2. **G54 désarmé localement** (cf. §1).
+3. **Trois statuts de cette roadmap étaient périmés** (E1, E1b, E2) — corrigés plus haut le
+   2026-12-10.
+
+### 4. Problèmes mesurés
+
+| ID | Problème | Preuve | Effet |
+| --- | --- | --- | --- |
+| P-01 | UHB 0.3.0 partout, UH 1.10.1 attend 0.4.0 | §1 | G54 inerte, toute preuve « cible liée » fausse ici |
+| P-02 | `CHANGELOG.md` ne décrit pas 1.10.1 (`[1.10.0] — à publier`) | `grep` | la version publiée est indocumentée |
+| P-03 | Statuts de roadmap faux | §3.3 | travail refait ou décision rouverte |
+| P-04 | **Aucun délai** autour de la vérification d'approbation | `server.py` : `timeout` ne concerne que `execute_code` | un vérificateur qui pend bloque un fil pour toujours : fail-closed → fail-silence |
+| P-05 | Le refus du shell promet une voie inexistante (E5 non tranché) | §3.1 | modèle qui boucle, ou réponse mensongère |
+| P-06 | Aucune supervision de UHB | `uh/uhb_spawn.py` (spawn + pid + log, pas de redémarrage) | UHB mort = cartes d'outils en échec jusqu'au redémarrage manuel |
+| P-07 | `execute()` de UHB ne classe pas les échecs | `except Exception` → `type(exc).__name__` | aucune politique de repli (timeout ≠ 429) |
+| P-08 | Routes à effet sans idempotence | `POST /tools/<name>` | un client qui réessaie rejoue l'effet |
+| P-09 | `app.js` 10 059 l., `app.py` 4 784 l. | — | P2-11 non commencé |
+| P-10 | ~~`pytest uhb/tests` échoue à la collecte sur ce poste~~ **résolu le 10/12** | `tomli` installé dans le venv UHB (Python **3.10.11**, pytest 9.2.0) | ~~un rouge de collecte se lit comme un vert~~ — la commande documentée passe : 566 passed, 9 skipped |
+| P-11 | Pas de libération de VRAM, pas de « rejouer le dernier tour » côté web | aucun `keep_alive`/`/api/ps` ; `retry()` n'existe qu'au CLI | l'opérateur cherche des boutons absents |
+| P-12 | `build/lib/` dans l'arbre (non suivi) | `.gitignore:7` | un grep trouve des routes dans une copie morte |
+| P-13 | Trois journaux de décision, aucun schéma commun | `turnlog`, `tool_dropped`, log UHB | pas de reconstitution d'un tour depuis une source unique |
+| P-14 | `scripts/push_gate.py` se rabat sur le `pytest` du `PATH` hors venv projet | `_tool()` : `.venv/Scripts/pytest.exe` absent dans un worktree → `shutil.which("pytest")` | un « green » obtenu avec l'interpréteur de l'agent (ici un venv hors projet) : le bon code est validé avec les mauvais paquets, et l'écart est masqué — mesuré le 10/12, 7 skips au lieu de 6 |
+
+**P-14 — correctif attendu, fail-closed.** `_tool()` ne doit pas se rabattre sur `PATH` :
+quand `<ROOT>/.venv/Scripts/pytest.exe` (ou `bin/pytest`) est absent, le gate doit
+échouer avec `push_gate: project venv not found at <path>, refusing to run with PATH
+pytest` et n'exécuter aucun des quatre contrôles — pas de repli, pas de verdict. Test
+rouge d'abord : un worktree sans `.venv` doit produire un exit non nul et ce message,
+là où il rend aujourd'hui un « green » ambigu (mesuré le 10/12 : 7 skips au lieu de 6,
+`uvicorn` chargé depuis un venv hors projet).
+
+### 5. Lot 0 — environnement (à exécuter sur GO)
+
+```powershell
+# 1. UHB : fast-forward du checkout partagé (les trois copies en héritent)
+cd C:\Users\searc\UHB-Universal-Harness-Backend
+git status --porcelain            # doit être vide
+git switch main
+git merge --ff-only origin/main   # 62fbf91 -> 7dc6df5
+C:\Users\searc\AppData\Local\Programs\Python\Python310\python.exe -c "import uhb;print(uhb.__version__)"   # 0.4.0
+Select-String -Path uhb\tools\catalog.py -Pattern target_path                                                  # présent
+
+# 2. Tests UHB : le venv 3.10 a besoin de tomli pour pytest 9.2.0
+C:\Users\searc\UHB-Universal-Harness-Backend\.venv\Scripts\python.exe -m pip install tomli
+C:\Users\searc\UHB-Universal-Harness-Backend\.venv\Scripts\python.exe -m pytest uhb\tests -q
+```
+
+Facultatif, cosmétique : `pip install -e . --no-deps` dans `Python310` et dans `.venv` pour
+que `pip show uhb-harness` dise 0.4.0 (le code, lui, est déjà à jour) ; supprimer
+`Python310\Scripts\uhb.exe` ne change **rien** au code (`where uhb` mène à la même source)
+et casse `uhb` pour les autres projets — non recommandé sans raison.
+
+UH : rien à faire, `uh --version` = 1.10.1.
+
+### 6. Lot 1 — le chat local (lot A, hors `main`)
+
+Le correctif existe en worktree sur `0c35bf7` : `BASE_CTX = 8192` (mesuré : qwen3:8b 6,7 s à
+8192 contre 31 s à 32768, parce que 32768 pousse les couches sur le CPU), `turn_window()`
+(fenêtre = besoin réel, images comprises), `uh/wait_notice.py` (paliers 10/30/60/120/300 s,
+jamais « réfléchit » sans signal du fournisseur), offre de bascule payante explicite
+(`LOCAL_FAILOVER`, bouton « Essayer DeepSeek » avec drapeau `retry` cru seulement si le store
+le confirme). Rebasé sur `4ddd217` : 9 fichiers, +825/−11 ; ciblés 231 passed ; ruff,
+format, mypy verts ; suite complète et mutations consignées dans le rapport de session.
+
+### 7. Lot 2 — attentes utilisateur, une branche par lot, dans cet ordre
+
+| ID | Attente | Critère d'acceptation | État |
+| --- | --- | --- | --- |
+| **U1** | Bouton « Recharger la page » dans l'en-tête | présent dans `index.html` (topbar), recharge sans perdre la conversation (prouvé par rechargement réel : même `sessionId`, messages restaurés) | à faire (seul bouton existant : `app.js:486`, dans une carte d'erreur) |
+| **U2** | « Rejouer le dernier tour » pour **tout** échec fournisseur | réutilise l'offre du lot A (`retry` + `_retry_allowed`), n'empile pas deux fois le message utilisateur | à faire — l'offre d'aujourd'hui ne couvre que `kind == "ollama"` |
+| **U3** | « Libérer la VRAM » | `/api/ps` → `keep_alive: 0`, MiB avant/après affichés, phrase explicite **avant** le clic, refus si le moteur ne sait pas décharger | à faire (aucun `keep_alive` dans `uh/`) |
+| **U4** | Recherche web : diagnostic des moteurs | liste brave/tavily/searxng/duckduckgo configurés ou non, en français, accès direct à la configuration ; un 202 « throttled » ne dit plus « Rechargez la page » | à faire (`app.js:392` renvoie le texte générique) |
+| **U5** | Un outil qui échoue est dit à l'écran **et** au modèle | l'erreur remonte comme résultat d'outil lisible ; le modèle ne répond pas comme s'il avait cherché | à vérifier (le journal `tool_dropped` existe, le chemin d'erreur d'outil est à mesurer) |
+| **U6** | Console serveur cachée | lancement `pythonw`/`-WindowStyle Hidden`, journal dans `$UH_HOME`, jeton **jamais** en clair, arrêt par le bail existant | à faire — `uh-web.ps1` existe (et cache déjà la fenêtre), mais **aucun `.lnk`** ne le lance |
+| **U7** | Ollama absent au lancement | bandeau + bouton « Démarrer Ollama » qui dit ce qu'il lance avant le clic | à faire |
+| **U8** | Durée estimée | chrono visible + **plage** tirée du journal (« d'après tes N derniers tours »), « pas encore mesuré » sinon, jamais de pourcentage inventé | à faire (le journal `turn_end ms=` existe déjà) |
+| **U9** | Mots-clés cliquables | **inventaire mesuré d'abord** (mot-clé / fichier:ligne / destination) ; STOP si > 10 entrées | à faire — inventaire non fait |
+| **U10** | Une seule notice « illustration vectorielle » | une occurrence par réponse | à faire (`uh/images.py:140` + `uh/console.py:314`) |
+
+### 8. Lot 3 — documentation
+
+B-2 (`CHANGELOG.md` : bloc 1.10.1, 1.10.0 daté, `[Unreleased]` vidé) et B-3 (statuts E1/E1b/E2
+réconciliés avec SHA) sont écrits dans la branche `docs/1.10.2-utilisateur`, non commités.
+
+### 9. Lot 4 — sécurité UHB (après les lots 1 et 2, release 0.4.1 à décider)
+
+**C-1** : borner la vérification d'approbation (durée maximale, refus typé, nonce brûlé, rien
+exécuté, aucun détail interne). Test rouge d'abord ; le mécanisme n'existe pas (P-04), donc
+ce lot est une fonctionnalité, pas un test. **C-3** (hash de diff / branche distante) reste
+**dépendant** de D-4 : sans approbation de shell, il n'a pas de porteur.
+
+### 10. Décisions réservées à l'opérateur
+
+D-1 lot 0 · D-2/D-3 commits de documentation · D-4 (E5 : le shell s'approuve, ou reste
+interdit avec un message honnête) · D-5 (C-3 après D-4) · D-6 (borne et code de refus de C-1)
+· D-7 (redémarrage automatique de UHB, oui/non) · D-8 (mémoire/skills : « UHB .venv 3.11 » est
+faux, c'est 3.10.11 ; piège `pytest`/`tomli`).
+
+### 11. Annexe — corrections à la cartographie Reddit
+
+| Affirmation | Verdict |
+| --- | --- |
+| Outils/arguments inconnus rejetés | **vrai** (`undeclared_tool_call`, `invalid_arguments`) |
+| `shellguard.py` + `terminal.py` (#135) | **vrai** |
+| Classification par effet | **vrai** |
+| Nonce unique, TTL 120 s, 500 typé | **vrai** |
+| « `net:egress` avec token = écriture » | **imprécis** : il n'y a pas de notion de token ; `curl -X POST/PUT/PATCH/DELETE`, tout corps envoyé, `ssh/scp/rsync` sont `irreversible` |
+| « Log des refus = journal `tool_dropped` » | **faux** : `tool_dropped` journalise un **appel retiré**, pas un refus |
+| Cible déclarée + écho | **vrai**, mais **inerte** ici (UHB 0.3.0) |
+| « Arguments bruts : à auditer » | **déjà fait** (`app.js:681`) |
+| « Aucun test de vérificateur qui plante » | **faux** : 4 tests publiés |
+| « Aucun test de timeout » | **vrai, mais** il manque le **mécanisme** |
+| « Nom d'outil inconnu » | **inatteignable** (l'empreinte couvre l'outil) : il manque le test qui l'affirme |
+| Hash de diff / branche distante | **vrai manque**, dépendant de D-4 |
