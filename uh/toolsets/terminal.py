@@ -306,9 +306,12 @@ class TerminalToolset:
         self.allowed = (
             list(allowed) if allowed is not None else sandbox.allowed_paths(self.workspace)
         )
-        #: Qui accorde une commande irréversible. ``None`` = personne : on refuse.
-        #: Le pont vers l'approbation UHB (nonce, TTL, empreinte) se branche ici ;
-        #: tant qu'il n'est pas branché, le défaut est le refus, jamais le passage.
+        #: Hook d'accord, **réservé à E5** : aucun appelant de production ne le
+        #: remplit aujourd'hui (``uh/toolsets/__init__.py`` construit le toolset sans
+        #: approbateur), donc ``None`` partout et le refus est la seule issue.
+        #: D-4 (2026-12-11) : la politique est « interdit », et le refus le dit —
+        #: il ne promet plus une approbation qui n'existe pas. Brancher une carte
+        #: d'approbation est un lot séparé, avec son propre GO.
         self.approver = approver
 
     def set_workspace(self, workspace: str | os.PathLike[str]) -> None:
@@ -349,7 +352,7 @@ class TerminalToolset:
                 return {
                     "error": (
                         "refused: this command is irreversible (push, commit, force reset, "
-                        "recursive delete, or an upload) and needs an explicit approval; "
+                        "recursive delete, or an upload); UH's policy forbids it — "
                         "nothing was executed"
                     ),
                     "refused": True,
