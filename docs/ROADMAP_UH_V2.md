@@ -3575,6 +3575,7 @@ résolvent tous vers une route déclarée.
 | P-12 | `build/lib/` dans l'arbre (non suivi) | `.gitignore:7` | un grep trouve des routes dans une copie morte |
 | P-13 | Trois journaux de décision, aucun schéma commun | `turnlog`, `tool_dropped`, log UHB | pas de reconstitution d'un tour depuis une source unique |
 | P-14 | `scripts/push_gate.py` se rabat sur le `pytest` du `PATH` hors venv projet | `_tool()` : `.venv/Scripts/pytest.exe` absent dans un worktree → `shutil.which("pytest")` | un « green » obtenu avec l'interpréteur de l'agent (ici un venv hors projet) : le bon code est validé avec les mauvais paquets, et l'écart est masqué — mesuré le 10/12, 7 skips au lieu de 6 |
+| P-16 | Un appel retiré de l'historique au moment du renvoi ne revient jamais au modèle comme erreur : le tour boucle jusqu'à `max_iterations` | `providers/__init__.py` : retrait de l'appel + `record_drop`, message supprimé quand il n'a plus ni contenu ni appel ; le refus vivant (`agent.py` : `undeclared_tool_call`) et son budget par (nom, arguments) ne sont donc jamais atteints | mesuré le 10/12 (capture UH) : « appel d'outil retiré de l'historique : execute_code » ×2, puis « 8 appels au modèle sans réponse finale (limite max_iterations) » — huit appels payés pour un échec stérile |
 
 **P-14 — correctif attendu, fail-closed.** `_tool()` ne doit pas se rabattre sur `PATH` :
 quand `<ROOT>/.venv/Scripts/pytest.exe` (ou `bin/pytest`) est absent, le gate doit
@@ -3583,6 +3584,17 @@ pytest` et n'exécuter aucun des quatre contrôles — pas de repli, pas de verd
 rouge d'abord : un worktree sans `.venv` doit produire un exit non nul et ce message,
 là où il rend aujourd'hui un « green » ambigu (mesuré le 10/12 : 7 skips au lieu de 6,
 `uvicorn` chargé depuis un venv hors projet).
+
+**P-16 — ce qui existe, ce qui manque.** Un appel qui atteint le dispatcher est **déjà**
+refusé proprement (`type=forbidden`, `reason=undeclared_tool_call`, `available=[…]`, et un
+message dédié pour `execute_code`), et l'insistance sur les mêmes arguments est bornée par
+signature : au-delà, le tour s'arrête avec « le même appel a été refusé N fois de suite ».
+Ne pas réimplémenter cette règle. Le défaut est **en amont** : quand l'historique est réécrit
+pour un envoi, un appel non déclaré est retiré sans laisser de résultat d'erreur, et un
+message devenu vide est supprimé — le modèle ne reçoit donc rien à apprendre et redemande.
+Règle attendue : le retrait laisse une trace lisible par le modèle (« `x` is not available in
+this request; do not call it again ») **ou** le tour s'arrête au deuxième retrait du même nom,
+avec une notice honnête. Test rouge d'abord : deux appels au modèle, pas huit.
 
 ### 5. Lot 0 — environnement (à exécuter sur GO)
 
