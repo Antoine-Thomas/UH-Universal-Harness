@@ -21,6 +21,7 @@ WDDM de Windows : la phrase le dit, et un redémarrage est la seule sortie.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import shlex
@@ -168,24 +169,36 @@ def ollama_answers(url: Optional[str] = None) -> bool:
 # --------------------------------------------------------------------------- #
 # processus
 # --------------------------------------------------------------------------- #
+def _kernel32() -> Any:
+    """``kernel32`` sous Windows, None ailleurs.
+
+    ``ctypes.windll`` n'est défini que sous Windows, et ``typeshed`` le sait :
+    l'écrire en dur fait échouer ``mypy`` sur un runner Linux (mesuré sur la CI
+    le 11/12) alors que la branche n'est jamais exécutée là-bas. On le lit donc
+    sans nommer l'attribut, et ``None`` veut dire « pas de noyau Windows ici ».
+    """
+    windll = getattr(ctypes, "windll", None)
+    return getattr(windll, "kernel32", None)
+
+
 def _alive(pid: int) -> bool:
     if pid <= 0:
         return False
     if _nt():
-        import ctypes
+        kernel32 = _kernel32()
+        if kernel32 is None:  # pragma: no cover - Windows sans windll
+            return False
 
-        handle = ctypes.windll.kernel32.OpenProcess(
-            0x1000, False, int(pid)
-        )  # PROCESS_QUERY_LIMITED
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED
         if not handle:
             return False
         try:
             code = ctypes.c_ulong()
-            if not ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
                 return False
             return int(code.value) == 259  # STILL_ACTIVE
         finally:
-            ctypes.windll.kernel32.CloseHandle(handle)
+            kernel32.CloseHandle(handle)
     try:
         os.kill(int(pid), 0)
         return True
