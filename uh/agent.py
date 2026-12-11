@@ -164,6 +164,14 @@ def _ensure_call_ids(message: dict) -> None:
 #: the user a provider call each time and cannot succeed.
 _REFUSAL_LIMIT = 3
 
+#: Refusals no argument can fix: the tool is not offered by this request at all.
+#: They are counted per tool *name*, not per (name, arguments) - P-16, measured
+#: 10/12: eight provider calls spent re-asking `execute_code` with new arguments,
+#: then `BudgetExhausted`, while each new signature restarted the budget.
+_UNAVAILABLE_REASONS = frozenset(
+    {"undeclared_tool_call", "execute_code_not_exposed", "mode_forbidden", "unknown_tool"}
+)
+
 #: The name a provider gives a tool call it failed to parse. Measured 02/12: Gemini,
 #: through an OpenAI-compatible gateway, sends it as a real tool call carrying
 #: ``{"error": "MALFORMED_FUNCTION_CALL", "message": "Function call is empty"}``.
@@ -765,11 +773,6 @@ def run_turn(
                 continue
             if not refused:
                 continue
-            # One counter per name AND arguments, not per name: a model repeating
-            # the same invalid call is stuck, while the same tool asked with other
-            # arguments may still succeed on the next iteration.
-            signature = (name, json.dumps(args, sort_keys=True, default=str))
-            refusals_left[signature] = refusals_left.get(signature, _REFUSAL_LIMIT) - 1
             # The reason lives in the tool message's payload, not in the message.
             reason = "forbidden"
             detail = ""
@@ -779,22 +782,34 @@ def run_turn(
                 detail = str(decoded.get("error") or "")
             except (TypeError, ValueError):
                 pass
+            # One counter per name AND arguments, not per name: a model repeating
+            # the same invalid call is stuck, while the same tool asked with other
+            # arguments may still succeed on the next iteration.
+            #
+            # Unless no argument can help: an undeclared or unexposed tool stays
+            # unavailable whatever the arguments, so counting those per signature
+            # let a model restart the budget at will (P-16). Counted per name.
+            if reason in _UNAVAILABLE_REASONS:
+                refusal_key: tuple = (name,)
+            else:
+                refusal_key = (name, json.dumps(args, sort_keys=True, default=str))
+            refusals_left[refusal_key] = refusals_left.get(refusal_key, _REFUSAL_LIMIT) - 1
             if on_notice is not None:
-                used = _REFUSAL_LIMIT - max(refusals_left[signature], 0)
-                on_notice(
-                    f"`{name}` refusé ({reason}) : {detail} "
-                    f"(refus {used}/{_REFUSAL_LIMIT} pour ces arguments)"
-                )
-            if refusals_left[signature] <= 0:
+                used = _REFUSAL_LIMIT - max(refusals_left[refusal_key], 0)
+                on_notice(f"`{name}` refusé ({reason}) : {detail} (refus {used}/{_REFUSAL_LIMIT})")
+            if refusals_left[refusal_key] <= 0:
                 # The model keeps asking for the same thing. Continuing would burn
                 # the iteration budget on a conversation that cannot progress, so
                 # the turn stops here with the refusal in the transcript - visible,
                 # persisted, and honest about the reason.
                 if on_notice is not None:
+                    if reason in _UNAVAILABLE_REASONS:
+                        advice = f"`{name}` n'est pas offert par cette requête ; réessayer ne le rendra pas disponible"
+                    else:
+                        advice = "il faut un autre argument ou un autre outil pour avancer"
                     on_notice(
                         f"tour arrêté : le même appel à `{name}` a été refusé "
-                        f"{_REFUSAL_LIMIT} fois de suite ({reason}) ; "
-                        "il faut un autre argument ou un autre outil pour avancer"
+                        f"{_REFUSAL_LIMIT} fois de suite ({reason}) ; {advice}"
                     )
                 return history
 
