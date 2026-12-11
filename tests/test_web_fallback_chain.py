@@ -166,4 +166,3 @@ def test_a_local_openai_provider_gets_a_first_token_budget_for_a_cold_model() ->
     assert local.timeout >= 300.0, "un 35B met 20-30 s à charger, 120 s ne suffit pas"
     assert local.timeout == LOCAL_TIMEOUT
     assert remote.timeout < LOCAL_TIMEOUT
-

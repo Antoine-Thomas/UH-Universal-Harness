@@ -160,7 +160,9 @@ def test_an_already_running_engine_is_not_spawned_twice(tmp_path, monkeypatch) -
 # --------------------------------------------------------------------------- #
 def test_stop_refuses_a_recycled_pid(tmp_path, monkeypatch) -> None:
     _configure(monkeypatch, tmp_path)
-    engine.pid_file().write_text(json.dumps({"pid": 999, "binary": "llama-server.exe"}), encoding="utf-8")
+    engine.pid_file().write_text(
+        json.dumps({"pid": 999, "binary": "llama-server.exe"}), encoding="utf-8"
+    )
     monkeypatch.setattr(engine, "_alive", lambda pid: True)
     monkeypatch.setattr(engine, "_command_line", lambda pid: r"C:\Windows\explorer.exe")
     monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
@@ -182,7 +184,9 @@ def test_stop_will_not_kill_an_unidentified_server_on_the_port(tmp_path, monkeyp
     monkeypatch.setattr(engine, "_pid_on_port", lambda port: 777)
     monkeypatch.setattr(engine, "_command_line", lambda pid: r"C:\Other\tool.exe")
     monkeypatch.setattr(engine, "vram", lambda: {"measured": False})
-    monkeypatch.setattr(engine, "_kill", lambda pid, timeout=0: pytest.fail("rien ne doit être tué"))
+    monkeypatch.setattr(
+        engine, "_kill", lambda pid, timeout=0: pytest.fail("rien ne doit être tué")
+    )
 
     with pytest.raises(engine.EngineError) as caught:
         engine.stop()
@@ -196,7 +200,9 @@ def test_stop_kills_a_hand_started_llama_server(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(engine, "llama_answers", lambda url=None: answers["up"])
     monkeypatch.setattr(engine, "_pid_on_port", lambda port: 777)
     monkeypatch.setattr(engine, "_command_line", lambda pid: r"C:\llama\llama-server.exe -m x.gguf")
-    monkeypatch.setattr(engine, "_kill", lambda pid, timeout=0: answers.__setitem__("up", False) or True)
+    monkeypatch.setattr(
+        engine, "_kill", lambda pid, timeout=0: answers.__setitem__("up", False) or True
+    )
     monkeypatch.setattr(engine, "vram", lambda: {"measured": False})
     monkeypatch.setattr(engine.time, "sleep", lambda s: None)
 
@@ -213,7 +219,19 @@ def test_free_vram_asks_ollama_to_unload_and_never_kills_the_service(tmp_path, m
     _configure(monkeypatch, tmp_path)
     monkeypatch.setattr(engine, "ollama_answers", lambda url=None: True)
     monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
-    monkeypatch.setattr(engine, "vram", lambda: {"measured": True, "total_mb": 8192, "used_mb": 1353, "free_mb": 6669, "total_gb": 8.0, "used_gb": 1.3, "free_gb": 6.5})
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 1353,
+            "free_mb": 6669,
+            "total_gb": 8.0,
+            "used_gb": 1.3,
+            "free_gb": 6.5,
+        },
+    )
     monkeypatch.setattr(engine.time, "sleep", lambda s: None)
     calls: list[tuple[str, str, dict[str, Any] | None]] = []
 
@@ -248,7 +266,15 @@ def test_ghost_vram_is_named_instead_of_read_as_a_shortage(tmp_path, monkeypatch
     monkeypatch.setattr(
         engine,
         "vram",
-        lambda: {"measured": True, "total_mb": 8192, "used_mb": 7884, "free_mb": 308, "total_gb": 8.0, "used_gb": 7.7, "free_gb": 0.3},
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7884,
+            "free_mb": 308,
+            "total_gb": 8.0,
+            "used_gb": 7.7,
+            "free_gb": 0.3,
+        },
     )
 
     state = engine.status()
@@ -268,7 +294,15 @@ def test_a_running_engine_is_named_with_its_memory(tmp_path, monkeypatch) -> Non
     monkeypatch.setattr(
         engine,
         "vram",
-        lambda: {"measured": True, "total_mb": 8192, "used_mb": 7884, "free_mb": 308, "total_gb": 8.0, "used_gb": 7.7, "free_gb": 0.3},
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7884,
+            "free_mb": 308,
+            "total_gb": 8.0,
+            "used_gb": 7.7,
+            "free_gb": 0.3,
+        },
     )
 
     state = engine.status()
@@ -309,7 +343,11 @@ def test_the_status_route_answers_without_a_running_engine(tmp_path, monkeypatch
     monkeypatch.setattr(
         engine,
         "status",
-        lambda url=None: {"llama": {"running": False}, "vram": {"measured": False}, "sentence": "aucun"},
+        lambda url=None: {
+            "llama": {"running": False},
+            "vram": {"measured": False},
+            "sentence": "aucun",
+        },
     )
 
     response = call(app, "GET", "/api/engine/status")

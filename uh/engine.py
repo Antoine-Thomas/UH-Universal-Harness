@@ -174,7 +174,9 @@ def _alive(pid: int) -> bool:
     if _nt():
         import ctypes
 
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED
+        handle = ctypes.windll.kernel32.OpenProcess(
+            0x1000, False, int(pid)
+        )  # PROCESS_QUERY_LIMITED
         if not handle:
             return False
         try:
@@ -342,7 +344,11 @@ def vram() -> Dict[str, Any]:
     if not shutil.which("nvidia-smi"):
         return {"measured": False, "reason": "nvidia-smi absent : VRAM non mesurable"}
     text = _run(
-        ["nvidia-smi", "--query-gpu=memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"]
+        [
+            "nvidia-smi",
+            "--query-gpu=memory.total,memory.used,memory.free",
+            "--format=csv,noheader,nounits",
+        ]
     )
     first = text.splitlines()[0] if text else ""
     parts = [part.strip() for part in first.split(",")]
@@ -371,8 +377,12 @@ def _ghost(memory: Dict[str, Any]) -> bool:
 
 
 def _sentence(
-    running: bool, managed: bool, binary: Optional[Path], model: Optional[Path],
-    memory: Dict[str, Any], ghost: bool,
+    running: bool,
+    managed: bool,
+    binary: Optional[Path],
+    model: Optional[Path],
+    memory: Dict[str, Any],
+    ghost: bool,
 ) -> str:
     if running:
         used = f" · ~{memory.get('used_gb')} Go de VRAM utilisés" if memory.get("measured") else ""
@@ -489,7 +499,9 @@ def start(
                 creationflags=_no_window(),
             )
     except OSError as exc:
-        raise EngineError(f"llama-server n'a pas pu démarrer : {exc}", status=503, reason="spawn_failed") from exc
+        raise EngineError(
+            f"llama-server n'a pas pu démarrer : {exc}", status=503, reason="spawn_failed"
+        ) from exc
 
     child = _CHILD
     _record_pid(int(child.pid), str(binary), base)
