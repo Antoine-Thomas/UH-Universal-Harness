@@ -2882,6 +2882,10 @@ async function sendMessage(text, options = {}) {
           guardedStep("mode_refused", () => {
             modeRefusalCard(data);
           });
+        } else if (event === "tools_withheld") {
+          guardedStep("tools_withheld", () => {
+            withheldCard(data);
+          });
         } else if (event === "notice") {
           guardedStep("notice", () => {
             appendMessage("system", String(data.message || ""));
@@ -4809,6 +4813,50 @@ function modeRefusalCard(data) {
     }
   });
   card.appendChild(button);
+  $("messages").appendChild(card);
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+// Un outil retiré sans un mot est un bug d'interface : le modèle répond à côté
+// (« récupérez de la VRAM ») et l'utilisateur ne sait pas ce qui manque. Deux
+// causes, deux phrases : la lecture seule se règle en changeant de mode, une
+// demande de dessin sans moteur d'image non (le mode n'y change rien).
+function withheldCard(data) {
+  const tools = (data.tools || []).map((name) => `\`${name}\``).join(", ") || "des outils";
+  const mode = String(data.mode || "chat");
+  const causes = Array.isArray(data.causes) ? data.causes : [];
+  const readable = causes.includes("mode");
+  const card = el("div", "mode-card-inline");
+  const text = readable
+    ? `UH a retiré ${tools} de ce tour : le mode « ${mode} » est en lecture seule. ` +
+      "Pour dessiner ou exécuter du code, passez en mode dev (Atelier)."
+    : `UH a retiré ${tools} de ce tour : la demande est une fabrication d'image et aucun ` +
+      "moteur d'image n'est installé. Ce n'est pas une question de mode — une recherche de " +
+      "photo ou un graphique, eux, fonctionnent.";
+  card.appendChild(el("div", "mode-card-text", text));
+  if (readable) {
+    const button = artifactButton(
+      "keep",
+      "Passer en mode dev",
+      "passer en mode Atelier et relancer ce tour",
+      null,
+      "safe",
+    );
+    button.classList.add("mode-allow");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await applyMode("dev");
+        card.remove();
+        const again = state.lastUserText;
+        if (again) await sendMessage(again);
+      } catch (error) {
+        button.disabled = false;
+        card.appendChild(el("div", "tool-artifact-note", `refusé : ${error.message}`));
+      }
+    });
+    card.appendChild(button);
+  }
   $("messages").appendChild(card);
   $("messages").scrollTop = $("messages").scrollHeight;
 }
