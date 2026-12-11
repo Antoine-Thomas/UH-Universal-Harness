@@ -11,9 +11,14 @@ place.
 from __future__ import annotations
 
 from typing import Optional
+from urllib.parse import urlsplit
 
 from . import Provider, ProviderError
 from .omnirouter import OmniRouterProvider
+
+#: Plancher de lecture pour un fournisseur qui tourne sur cette machine.
+LOCAL_TIMEOUT = 300.0
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class OpenAICompatProvider(OmniRouterProvider):
@@ -41,4 +46,9 @@ class OpenAICompatProvider(OmniRouterProvider):
         self.model = model or ""
         self.api_key = api_key or ""
         self.label = label or self.name
-        self.timeout = timeout
+        # Un 35B en Q4 met 20-30 s à charger son premier token (mesuré), et un
+        # disque froid fait pire. 120 s suffit pour un cloud, pas pour un moteur
+        # local : sur loopback, le plancher monte sans raccourcir un réglage
+        # explicite plus large.
+        host = (urlsplit(self.base_url).hostname or "").lower()
+        self.timeout = max(timeout, LOCAL_TIMEOUT) if host in _LOCAL_HOSTS else timeout

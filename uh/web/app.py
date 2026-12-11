@@ -2589,6 +2589,10 @@ def create_app(
                     extra_system=skill_block,
                     params=chat_params,
                     mode=mode,
+                    # Une conversation qui a commencé sur un modèle local reste
+                    # locale : la bascule vers un fournisseur cloud est un accord
+                    # explicite (UH_ALLOW_REMOTE_FALLBACK), jamais un effet de bord.
+                    allow_remote_fallback=bool(app.state.cfg.get("allow_remote_fallback")),
                 )
                 session_obj.events = emit
                 app.state.active[session["id"]] = session_obj

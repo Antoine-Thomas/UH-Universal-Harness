@@ -8,12 +8,14 @@ a bad key. Providers are scripted, nothing leaves the machine.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from test_web import AUTH, client, make_app, run
 
-from uh.providers import ProviderError
+from uh.providers import ProviderError, is_local_provider
+from uh.providers.openai_compat import LOCAL_TIMEOUT, OpenAICompatProvider
 from uh.web.sse import parse_frames
 
 
@@ -105,3 +107,63 @@ def test_without_a_chain_the_behaviour_is_unchanged(
     assert app.state.fallback_chain == []
     _frames, messages = turn(app)
     assert messages[-1]["content"] == "seul"
+
+
+# --------------------------------------------------------------------------- #
+# local -> cloud: une décision de confidentialité, pas une reprise technique
+# --------------------------------------------------------------------------- #
+def test_a_local_failure_does_not_reach_the_cloud_without_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = Link(error=ProviderError("moteur muet", kind="transport"))
+    cloud = Link(answer="jamais")
+    app = make_app(tmp_path, monkeypatch, provider=local)
+    app.state.kind = "ollama"
+    app.state.fallback_chain = [("ollama", local), ("deepseek", cloud)]
+
+    frames, _messages = turn(app)
+
+    assert cloud.calls == 0, "aucune conversation ne sort de la machine sans accord"
+    said = json.dumps([data for _name, data in frames], ensure_ascii=False)
+    assert "n'a pas été tentée" in said
+    assert "UH_ALLOW_REMOTE_FALLBACK" in said
+
+
+def test_with_the_explicit_flag_the_cloud_answers_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UH_ALLOW_REMOTE_FALLBACK", "1")
+    local = Link(error=ProviderError("moteur muet", kind="transport"))
+    cloud = Link(answer="réponse du cloud")
+    app = make_app(tmp_path, monkeypatch, provider=local)
+    app.state.kind = "ollama"
+    app.state.fallback_chain = [("ollama", local), ("deepseek", cloud)]
+
+    frames, messages = turn(app)
+
+    assert cloud.calls == 1
+    assert messages[-1]["content"] == "réponse du cloud"
+    notices = [data for name, data in frames if name == "notice"]
+    assert any("Bascule" in str(item) for item in notices), frames
+
+
+def test_a_local_provider_is_recognised_by_kind_or_by_loopback() -> None:
+    class Entry:
+        base_url = "http://127.0.0.1:8000/v1"
+
+    class Remote:
+        base_url = "https://api.deepseek.com"
+
+    assert is_local_provider("ollama") is True
+    assert is_local_provider("qwen4", Entry()) is True
+    assert is_local_provider("deepseek", Remote()) is False
+
+
+def test_a_local_openai_provider_gets_a_first_token_budget_for_a_cold_model() -> None:
+    local = OpenAICompatProvider(model="qwen4", base_url="http://127.0.0.1:8000/v1")
+    remote = OpenAICompatProvider(model="m", base_url="https://api.openai.com/v1")
+
+    assert local.timeout >= 300.0, "un 35B met 20-30 s à charger, 120 s ne suffit pas"
+    assert local.timeout == LOCAL_TIMEOUT
+    assert remote.timeout < LOCAL_TIMEOUT
+

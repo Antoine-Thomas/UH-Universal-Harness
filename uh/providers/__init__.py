@@ -25,6 +25,33 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Callable, Dict, Iterator, List, Optional, TypeVar
+from urllib.parse import urlsplit
+
+#: Un fournisseur local ne coûte ni réseau ni confidentialité. La distinction
+#: n'est pas cosmétique : c'est elle qui décide si une bascule peut quitter la
+#: machine sans demander, ou non.
+LOCAL_KINDS = frozenset({"ollama", "llamacpp", "llama.cpp", "lmstudio", "vllm", "local"})
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "0.0.0.0"})
+
+
+def is_local_provider(kind: str, provider: Optional[object] = None) -> bool:
+    """Vrai quand ce fournisseur tourne sur cette machine.
+
+    Le type déclaré d'abord, puis ``base_url`` : un fournisseur « openai-compat »
+    configuré sur ``127.0.0.1:8000`` est plus local qu'un « ollama » pointé vers
+    un serveur distant, et c'est la réponse qui compte au moment de basculer.
+    """
+    key = (kind or "").strip().lower()
+    if key in LOCAL_KINDS:
+        return True
+    base = str(getattr(provider, "base_url", "") or "")
+    if not base:
+        return False
+    try:
+        host = (urlsplit(base).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in _LOCAL_HOSTS
 
 
 class ProviderError(RuntimeError):
