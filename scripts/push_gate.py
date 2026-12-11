@@ -84,6 +84,14 @@ def _tool(name: str) -> list[str]:
     return [sys.executable, "-m", name]
 
 
+#: mypy juge `sys.platform` d'après la machine qui l'exécute. Un `ctypes.windll`
+#: (Windows seulement dans typeshed) était donc vert ici et rouge sur le job
+#: `ruff + mypy` d'un runner Linux — mesuré le 11/12, PR #148. La vérification est
+#: rejouée pour l'autre plateforme : ce qui n'existe que chez l'une doit être lu
+#: sans nommer l'attribut, sinon le gate dit « vert » sur un arbre que la CI
+#: refuse.
+_OTHER_PLATFORM = "linux" if sys.platform == "win32" else "win32"
+
 #: The lint job of the CI runs three things, and this must run at least the same
 #: three: `ruff check uh tests scripts`, `ruff format --check .`, then `mypy`.
 #:
@@ -95,6 +103,7 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ("ruff", _tool("ruff") + ["check", "uh", "tests", "scripts"]),
     ("ruff format", _tool("ruff") + ["format", "--check", "."]),
     ("mypy", _tool("mypy")),
+    ("mypy (autre plateforme)", _tool("mypy") + ["--platform", _OTHER_PLATFORM]),
     ("pytest", _tool("pytest") + ["-q"]),
 ]
 
