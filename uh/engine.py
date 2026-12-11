@@ -27,6 +27,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -34,6 +35,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import config as uh_config
 from .config import uh_home
 
 #: Port par défaut de ``llama-server``, et celui d'Ollama.
@@ -127,22 +129,43 @@ def _clean_path(raw: str) -> Optional[Path]:
     return path if path.is_file() else None
 
 
-def find_binary() -> Optional[Path]:
-    """``UH_LLAMA_BINARY``, puis ``llama-server`` dans le ``PATH``.
+def _configured_path(key: str) -> Optional[Path]:
+    """Le chemin enregistré par l'interface (couche ``[user]``), ou ``None``.
 
-    Une variable posée mais qui ne pointe vers rien vaut « pas installé » : c'est
-    ce qui permet de tester le cas sans désinstaller quoi que ce soit.
+    Une configuration illisible vaut « pas choisi » : l'état doit rester lisible
+    même quand ``config.toml`` est cassé, et un bouton grisé vaut mieux qu'une
+    exception dans la page Machine.
+    """
+    try:
+        raw = str(uh_config.load().get(key) or "")
+    except Exception:  # noqa: BLE001 - une config illisible n'est pas une panne du moteur
+        return None
+    return _clean_path(raw)
+
+
+def find_binary() -> Optional[Path]:
+    """``UH_LLAMA_BINARY``, puis le choix de l'interface, puis le ``PATH``.
+
+    L'environnement garde la priorité : un opérateur qui exporte une variable
+    pour un test ne doit pas être contredit par un chemin enregistré la veille.
+    Une variable posée mais qui ne pointe vers rien vaut « pas installé ».
     """
     override = (os.environ.get(BINARY_ENV) or "").strip()
     if override:
         return _clean_path(override)
+    chosen = _configured_path("llama_binary")
+    if chosen is not None:
+        return chosen
     found = shutil.which("llama-server")
     return Path(found) if found else None
 
 
 def find_model() -> Optional[Path]:
-    """Le ``.gguf`` à charger, ou ``None`` — jamais un modèle inventé."""
-    return _clean_path(os.environ.get(MODEL_ENV) or "")
+    """Le ``.gguf`` à charger : ``UH_LLAMA_MODEL``, puis le choix de l'interface."""
+    override = (os.environ.get(MODEL_ENV) or "").strip()
+    if override:
+        return _clean_path(override)
+    return _configured_path("llama_model")
 
 
 # --------------------------------------------------------------------------- #
@@ -405,13 +428,20 @@ def _sentence(
         return GHOST_SENTENCE
     if binary is None and model is None:
         return (
-            "Aucun moteur local ne répond, et aucun n'est configuré : renseigne "
-            f"{BINARY_ENV} (llama-server) et {MODEL_ENV} (le .gguf) dans l'environnement d'UH."
+            "Aucun moteur local ne répond, et aucun n'est choisi : choisis le binaire "
+            "llama-server et le fichier .gguf dans cette page (ou renseigne "
+            f"{BINARY_ENV} et {MODEL_ENV} dans l'environnement d'UH)."
         )
     if binary is None:
-        return f"Aucun moteur local ne répond, et {BINARY_ENV} ne pointe vers aucun llama-server."
+        return (
+            "Aucun moteur local ne répond, et aucun binaire llama-server n'est choisi "
+            f"({BINARY_ENV} ne pointe vers rien)."
+        )
     if model is None:
-        return f"Aucun moteur local ne répond, et {MODEL_ENV} ne pointe vers aucun fichier .gguf."
+        return (
+            "Aucun moteur local ne répond, et aucun modèle .gguf n'est choisi "
+            f"({MODEL_ENV} ne pointe vers rien)."
+        )
     return "Aucun moteur local ne répond : UH peut démarrer le modèle configuré."
 
 
@@ -657,6 +687,118 @@ def free_vram(confirm: bool = False, *, client: Optional[httpx.Client] = None) -
     }
 
 
+# --------------------------------------------------------------------------- #
+# choisir le binaire et le modèle (U6b)
+# --------------------------------------------------------------------------- #
+#: Une seule fenêtre de choix à la fois : deux dialogues empilés sur le bureau
+#: sont impossibles à comprendre, et le second volerait le focus du premier.
+_BROWSING = threading.Lock()
+
+
+def _ask_path(kind: str) -> Optional[str]:
+    """Le dialogue système de Windows, macOS ou Linux (Tk), ou une erreur claire.
+
+    Un navigateur ne peut pas lire un chemin local : le dialogue s'ouvre donc
+    côté serveur, sur le bureau de la machine qui fait tourner ``uh web``. C'est
+    la seule façon de proposer un vrai « Parcourir » sans demander de taper
+    ``C:\\...\\modele.gguf`` à la main.
+    """
+    try:
+        import tkinter
+        from tkinter import filedialog
+    except Exception as exc:  # noqa: BLE001 - pas de Tk, pas d'écran, pas de dialogue
+        raise EngineError(
+            f"aucun dialogue système disponible ({type(exc).__name__}) : "
+            "écris le chemin à la main dans le champ",
+            status=409,
+            reason="no_dialog",
+        ) from exc
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+    except Exception:  # noqa: BLE001 - certains gestionnaires refusent, sans conséquence
+        pass
+    try:
+        if kind == "binary":
+            chosen = filedialog.askopenfilename(
+                title="Choisir llama-server",
+                filetypes=[("Exécutable", "*.exe"), ("Tous les fichiers", "*.*")],
+            )
+        else:
+            chosen = filedialog.askopenfilename(
+                title="Choisir le modèle (.gguf)",
+                filetypes=[("Modèle GGUF", "*.gguf"), ("Tous les fichiers", "*.*")],
+            )
+    finally:
+        root.destroy()
+    return chosen or None
+
+
+def browse(kind: str, *, picker: Optional[Callable[[str], Optional[str]]] = None) -> Dict[str, Any]:
+    """Ouvre le dialogue et rend le chemin choisi, sans rien enregistrer.
+
+    Choisir n'est pas adopter : l'écriture n'a lieu qu'au clic sur « Enregistrer »
+    (:func:`choose`), qui revalide le fichier. Un annulation rend
+    ``{"cancelled": true}``, pas une erreur.
+    """
+    if kind not in {"binary", "model"}:
+        raise EngineError("on ne choisit que le binaire ou le modèle", status=400)
+    if not _BROWSING.acquire(blocking=False):
+        raise EngineError(
+            "une fenêtre de choix est déjà ouverte sur le bureau",
+            status=409,
+            reason="already_open",
+        )
+    try:
+        chosen = (picker or _ask_path)(kind)
+    finally:
+        _BROWSING.release()
+    if not chosen:
+        return {"kind": kind, "cancelled": True}
+    return {"kind": kind, "cancelled": False, "path": str(chosen)}
+
+
+def choose(binary: str, model: str) -> Dict[str, Any]:
+    """Enregistre le binaire et le modèle choisis, après les avoir vérifiés.
+
+    Fail-closed : un chemin qui n'existe pas, un modèle qui n'est pas un
+    ``.gguf`` ou un moteur en cours d'exécution sont refusés **avant** toute
+    écriture. Un mauvais chemin enregistré ressemble ensuite à une panne du
+    moteur, et l'utilisateur n'a aucun moyen de le savoir.
+    """
+    if llama_answers():
+        raise EngineError(
+            "arrête le moteur avant de changer de binaire ou de modèle : "
+            "le fichier en cours d'exécution ne peut pas être remplacé à chaud",
+            status=409,
+            reason="engine_running",
+        )
+    bin_path = _clean_path(binary)
+    if bin_path is None:
+        raise EngineError(
+            f"le binaire « {(binary or '').strip()} » n'est pas un fichier existant",
+            status=400,
+            reason="bad_binary",
+        )
+    model_path = _clean_path(model)
+    if model_path is None:
+        raise EngineError(
+            f"le modèle « {(model or '').strip()} » n'est pas un fichier existant",
+            status=400,
+            reason="bad_model",
+        )
+    if model_path.suffix.lower() != ".gguf":
+        raise EngineError(
+            f"« {model_path.name} » n'est pas un .gguf : llama-server ne charge que ce format",
+            status=400,
+            reason="not_gguf",
+        )
+    uh_config.write_layer("user", "llama_binary", str(bin_path))
+    uh_config.write_layer("user", "llama_model", str(model_path))
+    return status()
+
+
 def stop_if_started() -> bool:
     """Quitter UH arrête le moteur qu'UH a lancé — jamais celui du voisin."""
     entry = record()
@@ -676,6 +818,8 @@ __all__ = [
     "EngineError",
     "BINARY_ENV",
     "MODEL_ENV",
+    "browse",
+    "choose",
     "free_vram",
     "find_binary",
     "find_model",

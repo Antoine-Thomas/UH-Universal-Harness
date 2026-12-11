@@ -10,6 +10,9 @@
 // seule porte vers `llama-server` et vers une VRAM récupérable. Chaque action
 // envoie `confirm: true` (le clic EST le consentement) et se termine par une
 // relecture de l'état : le bouton ne prétend jamais qu'une action a marché.
+// Depuis U6b, le binaire et le .gguf se choisissent ici même (`picker`) : le
+// bouton « Démarrer » n'est plus un cadenas qui renvoie à une variable
+// d'environnement.
 export function createEnginePanel({ apiResult }) {
   let busy = false;
 
@@ -80,8 +83,8 @@ export function createEnginePanel({ apiResult }) {
       );
       start.disabled = !llama.configured;
       if (!llama.configured) {
-        start.title =
-          "Renseigne UH_LLAMA_BINARY (llama-server) et UH_LLAMA_MODEL (le .gguf) dans l'environnement d'UH.";
+        // Plus de renvoi vers UH_LLAMA_BINARY : le choix se fait ici (U6b).
+        start.title = "Choisis d'abord le binaire et le modèle ci-dessous.";
       }
       actions.appendChild(start);
     }
@@ -91,7 +94,99 @@ export function createEnginePanel({ apiResult }) {
       ),
     );
     box.appendChild(actions);
+    if (llama.configured) {
+      box.appendChild(line(`Binaire : ${short(llama.binary)}`, "machine-entry-meta"));
+      box.appendChild(line(`Modèle : ${short(llama.model)}`, "machine-entry-meta"));
+    } else {
+      box.appendChild(picker(container, llama));
+    }
     return box;
+  }
+
+  // Dernier dossier + nom : un chemin complet de 90 caractères ne tient pas dans
+  // une ligne de cette colonne, et c'est le nom du .gguf qu'on veut lire.
+  function short(path) {
+    const text = String(path || "");
+    const parts = text.split(/[\\/]/);
+    return parts.length > 1 ? `…\\${parts.slice(-2).join("\\")}` : text;
+  }
+
+  function post(path, body, container, button) {
+    if (busy) return Promise.resolve(null);
+    busy = true;
+    if (button) button.disabled = true;
+    return apiResult(path, { method: "POST", body: JSON.stringify(body) })
+      .then((result) => {
+        if (!result.ok) {
+          const payload = result.body || {};
+          const detail = typeof payload.detail === "string" ? payload.detail : "action refusée";
+          const current = container.querySelector(".engine-section");
+          if (current) current.appendChild(line(detail, "machine-warning"));
+        }
+        return result;
+      })
+      .finally(() => {
+        busy = false;
+        if (button) button.disabled = false;
+      });
+  }
+
+  // --- choisir le binaire et le .gguf (U6b) --------------------------------- #
+  // Deux champs + un vrai « Parcourir » : le dialogue s'ouvre côté serveur, sur
+  // le bureau de la machine qui fait tourner `uh web` — un navigateur ne peut pas
+  // lire un chemin local. Choisir n'enregistre rien : c'est le clic sur
+  // « Enregistrer » qui écrit, après vérification du fichier.
+  function picker(container, llama) {
+    const form = document.createElement("div");
+    form.className = "engine-picker";
+    form.appendChild(
+      line(
+        "Choisis le binaire llama-server et le fichier .gguf : UH les enregistre, " +
+          "plus besoin de variables d'environnement.",
+        "machine-entry-meta",
+      ),
+    );
+    const inputs = {};
+    const rows = [
+      { key: "binary", label: "Binaire llama-server", value: llama.binary, hint: "llama-server.exe" },
+      { key: "model", label: "Modèle (.gguf)", value: llama.model, hint: "…qwen.gguf" },
+    ];
+    for (const row of rows) {
+      const field = document.createElement("label");
+      field.className = "engine-field";
+      field.appendChild(line(row.label, "machine-entry-meta"));
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = row.value || "";
+      input.placeholder = row.hint;
+      input.spellcheck = false;
+      inputs[row.key] = input;
+      const browse = action("Parcourir…", "ghost", async (event) => {
+        const button = event.currentTarget;
+        const result = await post("/api/engine/browse", { kind: row.key }, container, button);
+        if (result && result.ok && result.body && result.body.path) {
+          input.value = result.body.path;
+        }
+      });
+      const pair = document.createElement("div");
+      pair.className = "engine-field-row";
+      pair.appendChild(input);
+      pair.appendChild(browse);
+      field.appendChild(pair);
+      form.appendChild(field);
+    }
+    const save = action("Enregistrer", "primary", async (event) => {
+      const button = event.currentTarget;
+      const result = await post(
+        "/api/engine/configure",
+        { binary: inputs.binary.value.trim(), model: inputs.model.value.trim(), confirm: true },
+        container,
+        button,
+      );
+      if (result && result.ok) await render(container);
+    });
+    form.appendChild(save);
+    return form;
   }
 
   async function render(container) {
