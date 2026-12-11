@@ -2589,6 +2589,10 @@ def create_app(
                     extra_system=skill_block,
                     params=chat_params,
                     mode=mode,
+                    # Une conversation qui a commencé sur un modèle local reste
+                    # locale : la bascule vers un fournisseur cloud est un accord
+                    # explicite (UH_ALLOW_REMOTE_FALLBACK), jamais un effet de bord.
+                    allow_remote_fallback=bool(app.state.cfg.get("allow_remote_fallback")),
                 )
                 session_obj.events = emit
                 app.state.active[session["id"]] = session_obj
@@ -3147,6 +3151,59 @@ def create_app(
         from .. import ollama_spawn
 
         return ollama_spawn.status()
+
+    # -- moteur local (U6) -------------------------------------------------- #
+    # Trois gestes, trois routes : démarrer, arrêter, libérer la VRAM. Chacune
+    # demande un clic explicite (`confirm: true`) et un serveur en loopback :
+    # lancer ou tuer un processus est un effet de bord, jamais une lecture.
+    def _engine_loopback(what: str) -> None:
+        from ..providers_admin import is_loopback_bind
+
+        if not is_loopback_bind(str(getattr(app.state.settings, "host", ""))):
+            raise HTTPException(
+                status_code=403, detail=f"{what} n'est permis que si uh web écoute en loopback"
+            )
+
+    @app.get("/api/engine/status", dependencies=[Depends(require_token)])
+    async def engine_status() -> dict:
+        """Ce qui répond, qui l'a lancé, et ce que la carte en dit. Toujours 200."""
+        from .. import engine as uh_engine
+
+        return await asyncio.to_thread(uh_engine.status)
+
+    @app.post("/api/engine/start", dependencies=[Depends(require_token)])
+    async def engine_start(payload: Annotated[Optional[dict], Body()] = None) -> dict:
+        from .. import engine as uh_engine
+
+        _engine_loopback("démarrer le moteur local")
+        confirm = bool((payload or {}).get("confirm"))
+        try:
+            return await asyncio.to_thread(lambda: uh_engine.start(confirm))
+        except uh_engine.EngineError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+    @app.post("/api/engine/stop", dependencies=[Depends(require_token)])
+    async def engine_stop(payload: Annotated[Optional[dict], Body()] = None) -> dict:
+        from .. import engine as uh_engine
+
+        _engine_loopback("arrêter le moteur local")
+        if not (payload or {}).get("confirm"):
+            raise HTTPException(status_code=400, detail='envoie {"confirm": true} pour arrêter')
+        try:
+            return await asyncio.to_thread(uh_engine.stop)
+        except uh_engine.EngineError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+    @app.post("/api/engine/free-vram", dependencies=[Depends(require_token)])
+    async def engine_free_vram(payload: Annotated[Optional[dict], Body()] = None) -> dict:
+        from .. import engine as uh_engine
+
+        _engine_loopback("libérer la VRAM")
+        confirm = bool((payload or {}).get("confirm"))
+        try:
+            return await asyncio.to_thread(lambda: uh_engine.free_vram(confirm))
+        except uh_engine.EngineError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
     # -- decision ---------------------------------------------------------- #
     @app.get("/api/sessions/{session_id}/decision", dependencies=[Depends(require_token)])
@@ -4320,6 +4377,11 @@ def create_app(
                 detail="un tour est en cours : arrête-le (Stop) avant de quitter UH",
             )
         stopped = await asyncio.to_thread(uhb_spawn.stop_running)
+        # Le moteur local est un enfant de ce processus : « quitter » le tue
+        # aussi, sinon une VRAM de 8 Go reste occupée par une fenêtre fermée.
+        from .. import engine as uh_engine
+
+        engine_stopped = await asyncio.to_thread(uh_engine.stop_if_started)
 
         async def end_soon() -> None:
             # The response must reach the browser, then the process ends: uvicorn
@@ -4330,7 +4392,7 @@ def create_app(
             os._exit(0)
 
         asyncio.get_running_loop().create_task(end_soon())
-        return {"quitting": True, "uhb_stopped": stopped}
+        return {"quitting": True, "uhb_stopped": stopped, "engine_stopped": engine_stopped}
 
     @app.post("/api/system/alive", dependencies=[Depends(require_token)])
     async def system_alive(payload: Annotated[Optional[dict], Body()] = None) -> dict:

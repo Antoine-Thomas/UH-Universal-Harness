@@ -133,6 +133,10 @@ come back", which nothing else in the product could.
 | POST | `/api/dreams/{stamp}/fulfill?upload=<server>` | — | `{stamp, plan, applied: false, upload}` — writes a plan in `~/.uh/dreams/actions/` **and** in `outputs_dir`; with `upload`, also stores it through that cloud server's upload tool (`{ok, bucket, key}` or `{ok: false, error}`). Applying stays a human decision |
 | POST | `/api/dreams/daemon/{action}` | `start` \| `stop` | starts the idle daemon (only on an explicit click) or ends it after the current pass |
 | GET | `/api/system/ollama` | — | `{installed, running, models, boost: active\|available\|unavailable, reason, optional: true, url, savings: {local_passes, passes_logged, tokens_saved_estimate, basis}}` — always `200` |
+| GET | `/api/engine/status` | — | `{llama: {url, port, running, managed, pid, configured, binary, model, log}, ollama: {url, running}, vram: {measured, total_mb, used_mb, free_mb, total_gb, used_gb, free_gb} \| {measured: false, reason}, ghost, sentence}` — always `200`; `ghost` is true when no engine answers and the card still reports ≥ 2 GB used (WDDM cache) |
+| POST | `/api/engine/start` | `{confirm: true}` | spawns `llama-server` (from `UH_LLAMA_BINARY`, model from `UH_LLAMA_MODEL`) as a hidden child, redirecting its output to `$UH_HOME/engine.log`; `{state: started\|already_running, ...}`; `403` without `confirm`, `409` when a variable does not point to a file, `504` when the server never answers (what was started is stopped); loopback only |
+| POST | `/api/engine/stop` | `{confirm: true}` | terminates the recorded pid after checking its command line, or a `llama-server` holding port 8000; `{stopped, port_open, ...}`; `400` without `confirm`, `409` for a recycled pid or an unidentified server (nothing is killed); loopback only |
+| POST | `/api/engine/free-vram` | `{confirm: true}` | unloads Ollama models through `POST /api/generate {keep_alive: 0}` (never `taskkill` on the service) and stops a llama.cpp server UH can identify; `{unloaded, errors, before, after, ghost, sentence}`; `403` without `confirm`; loopback only |
 | GET | `/api/system/capabilities` | — | `{tier, ram_gb, cpu_cores, gpu, os, arch, recommended_model, recommended_budget, local_possible, sentence}` |
 | GET | `/api/telemetry` | — | `{generated_at, window_days, usage, system, dreams}` — `usage`: `{days: [{date, local, cloud, turns, estimated}], totals (same keys), outside_window, undated, turns_without_usage, cost: {value: null, reason}}`; `estimated` counts turns recorded before decisions carried an `at`, placed on their session's date; `system`: `{cpu_percent, cores, ram, vram, gpu, platform}` where each probe may be `null`; `dreams`: `{passes, lines, diagnostics}` read from `dreams/schedule.log` |
 | GET | `/api/backup` | — | `{backups: [{name, bytes, modified}], dir}` — newest first |
@@ -177,8 +181,8 @@ come back", which nothing else in the product could.
 | POST | `/api/providers/custom` | `{name, base_url, model?, key?}` | `{created: true, name, base_url, model}` · `400` · `403` |
 | POST | `/api/providers/{name}/clone` | `{name}` | `{cloned: true, name, base_url, model, keys: n, cloned_from}` · `400` bad or taken name · `404` unknown · `403` off loopback · the copied key is never in the answer |
 | POST | `/api/providers/{name}/test` | — | `{ok, status, error_kind}` · `404` |
-| GET | `/api/router/settings` | — | `{allow_remote, consent, consent_date, strategy, extra_providers, warning}` |
-| PUT | `/api/router/settings` | `{allow_remote, consent?, strategy?}` | the same object · `400` consent or strategy · `403` off loopback |
+| GET | `/api/router/settings` | — | `{allow_remote, allow_remote_fallback, consent, consent_date, strategy, extra_providers, warning}` |
+| PUT | `/api/router/settings` | `{allow_remote, allow_remote_fallback?, consent?, strategy?}` | the same object · `400` consent (for either remote switch) or strategy · `403` off loopback · omitting `allow_remote_fallback` leaves it unchanged |
 
 `403` on a write route comes from one of two rules. First, the server refuses to
 listen beyond loopback unless it was started with `uh web --allow-remote`: the

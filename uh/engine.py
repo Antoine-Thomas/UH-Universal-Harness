@@ -1,0 +1,691 @@
+"""Le moteur local : le démarrer, le surveiller, l'arrêter.
+
+Le produit ne demande plus d'ouvrir un PowerShell. Trois gestes, chacun un clic :
+
+* **démarrer** — ``llama-server`` est lancé en enfant du processus UH, sans
+  console (``CREATE_NO_WINDOW``), sa sortie redirigée vers ``$UH_HOME/engine.log``
+  et son pid enregistré, pour que le ``uh web`` suivant puisse l'arrêter ;
+* **arrêter** — le processus est terminé proprement (``terminate()`` puis
+  ``kill()`` après un délai), et seulement s'il est bien le nôtre : le pid
+  enregistré est vérifié sur sa ligne de commande, un pid recyclé ne coûte
+  jamais un programme sans rapport ; un serveur lancé à la main sur le port 8000
+  est arrêté seulement si son image est ``llama-server`` ;
+* **libérer la VRAM** — Ollama se décharge par son API (``keep_alive: 0``), jamais
+  par un ``taskkill /F`` qui répond « Accès refusé » sur un service Windows.
+
+Ce module ne devine rien : un port qui répond n'est pas forcément notre enfant,
+et la VRAM utilisée est lue sur la carte (``nvidia-smi``), pas déduite. Quand le
+processus est parti mais que la carte affiche encore la mémoire, c'est le cache
+WDDM de Windows : la phrase le dit, et un redémarrage est la seule sortie.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlsplit
+
+import httpx
+
+from .config import uh_home
+
+#: Port par défaut de ``llama-server``, et celui d'Ollama.
+LLAMA_PORT = 8000
+OLLAMA_PORT = 11434
+LLAMA_URL = f"http://127.0.0.1:{LLAMA_PORT}"
+OLLAMA_URL = f"http://127.0.0.1:{OLLAMA_PORT}"
+
+#: Le binaire et le modèle ne se devinent pas : deux variables, et le bouton
+#: s'active quand les deux pointent vers un fichier qui existe.
+BINARY_ENV = "UH_LLAMA_BINARY"
+MODEL_ENV = "UH_LLAMA_MODEL"
+ARGS_ENV = "UH_LLAMA_ARGS"
+URL_ENV = "UH_LLAMA_URL"
+
+#: Un service local qui met 2 s à répondre ne répond pas.
+PROBE_TIMEOUT = 1.5
+#: Un 35B en Q4 a besoin de charger 20 Go depuis le disque : mesuré 20-30 s pour
+#: le premier token, et davantage sur un disque froid.
+START_TIMEOUT = 120.0
+STOP_TIMEOUT = 20.0
+POLL_INTERVAL = 0.5
+
+#: En dessous, la VRAM occupée est celle du bureau : mesuré le 11/12 sur une
+#: 3070 Ti 8 Go, 1353 Mo utilisés sans aucun moteur lancé. Au-dessus, c'est un
+#: reste — et sans processus identifié, c'est le cache WDDM.
+GHOST_MIN_MB = 2048
+
+GHOST_SENTENCE = (
+    "Windows garde la VRAM en cache (WDDM) : le processus est parti, la carte "
+    "affiche encore la mémoire allouée. Un redémarrage du PC est nécessaire pour "
+    "la récupérer."
+)
+
+#: Le seul enfant que ce module possède. Un pid enregistré couvre le cas d'un
+#: autre ``uh web`` : le fichier est la mémoire partagée entre les deux.
+_CHILD: Optional[Any] = None
+
+
+class EngineError(RuntimeError):
+    """Une action refusée ou impossible, avec sa phrase et son code HTTP."""
+
+    def __init__(self, message: str, status: int = 409, reason: str = "") -> None:
+        super().__init__(message)
+        self.status = status
+        self.reason = reason
+
+
+# --------------------------------------------------------------------------- #
+# chemins et configuration
+# --------------------------------------------------------------------------- #
+def _nt() -> bool:
+    return os.name == "nt"
+
+
+def _no_window() -> int:
+    """``CREATE_NO_WINDOW`` là où il existe : l'enfant n'ouvre pas de console."""
+    return int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if _nt() else 0
+
+
+def log_path() -> Path:
+    """Le journal du moteur, à côté de celui d'UHB : un fichier, pas deux."""
+    return uh_home() / "engine.log"
+
+
+def pid_file() -> Path:
+    """Où le moteur lancé par UH est enregistré, pour l'arrêter depuis un autre ``uh web``."""
+    return uh_home() / "engine.pid"
+
+
+def llama_url() -> str:
+    return (os.environ.get(URL_ENV) or LLAMA_URL).rstrip("/")
+
+
+def ollama_url() -> str:
+    return (os.environ.get("UH_OLLAMA_URL") or OLLAMA_URL).rstrip("/")
+
+
+def _port(url: str, fallback: int) -> int:
+    try:
+        return int(urlsplit(url).port or fallback)
+    except ValueError:
+        return fallback
+
+
+def _clean_path(raw: str) -> Optional[Path]:
+    value = (raw or "").strip().strip('"')
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    return path if path.is_file() else None
+
+
+def find_binary() -> Optional[Path]:
+    """``UH_LLAMA_BINARY``, puis ``llama-server`` dans le ``PATH``.
+
+    Une variable posée mais qui ne pointe vers rien vaut « pas installé » : c'est
+    ce qui permet de tester le cas sans désinstaller quoi que ce soit.
+    """
+    override = (os.environ.get(BINARY_ENV) or "").strip()
+    if override:
+        return _clean_path(override)
+    found = shutil.which("llama-server")
+    return Path(found) if found else None
+
+
+def find_model() -> Optional[Path]:
+    """Le ``.gguf`` à charger, ou ``None`` — jamais un modèle inventé."""
+    return _clean_path(os.environ.get(MODEL_ENV) or "")
+
+
+# --------------------------------------------------------------------------- #
+# sondes
+# --------------------------------------------------------------------------- #
+def _answers(url: str, path: str, timeout: float = PROBE_TIMEOUT) -> bool:
+    try:
+        with httpx.Client(timeout=timeout) as http:
+            return http.get(f"{url}{path}").status_code == 200
+    except Exception:  # noqa: BLE001 - une connexion refusée est un « non »
+        return False
+
+
+def llama_answers(url: Optional[str] = None) -> bool:
+    """Vrai quand le serveur répond : ``/health`` (llama.cpp) ou ``/v1/models``."""
+    base = (url or llama_url()).rstrip("/")
+    return _answers(base, "/health") or _answers(base, "/v1/models")
+
+
+def ollama_answers(url: Optional[str] = None) -> bool:
+    return _answers((url or ollama_url()).rstrip("/"), "/api/tags")
+
+
+# --------------------------------------------------------------------------- #
+# processus
+# --------------------------------------------------------------------------- #
+def _kernel32() -> Any:
+    """``kernel32`` sous Windows, None ailleurs.
+
+    ``ctypes.windll`` n'est défini que sous Windows, et ``typeshed`` le sait :
+    l'écrire en dur fait échouer ``mypy`` sur un runner Linux (mesuré sur la CI
+    le 11/12) alors que la branche n'est jamais exécutée là-bas. On le lit donc
+    sans nommer l'attribut, et ``None`` veut dire « pas de noyau Windows ici ».
+    """
+    windll = getattr(ctypes, "windll", None)
+    return getattr(windll, "kernel32", None)
+
+
+def _alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if _nt():
+        kernel32 = _kernel32()
+        if kernel32 is None:  # pragma: no cover - Windows sans windll
+            return False
+
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return int(code.value) == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
+
+
+def _command_line(pid: int) -> str:
+    """La ligne de commande de ``pid``, ou "" quand elle ne se lit pas.
+
+    Même sonde que ``uhb_spawn`` : un pid recyclé doit être reconnu avant tout
+    ``kill``. Une sonde qui échoue renvoie "" — donc « inconnu », jamais « à tuer ».
+    """
+    if _nt():
+        try:
+            out = subprocess.run(  # noqa: S603,S607 - argv fixe, pas de shell
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+            return (out.stdout or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
+    try:
+        return (
+            Path(f"/proc/{int(pid)}/cmdline")
+            .read_bytes()
+            .decode("utf-8", "replace")
+            .replace("\0", " ")
+            .strip()
+        )
+    except OSError:
+        return ""
+
+
+def _pid_on_port(port: int) -> Optional[int]:
+    """Le pid qui écoute sur ``port`` en loopback, d'après ``netstat``."""
+    try:
+        out = subprocess.run(  # noqa: S603,S607 - argv fixe, pas de shell
+            ["netstat", "-ano", "-p", "TCP"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    suffix = f":{port}"
+    for line in (out.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[-2].upper() != "LISTENING":
+            continue
+        if not parts[1].endswith(suffix):
+            continue
+        if parts[1].split(":")[0] in ("0.0.0.0", "[::]", "::"):
+            continue  # exposé au réseau : ce n'est pas le moteur local d'UH
+        if parts[-1].isdigit():
+            return int(parts[-1])
+    return None
+
+
+def record() -> Optional[Dict[str, Any]]:
+    """Le moteur enregistré par un ``uh web`` (le précédent, ou celui-ci)."""
+    path = pid_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        pid = int(data.get("pid") or 0)
+    except (TypeError, ValueError):
+        return None
+    return data if pid > 0 else None
+
+
+def _record_pid(pid: int, binary: str, url: str) -> None:
+    try:
+        path = pid_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {"pid": int(pid), "binary": binary, "url": url, "at": time.time()},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError:  # un $UH_HOME en lecture seule ne doit pas annuler un démarrage
+        pass
+
+
+def _kill(pid: int, timeout: float = STOP_TIMEOUT) -> bool:
+    """Terminer ``pid`` et son arbre. Jamais d'exception, jamais de ``shell``."""
+    try:
+        if _nt():
+            subprocess.run(  # noqa: S603,S607 - argv fixe, pas de shell
+                ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                capture_output=True,
+                timeout=timeout,
+            )
+        else:
+            os.kill(int(pid), 15)  # SIGTERM
+    except Exception:  # noqa: BLE001 - le retour est un constat, pas une promesse
+        return False
+    return True
+
+
+def _stop_child(child: Any, timeout: float = STOP_TIMEOUT) -> None:
+    """``terminate()`` puis ``kill()`` : la sortie propre d'abord."""
+    poll = getattr(child, "poll", None)
+    if callable(poll) and poll() is not None:
+        return
+    try:
+        child.terminate()
+        child.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            child.kill()
+            child.wait(timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError):  # pragma: no cover - enfant increvable
+            pass
+    except OSError:  # pragma: no cover - déjà parti
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# VRAM
+# --------------------------------------------------------------------------- #
+def _run(argv: List[str], timeout: float = 5.0) -> str:
+    try:
+        out = subprocess.run(  # noqa: S603,S607 - argv fixe, pas de shell
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return (out.stdout or "").strip()
+
+
+def vram() -> Dict[str, Any]:
+    """Mémoire de la première carte, en Mo. ``measured: False`` quand elle ne se lit pas."""
+    if not shutil.which("nvidia-smi"):
+        return {"measured": False, "reason": "nvidia-smi absent : VRAM non mesurable"}
+    text = _run(
+        [
+            "nvidia-smi",
+            "--query-gpu=memory.total,memory.used,memory.free",
+            "--format=csv,noheader,nounits",
+        ]
+    )
+    first = text.splitlines()[0] if text else ""
+    parts = [part.strip() for part in first.split(",")]
+    if len(parts) < 3:
+        return {"measured": False, "reason": "nvidia-smi n'a pas répondu"}
+    try:
+        total, used, free = (int(float(part)) for part in parts[:3])
+    except ValueError:
+        return {"measured": False, "reason": "réponse nvidia-smi illisible"}
+    return {
+        "measured": True,
+        "total_mb": total,
+        "used_mb": used,
+        "free_mb": free,
+        "total_gb": round(total / 1024, 1),
+        "used_gb": round(used / 1024, 1),
+        "free_gb": round(free / 1024, 1),
+    }
+
+
+def _ghost(memory: Dict[str, Any]) -> bool:
+    """De la VRAM occupée alors qu'aucun moteur ne répond : le cache WDDM."""
+    if not memory.get("measured"):
+        return False
+    return int(memory.get("used_mb") or 0) >= GHOST_MIN_MB
+
+
+def _sentence(
+    running: bool,
+    managed: bool,
+    binary: Optional[Path],
+    model: Optional[Path],
+    memory: Dict[str, Any],
+    ghost: bool,
+) -> str:
+    if running:
+        used = f" · ~{memory.get('used_gb')} Go de VRAM utilisés" if memory.get("measured") else ""
+        how = "lancé par UH" if managed else "lancé à la main"
+        return f"Moteur local actif sur le port {LLAMA_PORT}{used} ({how})."
+    if ghost:
+        return GHOST_SENTENCE
+    if binary is None and model is None:
+        return (
+            "Aucun moteur local ne répond, et aucun n'est configuré : renseigne "
+            f"{BINARY_ENV} (llama-server) et {MODEL_ENV} (le .gguf) dans l'environnement d'UH."
+        )
+    if binary is None:
+        return f"Aucun moteur local ne répond, et {BINARY_ENV} ne pointe vers aucun llama-server."
+    if model is None:
+        return f"Aucun moteur local ne répond, et {MODEL_ENV} ne pointe vers aucun fichier .gguf."
+    return "Aucun moteur local ne répond : UH peut démarrer le modèle configuré."
+
+
+def status(url: Optional[str] = None) -> Dict[str, Any]:
+    """Ce qui répond maintenant, qui l'a lancé, et ce que la carte en dit."""
+    base = (url or llama_url()).rstrip("/")
+    running = llama_answers(base)
+    entry = record()
+    pid = int(entry.get("pid") or 0) if entry else 0
+    managed = bool(pid and _alive(pid))
+    if running and not managed:
+        pid = _pid_on_port(_port(base, LLAMA_PORT)) or pid
+        managed = bool(pid and _alive(pid) and "llama-server" in _command_line(pid).lower())
+    binary = find_binary()
+    model = find_model()
+    ollama = ollama_answers()
+    memory = vram()
+    ghost = bool(not running and not ollama and _ghost(memory))
+    return {
+        "llama": {
+            "url": base,
+            "port": _port(base, LLAMA_PORT),
+            "running": running,
+            "managed": managed,
+            "pid": pid or None,
+            "configured": bool(binary and model),
+            "binary": str(binary) if binary else "",
+            "model": str(model) if model else "",
+            "log": str(log_path()),
+        },
+        "ollama": {"url": ollama_url(), "running": ollama},
+        "vram": memory,
+        "ghost": ghost,
+        "sentence": _sentence(running, managed, binary, model, memory, ghost),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# démarrage / arrêt / VRAM
+# --------------------------------------------------------------------------- #
+def start(
+    confirm: bool = False,
+    *,
+    popen: Optional[Callable[..., Any]] = None,
+    probe: Optional[Callable[[], bool]] = None,
+    timeout: float = START_TIMEOUT,
+) -> Dict[str, Any]:
+    """Lancer ``llama-server`` en enfant invisible. Refusé sans clic explicite."""
+    if confirm is not True:
+        raise EngineError(
+            "démarrer le moteur local demande un clic explicite", status=403, reason="no_consent"
+        )
+    base = llama_url()
+    check = probe or (lambda: llama_answers(base))
+    if check():
+        return {"state": "already_running", **status()}
+
+    binary = find_binary()
+    model = find_model()
+    if binary is None:
+        raise EngineError(
+            f"{BINARY_ENV} ne pointe vers aucun llama-server : rien n'a été lancé",
+            status=409,
+            reason="no_binary",
+        )
+    if model is None:
+        raise EngineError(
+            f"{MODEL_ENV} ne pointe vers aucun fichier .gguf : rien n'a été lancé",
+            status=409,
+            reason="no_model",
+        )
+
+    command = [
+        str(binary),
+        "-m",
+        str(model),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(_port(base, LLAMA_PORT)),
+    ]
+    command.extend(shlex.split(os.environ.get(ARGS_ENV) or ""))
+
+    global _CHILD
+    log = log_path()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    spawn = popen or subprocess.Popen
+    try:
+        with log.open("ab") as sink:
+            sink.write(f"\n[uh] starting {binary} -m {model}\n".encode("utf-8", "replace"))
+            sink.flush()
+            _CHILD = spawn(
+                command,
+                stdout=sink,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                cwd=str(model.parent),
+                creationflags=_no_window(),
+            )
+    except OSError as exc:
+        raise EngineError(
+            f"llama-server n'a pas pu démarrer : {exc}", status=503, reason="spawn_failed"
+        ) from exc
+
+    child = _CHILD
+    _record_pid(int(child.pid), str(binary), base)
+    deadline = time.monotonic() + max(1.0, timeout)
+    while time.monotonic() < deadline:
+        if check():
+            return {"state": "started", **status()}
+        poll = getattr(child, "poll", None)
+        if callable(poll) and poll() is not None:
+            break
+        time.sleep(POLL_INTERVAL)
+
+    # Il n'a pas répondu : on ne laisse pas traîner ce qu'on vient de lancer.
+    _stop_child(child)
+    raise EngineError(
+        f"llama-server n'a pas répondu sur {base} en {int(timeout)} s — journal : {log}",
+        status=504,
+        reason="start_timeout",
+    )
+
+
+def stop(*, timeout: float = STOP_TIMEOUT) -> Dict[str, Any]:
+    """Arrêter le moteur qu'UH a lancé, ou un ``llama-server`` qui tient le port."""
+    global _CHILD
+    stopped = False
+    if _CHILD is not None:
+        _stop_child(_CHILD, timeout)
+        stopped = True
+        _CHILD = None
+
+    entry = record()
+    if entry:
+        pid = int(entry.get("pid") or 0)
+        if _alive(pid):
+            command = _command_line(pid)
+            expected = Path(str(entry.get("binary") or "")).name.lower() or "llama-server"
+            if "llama-server" not in command.lower() and expected not in command.lower():
+                pid_file().unlink(missing_ok=True)
+                raise EngineError(
+                    "le pid enregistré appartient maintenant à un autre programme : "
+                    "rien n'a été tué",
+                    status=409,
+                    reason="foreign_pid",
+                )
+            stopped = _kill(pid, timeout) or stopped
+        pid_file().unlink(missing_ok=True)
+
+    if not stopped and llama_answers():
+        listening = _pid_on_port(_port(llama_url(), LLAMA_PORT))
+        if listening is None or "llama-server" not in _command_line(listening).lower():
+            raise EngineError(
+                "le serveur qui tient le port 8000 n'est pas un llama-server identifié : "
+                "UH n'arrête que ce qu'il a lancé",
+                status=409,
+                reason="foreign_server",
+            )
+        stopped = _kill(listening, timeout)
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and llama_answers():
+        time.sleep(POLL_INTERVAL)
+    return {"stopped": stopped, "port_open": llama_answers(), **status()}
+
+
+def free_vram(confirm: bool = False, *, client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+    """Rendre la VRAM : Ollama par son API, llama.cpp par son processus.
+
+    Ollama est un service Windows : ``taskkill /F`` y répond « Accès refusé » et
+    laisse le modèle chargé. La seule voie propre est ``/api/generate`` avec
+    ``keep_alive: 0``, qui décharge le modèle sans arrêter le service.
+    """
+    if confirm is not True:
+        raise EngineError(
+            "libérer la VRAM demande un clic explicite", status=403, reason="no_consent"
+        )
+    before = vram()
+    unloaded: List[str] = []
+    errors: List[str] = []
+    own = client is None
+    http = client or httpx.Client(timeout=10.0)
+    try:
+        loaded: List[Any] = []
+        if ollama_answers():
+            try:
+                payload = http.get(f"{ollama_url()}/api/ps").json()
+            except (httpx.HTTPError, ValueError):
+                payload = {}
+            if isinstance(payload, dict):
+                loaded = list(payload.get("models") or [])
+            for entry in loaded:
+                name = str((entry or {}).get("name") or "") if isinstance(entry, dict) else ""
+                if not name:
+                    continue
+                try:
+                    answer = http.post(
+                        f"{ollama_url()}/api/generate",
+                        json={"model": name, "keep_alive": 0},
+                    )
+                except httpx.HTTPError as exc:
+                    errors.append(f"{name} : {exc}")
+                    continue
+                if answer.status_code < 400:
+                    unloaded.append(name)
+                else:
+                    errors.append(f"{name} : HTTP {answer.status_code}")
+    finally:
+        if own:
+            http.close()
+
+    if llama_answers():
+        try:
+            stop()
+        except EngineError as exc:
+            errors.append(str(exc))
+
+    time.sleep(1.5)  # le pilote ne rend pas la mémoire dans la même milliseconde
+    after = vram()
+    ghost = bool(not llama_answers() and not ollama_answers() and _ghost(after))
+    if ghost:
+        sentence = GHOST_SENTENCE
+    elif unloaded:
+        sentence = (
+            f"{len(unloaded)} modèle(s) déchargé(s) d'Ollama : "
+            f"{after.get('free_gb', '?')} Go libres sur {after.get('total_gb', '?')} Go."
+        )
+    elif after.get("measured"):
+        sentence = (
+            f"Rien à décharger : {after.get('used_gb')} Go utilisés sur "
+            f"{after.get('total_gb')} Go, dont le bureau Windows."
+        )
+    else:
+        sentence = "VRAM non mesurable sur cette machine (nvidia-smi absent)."
+    return {
+        "unloaded": unloaded,
+        "errors": errors,
+        "before": before,
+        "after": after,
+        "ghost": ghost,
+        "sentence": sentence,
+    }
+
+
+def stop_if_started() -> bool:
+    """Quitter UH arrête le moteur qu'UH a lancé — jamais celui du voisin."""
+    entry = record()
+    if not entry:
+        return False
+    pid = int(entry.get("pid") or 0)
+    if not (_alive(pid) and "llama-server" in _command_line(pid).lower()):
+        pid_file().unlink(missing_ok=True)
+        return False
+    return _kill(pid)
+
+
+__all__ = [
+    "LLAMA_PORT",
+    "OLLAMA_PORT",
+    "GHOST_SENTENCE",
+    "EngineError",
+    "BINARY_ENV",
+    "MODEL_ENV",
+    "free_vram",
+    "find_binary",
+    "find_model",
+    "llama_answers",
+    "log_path",
+    "ollama_answers",
+    "pid_file",
+    "status",
+    "start",
+    "stop",
+    "stop_if_started",
+    "vram",
+]

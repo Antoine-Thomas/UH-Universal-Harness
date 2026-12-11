@@ -36,6 +36,9 @@ DEFAULTS: dict[str, Any] = {
     # Jalon 6a: the router never leaves the machine unless the user says so.
     "allow_remote": False,
     "remote_consent": "",
+    # Meme regle pour la chaine de repli: un tour commence sur un modele local
+    # ne bascule pas vers un fournisseur cloud sans cet accord explicite.
+    "allow_remote_fallback": False,
     "router_strategy": "priority",
     # comma-separated catalogue names the user accepts despite "partial" status
     "router_extra_providers": "",
@@ -56,6 +59,7 @@ KEY_TYPES: dict[str, type] = {
     "banner": bool,
     "allow_remote": bool,
     "remote_consent": str,
+    "allow_remote_fallback": bool,
     "router_strategy": str,
     "router_extra_providers": str,
     "cloudflare_account_id": str,
@@ -71,6 +75,7 @@ ENV_KEYS: dict[str, str] = {
     "stream": "UH_STREAM",
     "banner": "UH_BANNER",
     "allow_remote": "UH_ALLOW_REMOTE",
+    "allow_remote_fallback": "UH_ALLOW_REMOTE_FALLBACK",
     "router_strategy": "UH_ROUTER_STRATEGY",
     "router_extra_providers": "UH_ROUTER_EXTRA_PROVIDERS",
     "cloudflare_account_id": "UH_CLOUDFLARE_ACCOUNT_ID",

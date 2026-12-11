@@ -345,6 +345,10 @@ def settings() -> dict[str, Any]:
     cfg = uh_config.load()
     return {
         "allow_remote": bool(cfg.get("allow_remote")),
+        #: La bascule de la chaîne de repli, distincte de « fournisseurs distants
+        #: du routeur » : c'est elle qui décide si un tour local muet peut finir
+        #: sur un modèle cloud. Défaut False.
+        "allow_remote_fallback": bool(cfg.get("allow_remote_fallback")),
         "consent": has_consent(cfg),
         "consent_date": str(cfg.get("remote_consent") or ""),
         "strategy": str(cfg.get("router_strategy") or "priority"),
@@ -531,15 +535,30 @@ def read_secret(prompt: str = "API key (not echoed): ", env_var: str = "UH_PROVI
     return ""
 
 
-def update_settings(*, allow_remote: bool, consent: bool, strategy: str = "") -> dict[str, Any]:
+def update_settings(
+    *,
+    allow_remote: bool,
+    consent: bool,
+    strategy: str = "",
+    allow_remote_fallback: Optional[bool] = None,
+) -> dict[str, Any]:
     current = uh_config.load()
     if allow_remote and not has_consent(current) and not consent:
         raise AdminError("enabling remote providers requires consent: true in the same request")
+    if allow_remote_fallback and not has_consent(current) and not consent:
+        # Même règle que « fournisseurs distants » : faire sortir une conversation
+        # vers le cloud est une décision de confidentialité, jamais un défaut.
+        raise AdminError(
+            "activer la bascule cloud demande un consentement explicite "
+            "(consent: true dans la même requête)"
+        )
     wanted = (strategy or "").strip().lower()
     if wanted and wanted not in STRATEGIES:
         raise AdminError("strategy must be priority or round-robin")
 
     uh_config.write_layer("user", "allow_remote", bool(allow_remote))
+    if allow_remote_fallback is not None:
+        uh_config.write_layer("user", "allow_remote_fallback", bool(allow_remote_fallback))
     if consent:
         record_consent()
     if wanted:

@@ -43,7 +43,7 @@ from .agent import (
     run_turn,
 )
 from .context import ContextManager, default_budget, summarise_with
-from .providers import Provider, ProviderError
+from .providers import Provider, ProviderError, is_local_provider
 from .store import Store, StoreError, display_id
 
 TOOL_LINE_PREFIX = "· tool "
@@ -544,11 +544,16 @@ class ChatSession:
         params: Optional[dict] = None,
         role: Optional[dict] = None,
         mode: str = "",
+        allow_remote_fallback: bool = True,
     ) -> None:
         self.provider_factory = provider_factory
         self.provider_kind = provider_kind
         self.chain = chain
-        self.provider: Provider = chain[0][1] if len(chain) == 1 else _ChainProvider(chain)
+        self.provider: Provider = (
+            chain[0][1]
+            if len(chain) == 1
+            else _ChainProvider(chain, allow_remote=allow_remote_fallback)
+        )
         if isinstance(self.provider, _ChainProvider):
             # The fallback sentence belongs in the transcript: the browser has no
             # stderr, and an answer that changed voice without a word is a lie by
@@ -1558,9 +1563,14 @@ class _ChainProvider(Provider):
 
     name = "chain"
 
-    def __init__(self, chain: list[tuple[str, Provider]]) -> None:
+    def __init__(self, chain: list[tuple[str, Provider]], *, allow_remote: bool = True) -> None:
         super().__init__()
         self.chain = chain
+        #: Traverser la frontière local -> cloud est une décision de
+        #: confidentialité, pas une reprise technique : sans accord, la chaîne
+        #: s'arrête net et l'erreur dit pourquoi, au lieu d'envoyer le tour
+        #: ailleurs sans le dire.
+        self.allow_remote = allow_remote
         #: Set by the session. A fallback that only reaches stderr is invisible in
         #: the browser: the turn silently answers from another model, and the user
         #: has no way to know why the answer changed voice.
@@ -1632,11 +1642,24 @@ class _ChainProvider(Provider):
                 first = first or exc
                 errors.append(f"{kind}: {exc}")
                 if position + 1 < len(self.chain):
-                    following = self.chain[position + 1][0]
+                    following_kind, following = self.chain[position + 1]
+                    if (
+                        not self.allow_remote
+                        and is_local_provider(kind, provider)
+                        and not is_local_provider(following_kind, following)
+                    ):
+                        # La bascule demanderait de faire sortir la conversation :
+                        # on s'arrête ici, et la phrase nomme le réglage.
+                        raise ProviderError(
+                            f"{kind} n'a pas répondu ({exc.reason}) ; la bascule vers "
+                            f"{following_kind} est un fournisseur cloud et n'a pas été "
+                            "tentée. Pour l'autoriser : UH_ALLOW_REMOTE_FALLBACK=1",
+                            kind=exc.kind,
+                        ) from exc
                     self._trace(
-                        f"fallback: {kind} -> {following} (reason: {exc.reason})",
+                        f"fallback: {kind} -> {following_kind} (reason: {exc.reason})",
                         f"Bascule : {kind} n'a pas répondu ({exc.reason}), "
-                        f"nouvelle tentative avec {following}.",
+                        f"nouvelle tentative avec {following_kind}.",
                     )
                 continue
             # The turn's metrics come from whoever actually answered.
