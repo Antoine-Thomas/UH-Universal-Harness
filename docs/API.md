@@ -220,6 +220,7 @@ Frames follow the usual `event: <name>\ndata: <json>\n\n` shape.
 | `tool` | `{name, …}` | one tool call, before and after |
 | `approval` | `{id, server, tool, arguments, timeout}` | a remote MCP tool is waiting for a click; answer with `POST /api/mcp/approvals/{id}`. Nothing runs before the answer, and no answer by `timeout` is a refusal |
 | `message` | `{…}` | a whole assistant message when streaming is off |
+| `tools_withheld` | `{tools, causes, mode}` | this turn did not offer those tools; `causes` holds `mode` (read-only profile) and/or `image` (a drawing request with no image engine). Sent once per turn |
 | `error` | `{message}` | the turn failed; the message is already classified |
 | `done` | `{session}` | terminal event, always sent, even after an error or a stop |
 

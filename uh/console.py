@@ -524,6 +524,13 @@ def _model_sees_images(provider: str, model: str) -> bool:
 class ChatSession:
     """Everything one console conversation needs, with or without a store."""
 
+    #: Défaut au niveau de la CLASSE : plusieurs tests et le harnais de diagnostic
+    #: construisent une session par ``ChatSession.__new__`` en ne posant que ce
+    #: qu'ils utilisent. Un attribut que le tour lit doit exister même là — sans
+    #: ce défaut, ``_announce_withheld`` levait ``AttributeError`` sur trois tests
+    #: de câblage (mesuré le 11/12, CI de la PR #146).
+    _withheld_announced: bool = False
+
     def __init__(
         self,
         *,
@@ -574,6 +581,11 @@ class ChatSession:
         self.mode: str = str(mode or "")
         #: Tool names the mode withheld from this turn's offer (point 2).
         self.last_withheld: list[str] = []
+        #: Pourquoi ces outils manquent : « mode » (lecture seule) ou « image »
+        #: (demande de dessin sans moteur). L'interface en dépend : le premier cas
+        #: se règle en changeant de mode, le second non.
+        self._withheld_causes: list[str] = []
+        self._withheld_announced = False
         #: La phrase de G13 quand la demande est une fabrication d'image sans
         #: moteur disponible. Calculée UNE fois, avant la construction du
         #: catalogue : c'est la même décision qui retire les outils et qui parle,
@@ -739,9 +751,30 @@ class ChatSession:
         # Per-turn lists: the turn log reads them at the end, and a name withheld
         # last turn must not be reported again as if it had just been decided.
         self.last_withheld = []
+        self._withheld_causes = []
         self._creation_notice = None
         offered = self._mode_toolsets(self._selected_toolsets(base))
-        return self._without_image_creation(offered, base)
+        kept = self._without_image_creation(offered, base)
+        self._announce_withheld()
+        return kept
+
+    def _announce_withheld(self) -> None:
+        """Dire à l'interface ce que ce tour ne propose pas, et pourquoi.
+
+        Un outil retiré sans un mot est un bug d'interface : le modèle répond à
+        côté (« récupérez de la VRAM »), et l'utilisateur ne sait pas que la
+        capacité existe ailleurs. Un seul cadre par tour, jamais un par
+        itération : le tour offre ses outils plusieurs fois.
+        """
+        if getattr(self, "_withheld_announced", False) or not getattr(self, "last_withheld", None):
+            return
+        self._withheld_announced = True
+        self._emit(
+            "tools_withheld",
+            tools=sorted(set(self.last_withheld)),
+            causes=list(getattr(self, "_withheld_causes", []) or []),
+            mode=str(getattr(self, "mode", "") or ""),
+        )
 
     def _creation_refusal(self, base: list[dict]) -> Optional[str]:
         """La phrase de G13 pour ce tour, ou ``None`` — une seule décision.
@@ -786,6 +819,8 @@ class ChatSession:
         self.last_withheld = list(self.last_withheld) + [
             name for name in withheld if name not in self.last_withheld
         ]
+        if withheld:
+            self._withheld_causes.append("image")
         self.last_offered = uh_mode_gate.offered_names(kept)
         return kept
 
@@ -805,6 +840,8 @@ class ChatSession:
             return toolsets
         kept, withheld = uh_mode_gate.read_only_view(toolsets, mode)
         self.last_withheld = withheld
+        if withheld:
+            self._withheld_causes.append("mode")
         self.last_offered = uh_mode_gate.offered_names(kept)
         return kept
 
@@ -892,6 +929,9 @@ class ChatSession:
         started = time.perf_counter()
         route_before = self._route_snapshot()
         before = len(self.history)
+        # Un seul cadre d'outils retirés par TOUR, pas par passe : une relance
+        # (nudge) ré-offre les outils, elle ne redit pas ce qui manque.
+        self._withheld_announced = False
         # One sentence per turn, and only if the turn ends without text: cleared
         # here so a previous turn's notice can never be stored twice.
         self._end_notice = ""
