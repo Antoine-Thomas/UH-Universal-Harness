@@ -2549,6 +2549,10 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
 .machine-consent { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .badge.badge-warn { color: var(--error); border-color: var(--error); }
 .machine-progress { font-size: 12px; color: var(--accent); }
+.machine-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.machine-actions button { min-height: 32px; }
+.engine-section { display: flex; flex-direction: column; gap: 8px; }
+.engine-box { border-color: var(--accent); }
 
 /* P2-10 : qui décide du routage. Un filet à gauche distingue la phrase de
    politique des chiffres du tour ; l'état « avertissement » la met en évidence

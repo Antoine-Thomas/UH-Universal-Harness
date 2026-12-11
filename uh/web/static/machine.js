@@ -5,6 +5,114 @@
 // rien : il affiche ce que `/api/machine/scan` a répondu et n'envoie un
 // téléchargement que sur un clic (le corps porte `accept: true`).
 
+// --- moteur local (U6) ----------------------------------------------------- #
+// Le produit ne demande plus d'ouvrir un PowerShell : ces trois boutons sont la
+// seule porte vers `llama-server` et vers une VRAM récupérable. Chaque action
+// envoie `confirm: true` (le clic EST le consentement) et se termine par une
+// relecture de l'état : le bouton ne prétend jamais qu'une action a marché.
+export function createEnginePanel({ apiResult }) {
+  let busy = false;
+
+  function line(text, className) {
+    const node = document.createElement("div");
+    if (className) node.className = className;
+    node.textContent = text;
+    return node;
+  }
+
+  function action(label, className, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  async function call(path, container, button) {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    const previous = button.textContent;
+    button.textContent = "…";
+    try {
+      const result = await apiResult(path, {
+        method: "POST",
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (!result.ok) {
+        const body = result.body || {};
+        const detail = typeof body.detail === "string" ? body.detail : "action refusée";
+        const current = container.querySelector(".engine-section");
+        if (current) current.appendChild(line(detail, "machine-warning"));
+      }
+    } finally {
+      busy = false;
+      button.textContent = previous;
+      await render(container);
+    }
+  }
+
+  function block(data, container) {
+    const box = document.createElement("div");
+    box.className = "machine-entry engine-box";
+    const llama = data.llama || {};
+    const vram = data.vram || {};
+    box.appendChild(line("Moteur local", "machine-title"));
+    box.appendChild(line(data.sentence || "état inconnu", llama.running ? "machine-reason" : "machine-warning"));
+    if (vram.measured) {
+      box.appendChild(
+        line(
+          `VRAM : ${vram.used_gb} Go utilisés sur ${vram.total_gb} Go · ${vram.free_gb} Go libres`,
+          "machine-entry-meta",
+        ),
+      );
+    }
+    const actions = document.createElement("div");
+    actions.className = "machine-actions";
+    if (llama.running) {
+      actions.appendChild(
+        action("Arrêter", "ghost", (event) => call("/api/engine/stop", container, event.currentTarget)),
+      );
+    } else {
+      const start = action("Démarrer le moteur local", "primary", (event) =>
+        call("/api/engine/start", container, event.currentTarget),
+      );
+      start.disabled = !llama.configured;
+      if (!llama.configured) {
+        start.title =
+          "Renseigne UH_LLAMA_BINARY (llama-server) et UH_LLAMA_MODEL (le .gguf) dans l'environnement d'UH.";
+      }
+      actions.appendChild(start);
+    }
+    actions.appendChild(
+      action("Libérer la VRAM", "ghost", (event) =>
+        call("/api/engine/free-vram", container, event.currentTarget),
+      ),
+    );
+    box.appendChild(actions);
+    return box;
+  }
+
+  async function render(container) {
+    if (!container) return;
+    const previous = container.querySelector(".engine-section");
+    if (previous) previous.remove();
+    const section = document.createElement("div");
+    section.className = "engine-section";
+    container.appendChild(section);
+    const result = await apiResult("/api/engine/status");
+    if (!section.isConnected) return; // le panneau a été reconstruit entre-temps
+    if (!result.ok) {
+      section.appendChild(line("Moteur local : état indisponible.", "machine-warning"));
+      return;
+    }
+    section.appendChild(block(result.body || {}, container));
+  }
+
+  return { render };
+}
+
 export function createMachinePanel({ apiResult, $ }) {
   // --- Machine (G19) -------------------------------------------------------- #
   // Le profil et la recommandation viennent d'UHB par `/api/machine/scan` : cette
@@ -12,6 +120,9 @@ export function createMachinePanel({ apiResult, $ }) {
   // bouton de consentement, qui affiche la taille ; une alternative qui ne tient
   // pas en VRAM demande une case cochée à la main, jamais pré-cochée.
   let machineScan = null;
+  // Le moteur local ne dépend pas d'UHB : son bloc s'affiche même quand le scan
+  // échoue, parce que c'est justement le moment où l'utilisateur en a besoin.
+  const enginePanel = createEnginePanel({ apiResult });
 
   function machineGo(value) {
     return value === null || value === undefined ? "non mesuré" : `${value} Go`;
@@ -170,11 +281,13 @@ export function createMachinePanel({ apiResult, $ }) {
           "machine-warning",
         ),
       );
+      await enginePanel.render(host);
       host.setAttribute("aria-busy", "false");
       return;
     }
     machineScan = result.body;
     renderMachinePanel(result.body);
+    await enginePanel.render(host);
   }
 
   // -- suivi d'un téléchargement ----------------------------------------- #

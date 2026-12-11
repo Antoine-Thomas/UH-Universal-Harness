@@ -7,7 +7,7 @@ import { linkCards } from "./links.js";
 import { createAudio } from "./audio.js";
 import { createDecisionView } from "./decision.js";
 import { createTransport } from "./transport.js";
-import { createMachinePanel } from "./machine.js";
+import { createEnginePanel, createMachinePanel } from "./machine.js";
 
 const state = {
   sessionId: null,
@@ -3065,7 +3065,7 @@ async function quitUh() {
   // only gesture that actually stops UH, so it asks once and says what it does.
   const go = await confirmModal({
     title: "Quitter UH ?",
-    body: "Le serveur s'arrête et le second brain (UHB) aussi. La page ne répondra plus.",
+    body: "Le serveur s'arrête, le moteur local aussi. Le second brain (UHB) est arrêté proprement. La page ne répondra plus.",
     confirm: "Quitter",
   });
   if (!go) return;
@@ -5485,6 +5485,10 @@ function markGroupTabs(group) {
 // d'entrée que `showPanelTab` appelle. Le module reçoit ses deux dépendances et
 // n'a accès à rien d'autre.
 const machinePanel = createMachinePanel({ apiResult, $ });
+// Le même bloc « Moteur local » que dans « Cette machine » : une seule
+// implémentation, deux endroits où l'utilisateur le cherche (le guide local et
+// le panneau machine).
+const enginePanel = createEnginePanel({ apiResult });
 
 async function loadMachinePanel() {
   return machinePanel.loadMachinePanel();
@@ -8543,6 +8547,10 @@ async function loadLocalPanel() {
     }
   }
   box.appendChild(guide);
+  // Démarrer / arrêter le moteur, et libérer la VRAM : le même geste que dans
+  // « Cette machine », au moment où l'utilisateur cherche justement à faire
+  // tourner un modèle local.
+  await enginePanel.render(guide);
 
   // TGI: UH detects it, it never installs it.
   const tgi = el("section", "tool-cloud");
