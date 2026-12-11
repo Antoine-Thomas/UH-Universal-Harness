@@ -201,6 +201,31 @@ def openai_params(params: dict, model: str) -> dict:
     return clean
 
 
+#: Ce qu'un utilisateur (ou un preset) colle déjà dans ``base_url`` : ajouter le
+#: chemin complet par-dessus produisait ``/v1/v1/chat/completions``, donc un 404
+#: « File Not Found » que le produit présentait comme un fournisseur cassé.
+_OPENAI_SUFFIXES = ("/v1beta/openai", "/openai/v1", "/v1", "/openai")
+_CHAT_PATH = "/v1/chat/completions"
+
+
+def chat_url(base_url: str, chat_path: str = _CHAT_PATH) -> str:
+    """Coller le chemin du chat sur ``base_url`` sans doubler le préfixe.
+
+    Une seule convention, celle que le panneau et ``test_connection`` tenaient
+    déjà : ``base_url`` porte la racine du fournisseur (``…/v1`` chez OpenAI,
+    rien chez llama.cpp). Si elle porte déjà le suffixe, on n'ajoute que
+    ``/chat/completions`` ; sinon le chemin complet. DeepSeek (``/chat/completions``
+    sans ``/v1``) traverse la fonction inchangé.
+    """
+    base = (base_url or "").rstrip("/")
+    if chat_path.startswith("/v1/"):
+        rest = chat_path[len("/v1") :]
+        for suffix in _OPENAI_SUFFIXES:
+            if base.endswith(suffix):
+                return f"{base}{rest}"
+    return f"{base}{chat_path}"
+
+
 # --------------------------------------------------------------------------- #
 # provider
 # --------------------------------------------------------------------------- #
@@ -210,6 +235,10 @@ class OmniRouterProvider(Provider):
     # The OpenAI path appended to ``base_url``. Subclasses whose vendor does not
     # use the ``/v1`` prefix (DeepSeek) override it.
     chat_path = "/v1/chat/completions"
+
+    def request_url(self) -> str:
+        """L'URL réellement appelée : une seule règle pour les deux transports."""
+        return chat_url(self.base_url, self.chat_path)
 
     def __init__(
         self,
@@ -335,7 +364,7 @@ class OmniRouterProvider(Provider):
     def _chat_blocking(self, payload: dict) -> dict:
         try:
             response = httpx.post(
-                f"{self.base_url}{self.chat_path}",
+                self.request_url(),
                 json=payload,
                 headers=self._headers(),
                 timeout=self.timeout,
@@ -376,7 +405,7 @@ class OmniRouterProvider(Provider):
         try:
             with httpx.stream(
                 "POST",
-                f"{self.base_url}{self.chat_path}",
+                self.request_url(),
                 json=payload,
                 headers=self._headers(),
                 timeout=self.timeout,
