@@ -524,6 +524,13 @@ def _model_sees_images(provider: str, model: str) -> bool:
 class ChatSession:
     """Everything one console conversation needs, with or without a store."""
 
+    #: Défaut au niveau de la CLASSE : plusieurs tests et le harnais de diagnostic
+    #: construisent une session par ``ChatSession.__new__`` en ne posant que ce
+    #: qu'ils utilisent. Un attribut que le tour lit doit exister même là — sans
+    #: ce défaut, ``_announce_withheld`` levait ``AttributeError`` sur trois tests
+    #: de câblage (mesuré le 11/12, CI de la PR #146).
+    _withheld_announced: bool = False
+
     def __init__(
         self,
         *,
@@ -754,13 +761,13 @@ class ChatSession:
         capacité existe ailleurs. Un seul cadre par tour, jamais un par
         itération : le tour offre ses outils plusieurs fois.
         """
-        if self._withheld_announced or not self.last_withheld:
+        if getattr(self, "_withheld_announced", False) or not getattr(self, "last_withheld", None):
             return
         self._withheld_announced = True
         self._emit(
             "tools_withheld",
             tools=sorted(set(self.last_withheld)),
-            causes=list(self._withheld_causes),
+            causes=list(getattr(self, "_withheld_causes", []) or []),
             mode=str(getattr(self, "mode", "") or ""),
         )
 

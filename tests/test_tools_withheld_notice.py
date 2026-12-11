@@ -100,3 +100,23 @@ def test_the_frame_is_sent_once_per_turn_even_when_toolsets_are_offered_twice(
     session._intent_toolsets(history)  # une relance ré-offre les outils
 
     assert len(frames(events, "tools_withheld")) == 1
+
+
+def test_a_session_built_without_init_still_offers_its_tools() -> None:
+    """``ChatSession.__new__`` est l'entrée des tests et du harnais de diagnostic.
+
+    Ils ne posent que ce qu'ils utilisent : annoncer un retrait ne doit donc pas
+    dépendre d'un attribut que ``__init__`` aurait posé (mesuré le 11/12, CI de la
+    PR #146 : trois tests de câblage en ``AttributeError``).
+    """
+    toolset = FakeToolset()
+    session = console.ChatSession.__new__(console.ChatSession)
+    session.toolsets = {"code": toolset}
+    console_like: Any = type(
+        "Console", (), {"detail": lambda *a: None, "errout": lambda *a: None}
+    )()
+    session.console = console_like
+
+    offered = session._intent_toolsets([{"role": "user", "content": "fais un graphique"}])
+
+    assert offered["code"] is toolset
