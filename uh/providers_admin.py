@@ -567,9 +567,13 @@ def test_connection(
         headers["Authorization"] = f"Bearer {keys[0]}"
 
     try:
+        # La même jointure que le chat : un « Tester » qui appelle une autre URL
+        # que le tour ne prouve rien (et validait /v1/v1 en le doublant).
+        from .providers.omnirouter import chat_url
+
         with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
             response = client.post(
-                f"{base_url}/chat/completions",
+                chat_url(base_url),
                 json={
                     "model": model,
                     "messages": [{"role": "user", "content": "ping"}],
