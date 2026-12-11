@@ -16,6 +16,7 @@ from typing import Any, List
 
 import pytest
 
+from uh.providers import ProviderError
 from uh.providers.omnirouter import chat_url
 from uh.providers.openai_compat import OpenAICompatProvider
 from uh.providers_admin import PRESETS
@@ -38,7 +39,8 @@ def test_no_preset_ever_produces_two_version_segments() -> None:
 
 def test_a_trailing_slash_and_an_openai_proxy_path_are_handled() -> None:
     assert (
-        chat_url("https://api.groq.com/openai/v1") == "https://api.groq.com/openai/v1/chat/completions"
+        chat_url("https://api.groq.com/openai/v1")
+        == "https://api.groq.com/openai/v1/chat/completions"
     )
     assert (
         chat_url("https://generativelanguage.googleapis.com/v1beta/openai/")
@@ -58,6 +60,9 @@ def test_deepseek_path_without_v1_is_left_alone() -> None:
 class Recording:
     def __init__(self) -> None:
         self.paths: List[str] = []
+        #: Quand il est vrai, le serveur répond un flux SSE qui porte une erreur :
+        #: c'est la forme exacte du « Context size has been exceeded » observé.
+        self.error = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -69,11 +74,22 @@ class Recording:
                 length = int(self.headers.get("Content-Length") or 0)
                 if length:
                     self.rfile.read(length)
+                if outer.error:
+                    body = b'data: {"error": {"message": "Context size has been exceeded."}}\n\n'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 body = json.dumps(
                     {
                         "model": "qwen4",
                         "choices": [
-                            {"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+                            {
+                                "message": {"role": "assistant", "content": "ok"},
+                                "finish_reason": "stop",
+                            }
                         ],
                     }
                 ).encode()
@@ -120,3 +136,15 @@ def test_a_bare_llama_cpp_root_still_finds_the_openai_path(recorded: Recording) 
     provider.chat([{"role": "user", "content": "salut"}], [])
 
     assert recorded.paths == ["/v1/chat/completions"]
+
+
+def test_a_streamed_error_names_the_provider_that_sent_it(recorded: Recording) -> None:
+    """« OmniRouter error » pour un llama.cpp local : le lecteur cherche au mauvais endroit."""
+    recorded.error = True
+    provider = OpenAICompatProvider(model="qwen4", base_url=f"{recorded.base}/v1", label="qwen4")
+
+    with pytest.raises(ProviderError) as caught:
+        provider.chat([{"role": "user", "content": "salut"}], [], on_token=lambda token: None)
+
+    assert str(caught.value).startswith("qwen4 error:"), caught.value
+    assert "OmniRouter" not in str(caught.value)

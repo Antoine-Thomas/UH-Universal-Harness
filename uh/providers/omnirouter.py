@@ -436,7 +436,7 @@ class OmniRouterProvider(Provider):
                         detail = event["error"]
                         if isinstance(detail, dict):
                             detail = detail.get("message") or detail
-                        raise ProviderError(f"OmniRouter error: {detail}")
+                        raise ProviderError(f"{self.label} error: {detail}")
                     for choice in event.get("choices") or []:
                         if choice.get("finish_reason"):
                             stop_reason = str(choice["finish_reason"])
