@@ -3295,6 +3295,28 @@ function renderRouterSettings(settings) {
   allowLabel.appendChild(el("span", null, "Autoriser les fournisseurs distants (gratuits)"));
   box.appendChild(allowLabel);
 
+  // Seconde décision, distincte de la première : celle-ci envoie une conversation
+  // qui a commencé sur un modèle local vers un modèle distant quand le moteur ne
+  // répond pas. Défaut : jamais, et le serveur exige `consent: true`.
+  const fallbackLabel = el("label", "settings-toggle");
+  const fallback = document.createElement("input");
+  fallback.type = "checkbox";
+  fallback.checked = Boolean(settings.allow_remote_fallback);
+  fallbackLabel.appendChild(fallback);
+  fallbackLabel.appendChild(
+    el("span", null, "Autoriser la bascule vers le cloud si le moteur local ne répond pas"),
+  );
+  box.appendChild(fallbackLabel);
+
+  const fallbackWarning = el(
+    "p",
+    "settings-warning",
+    "Si le moteur local est muet, la conversation (vos messages et les extraits joints) " +
+      "sera envoyée à un fournisseur cloud configuré : elle quitte cette machine. " +
+      "Rien ne part tant que cette case n'est pas cochée.",
+  );
+  box.appendChild(fallbackWarning);
+
   const warning = el("p", "settings-warning", settings.warning || "");
   const consentLabel = el("label", "settings-consent");
   const consent = document.createElement("input");
@@ -3302,24 +3324,31 @@ function renderRouterSettings(settings) {
   consent.checked = Boolean(settings.consent);
   consentLabel.appendChild(consent);
   consentLabel.appendChild(el("span", null, "Je comprends et je consens"));
-  warning.hidden = !allow.checked;
-  consentLabel.hidden = !allow.checked;
   box.appendChild(warning);
   box.appendChild(consentLabel);
+
+  const syncWarnings = () => {
+    warning.hidden = !allow.checked;
+    fallbackWarning.hidden = !fallback.checked;
+    consentLabel.hidden = !(allow.checked || fallback.checked);
+  };
+  syncWarnings();
 
   const status = el("span", "test-result", "");
   const save = el("button", null, "Enregistrer");
   save.type = "button";
-  allow.addEventListener("change", () => {
-    warning.hidden = !allow.checked;
-    consentLabel.hidden = !allow.checked;
-  });
+  allow.addEventListener("change", syncWarnings);
+  fallback.addEventListener("change", syncWarnings);
   save.addEventListener("click", async () => {
     status.textContent = "enregistrement…";
     try {
       const updated = await api("/api/router/settings", {
         method: "PUT",
-        body: JSON.stringify({ allow_remote: allow.checked, consent: consent.checked }),
+        body: JSON.stringify({
+          allow_remote: allow.checked,
+          allow_remote_fallback: fallback.checked,
+          consent: consent.checked,
+        }),
       });
       status.textContent = "enregistré";
       status.className = "test-result ok";

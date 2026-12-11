@@ -83,6 +83,21 @@ def test_service_update_settings_requires_consent(home: Path) -> None:
     assert updated["consent_date"]
 
 
+def test_the_cloud_fallback_needs_its_own_consent(home: Path) -> None:
+    with pytest.raises(admin.AdminError) as failure:
+        admin.update_settings(allow_remote=False, consent=False, allow_remote_fallback=True)
+    assert "consentement" in str(failure.value)
+    assert admin.settings()["allow_remote_fallback"] is False
+
+    updated = admin.update_settings(allow_remote=False, consent=True, allow_remote_fallback=True)
+    assert updated["allow_remote_fallback"] is True
+
+    # Un client qui ne parle pas de la bascule ne la remet pas à False.
+    again = admin.update_settings(allow_remote=True, consent=True)
+    assert again["allow_remote_fallback"] is True
+    assert admin.settings()["allow_remote_fallback"] is True
+
+
 def test_service_probe_is_a_ping(home: Path) -> None:
     admin.save_provider("groq", "https://api.groq.com/openai/v1", "m", SECRET)
     import json

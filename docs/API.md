@@ -181,8 +181,8 @@ come back", which nothing else in the product could.
 | POST | `/api/providers/custom` | `{name, base_url, model?, key?}` | `{created: true, name, base_url, model}` · `400` · `403` |
 | POST | `/api/providers/{name}/clone` | `{name}` | `{cloned: true, name, base_url, model, keys: n, cloned_from}` · `400` bad or taken name · `404` unknown · `403` off loopback · the copied key is never in the answer |
 | POST | `/api/providers/{name}/test` | — | `{ok, status, error_kind}` · `404` |
-| GET | `/api/router/settings` | — | `{allow_remote, consent, consent_date, strategy, extra_providers, warning}` |
-| PUT | `/api/router/settings` | `{allow_remote, consent?, strategy?}` | the same object · `400` consent or strategy · `403` off loopback |
+| GET | `/api/router/settings` | — | `{allow_remote, allow_remote_fallback, consent, consent_date, strategy, extra_providers, warning}` |
+| PUT | `/api/router/settings` | `{allow_remote, allow_remote_fallback?, consent?, strategy?}` | the same object · `400` consent (for either remote switch) or strategy · `403` off loopback · omitting `allow_remote_fallback` leaves it unchanged |
 
 `403` on a write route comes from one of two rules. First, the server refuses to
 listen beyond loopback unless it was started with `uh web --allow-remote`: the

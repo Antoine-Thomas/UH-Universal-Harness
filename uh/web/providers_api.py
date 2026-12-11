@@ -176,6 +176,13 @@ def register_provider_routes(app: FastAPI, dependency: Callable[..., Any]) -> No
                 allow_remote=bool(body.get("allow_remote")),
                 consent=bool(body.get("consent")),
                 strategy=str(body.get("strategy") or ""),
+                # Absent = ne touche pas : un ancien client qui envoie seulement
+                # allow_remote ne doit pas remettre la bascule cloud à False.
+                allow_remote_fallback=(
+                    None
+                    if body.get("allow_remote_fallback") is None
+                    else bool(body.get("allow_remote_fallback"))
+                ),
             )
         except AdminError as exc:
             raise translate(exc) from exc
