@@ -65,9 +65,10 @@ POLL_INTERVAL = 0.5
 GHOST_MIN_MB = 2048
 
 GHOST_SENTENCE = (
-    "Windows garde la VRAM en cache (WDDM) : le processus est parti, la carte "
-    "affiche encore la mémoire allouée. Un redémarrage du PC est nécessaire pour "
-    "la récupérer."
+    "La carte affiche encore de la mémoire alors qu'aucun moteur local ne répond : "
+    "soit Windows garde la VRAM d'un processus quitté (cache WDDM), soit un autre "
+    "programme l'occupe (jeu, navigateur, montage). Ferme ces programmes ; si la "
+    "mémoire reste prise, un redémarrage du PC est nécessaire."
 )
 
 #: Le seul enfant que ce module possède. Un pid enregistré couvre le cas d'un
@@ -671,9 +672,13 @@ def free_vram(confirm: bool = False, *, client: Optional[httpx.Client] = None) -
             f"{after.get('free_gb', '?')} Go libres sur {after.get('total_gb', '?')} Go."
         )
     elif after.get("measured"):
+        # Mesuré le 12/12 : « dont le bureau Windows » était faux, la carte était
+        # tenue par un jeu. Nommer les causes possibles vaut mieux que désigner un
+        # coupable qu'on n'a pas mesuré.
         sentence = (
             f"Rien à décharger : {after.get('used_gb')} Go utilisés sur "
-            f"{after.get('total_gb')} Go, dont le bureau Windows."
+            f"{after.get('total_gb')} Go — la mémoire est tenue par un autre programme "
+            "(jeu, navigateur, montage) ou par le cache WDDM de Windows."
         )
     else:
         sentence = "VRAM non mesurable sur cette machine (nvidia-smi absent)."

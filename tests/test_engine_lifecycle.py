@@ -250,6 +250,41 @@ def test_free_vram_asks_ollama_to_unload_and_never_kills_the_service(tmp_path, m
     assert keep_alive == [("POST", "/api/generate", {"model": "qwen4:latest", "keep_alive": 0})]
 
 
+def test_freeing_vram_with_nothing_to_unload_does_not_blame_the_desktop(
+    tmp_path, monkeypatch
+) -> None:
+    """Mesuré le 12/12 : la phrase disait « dont le bureau Windows » alors que la
+    carte était tenue par un jeu. Nommer les causes possibles, pas un coupable."""
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: True)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7512,
+            "free_mb": 506,
+            "total_gb": 8.0,
+            "used_gb": 7.3,
+            "free_gb": 0.5,
+        },
+    )
+    monkeypatch.setattr(engine.time, "sleep", lambda s: None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": []})
+        return httpx.Response(200, json={"done": True})
+
+    result = engine.free_vram(True, client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    assert result["unloaded"] == []
+    assert "bureau Windows" not in result["sentence"]
+    assert "jeu" in result["sentence"] and "cache WDDM" in result["sentence"]
+
+
 def test_free_vram_refuses_without_a_click(tmp_path, monkeypatch) -> None:
     _configure(monkeypatch, tmp_path)
 
@@ -282,6 +317,11 @@ def test_ghost_vram_is_named_instead_of_read_as_a_shortage(tmp_path, monkeypatch
     assert state["ghost"] is True
     assert state["sentence"] == engine.GHOST_SENTENCE
     assert "0.3 Go" not in state["sentence"]
+    # Une carte pleine n'est pas forcément un cache WDDM : une fenêtre de jeu ou un
+    # navigateur tient la même mémoire. La phrase doit laisser les deux portes
+    # ouvertes, sinon elle envoie l'utilisateur redémarrer pour rien.
+    assert "cache WDDM" in state["sentence"]
+    assert "jeu" in state["sentence"]
 
 
 def test_a_running_engine_is_named_with_its_memory(tmp_path, monkeypatch) -> None:
