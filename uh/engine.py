@@ -35,7 +35,6 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config as uh_config
 from .config import uh_home
 
 #: Port par défaut de ``llama-server``, et celui d'Ollama.
@@ -131,17 +130,45 @@ def _clean_path(raw: str) -> Optional[Path]:
 
 
 def _configured_path(key: str) -> Optional[Path]:
-    """Le chemin enregistré par l'interface (couche ``[user]``), ou ``None``.
+    """Le chemin choisi dans l'interface, ou ``None``.
 
-    Une configuration illisible vaut « pas choisi » : l'état doit rester lisible
-    même quand ``config.toml`` est cassé, et un bouton grisé vaut mieux qu'une
-    exception dans la page Machine.
+    Le choix vit dans ``$UH_HOME/engine.json`` et **pas** dans ``config.toml`` :
+    ce dernier est édité à la main, peut contenir des tables imbriquées
+    (``[mcp]``) que l'écrivain plat d'UH refuserait de préserver, et une erreur
+    de configuration ne doit pas empêcher de choisir un modèle (mesuré le 12/12 :
+    ConfigError « contains a nested table (mcp) » sur le poste de l'utilisateur,
+    alors que le bouton venait d'être ajouté pour lui).
     """
     try:
-        raw = str(uh_config.load().get(key) or "")
-    except Exception:  # noqa: BLE001 - une config illisible n'est pas une panne du moteur
+        raw = str(_choice().get(key) or "")
+    except Exception:  # noqa: BLE001 - un fichier illisible vaut « pas choisi »
         return None
     return _clean_path(raw)
+
+
+def config_path() -> Path:
+    """Le fichier où l'interface enregistre le binaire et le modèle."""
+    return uh_home() / "engine.json"
+
+
+def _choice() -> Dict[str, str]:
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {key: str(value) for key, value in data.items() if isinstance(value, str)}
+
+
+def _save_choice(binary: Path, model: Path) -> None:
+    """Écrit le choix (binaire + modèle) de façon atomique."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"binary": str(binary), "model": str(model)}, ensure_ascii=False, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(payload + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def find_binary() -> Optional[Path]:
@@ -154,7 +181,7 @@ def find_binary() -> Optional[Path]:
     override = (os.environ.get(BINARY_ENV) or "").strip()
     if override:
         return _clean_path(override)
-    chosen = _configured_path("llama_binary")
+    chosen = _configured_path("binary")
     if chosen is not None:
         return chosen
     found = shutil.which("llama-server")
@@ -166,7 +193,7 @@ def find_model() -> Optional[Path]:
     override = (os.environ.get(MODEL_ENV) or "").strip()
     if override:
         return _clean_path(override)
-    return _configured_path("llama_model")
+    return _configured_path("model")
 
 
 # --------------------------------------------------------------------------- #
@@ -799,8 +826,7 @@ def choose(binary: str, model: str) -> Dict[str, Any]:
             status=400,
             reason="not_gguf",
         )
-    uh_config.write_layer("user", "llama_binary", str(bin_path))
-    uh_config.write_layer("user", "llama_model", str(model_path))
+    _save_choice(bin_path, model_path)
     return status()
 
 

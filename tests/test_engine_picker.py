@@ -15,13 +15,13 @@ les fichiers avant d'écrire**. Ce qui est prouvé ici, c'est la décision :
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any, Optional
 
 import httpx
 import pytest
 
-from uh import config as uh_config
 from uh import engine
 from uh.web.app import create_app
 
@@ -64,8 +64,8 @@ def test_a_binary_that_does_not_exist_is_refused_and_nothing_is_written(
         engine.choose(str(tmp_path / "absent.exe"), str(model))
 
     assert caught.value.status == 400 and caught.value.reason == "bad_binary"
-    assert uh_config.load().get("llama_binary") in ("", None)
-    assert uh_config.load().get("llama_model") in ("", None)
+    assert engine.find_binary() is None
+    assert not (tmp_path / "home" / "engine.json").exists(), "rien ne doit être écrit"
 
 
 def test_a_model_that_is_not_a_gguf_is_refused(tmp_path, monkeypatch) -> None:
@@ -87,10 +87,27 @@ def test_a_valid_choice_is_stored_and_used_by_the_engine(tmp_path, monkeypatch) 
 
     engine.choose(str(binary), str(model))
 
-    assert uh_config.load().get("llama_binary") == str(binary)
-    assert uh_config.load().get("llama_model") == str(model)
     assert engine.find_binary() == binary
     assert engine.find_model() == model
+    stored = json.loads((tmp_path / "home" / "engine.json").read_text(encoding="utf-8"))
+    assert stored == {"binary": str(binary), "model": str(model)}
+
+
+def test_the_choice_survives_a_config_toml_with_nested_tables(tmp_path, monkeypatch) -> None:
+    """Mesuré le 12/12 : `write_layer` refuse un config.toml qui porte `[mcp]`.
+
+    Le choix du moteur vit donc dans `$UH_HOME/engine.json`, pas dans la
+    configuration : une table que l'écrivain plat ne saurait pas préserver ne doit
+    pas empêcher de choisir un modèle.
+    """
+    home = _home(monkeypatch, tmp_path)
+    (home / "config.toml").write_text('[mcp]\nallowed = ["read_file"]\n', encoding="utf-8")
+    binary, model = _files(tmp_path)
+
+    engine.choose(str(binary), str(model))
+
+    assert engine.find_model() == model
+    assert (home / "engine.json").exists()
 
 
 def test_the_environment_still_wins_over_the_stored_choice(tmp_path, monkeypatch) -> None:
@@ -136,7 +153,7 @@ def test_browsing_returns_the_path_and_stores_nothing(tmp_path, monkeypatch) -> 
     answer = engine.browse("binary", picker=lambda kind: str(binary))
 
     assert answer == {"kind": "binary", "cancelled": False, "path": str(binary)}
-    assert uh_config.load().get("llama_binary") in ("", None)
+    assert not (tmp_path / "home" / "engine.json").exists(), "choisir n'enregistre rien"
 
 
 def test_a_cancelled_dialog_is_not_an_error(tmp_path, monkeypatch) -> None:
@@ -237,7 +254,7 @@ def test_configure_stores_the_choice_and_answers_with_the_state(tmp_path, monkey
 
     assert response.status_code == 200
     assert response.json()["llama"]["configured"] is True
-    assert uh_config.load().get("llama_model") == str(model)
+    assert engine.find_model() == model
 
 
 def test_the_browse_route_delegates_to_the_engine(tmp_path, monkeypatch) -> None:

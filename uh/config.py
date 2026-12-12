@@ -45,11 +45,6 @@ DEFAULTS: dict[str, Any] = {
     # Cloudflare Workers AI account id (not a credential - the API token is
     # read from UH_CLOUDFLARE_API_TOKEN only and is never stored)
     "cloudflare_account_id": "",
-    # Le moteur local, choisi dans l'interface (U6b) : le binaire llama-server et
-    # le .gguf. Vides = pas encore choisis ; l'environnement (UH_LLAMA_BINARY,
-    # UH_LLAMA_MODEL) garde la priorite quand il est pose.
-    "llama_binary": "",
-    "llama_model": "",
 }
 
 KEY_TYPES: dict[str, type] = {
@@ -68,8 +63,6 @@ KEY_TYPES: dict[str, type] = {
     "router_strategy": str,
     "router_extra_providers": str,
     "cloudflare_account_id": str,
-    "llama_binary": str,
-    "llama_model": str,
 }
 
 ENV_KEYS: dict[str, str] = {
