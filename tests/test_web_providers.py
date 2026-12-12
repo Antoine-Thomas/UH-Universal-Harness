@@ -136,6 +136,9 @@ def test_providers_lists_the_catalogue(tmp_path: Path, monkeypatch: pytest.Monke
             assert set(row) == {
                 "name",
                 "base_url",
+                # Ajouté le 12/12 : une adresse de boucle locale est un moteur
+                # local, pas un cloud. Le champ est dans le contrat de la route.
+                "local",
                 "model",
                 "keys",
                 "verified",
@@ -755,3 +758,34 @@ def test_presets_stay_read_only_while_the_panel_is(
             assert "openai" not in {item["name"] for item in listing["providers"]}
 
     run(scenario())
+
+
+def test_a_loopback_provider_is_flagged_local_on_the_panel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le panneau dit « local » quand l'adresse est la boucle locale, et rien d'autre."""
+    import uh.providers_admin as admin
+
+    app = make_app(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        admin,
+        "read_providers",
+        lambda: {
+            "qwen4": {
+                "keys": ["x"],
+                "model": "qwen4",
+                "base_url": "http://127.0.0.1:8000",
+            }
+        },
+    )
+
+    async def scenario():
+        async with client(app) as http:
+            return await http.get("/api/providers", headers=AUTH)
+
+    response = run(scenario())
+    row = next(r for r in response.json()["providers"] if r["name"] == "qwen4")
+
+    assert response.status_code == 200
+    assert row["local"] is True
+    assert row["custom"] is True

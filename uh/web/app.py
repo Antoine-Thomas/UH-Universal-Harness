@@ -4480,7 +4480,7 @@ def create_app(
         from ..keys import read_providers as read_custom
         from ..providers import all_provider_kinds
         from ..providers_admin import catalog as provider_catalog
-        from ..providers_admin import read_providers
+        from ..providers_admin import endpoint_is_local, read_providers
 
         def _local_menu() -> list[dict]:
             """Discovery and capability probes, off the event loop.
@@ -4527,12 +4527,13 @@ def create_app(
             entry = configured.get(spec_name) or {}
             if not entry.get("keys"):
                 continue
+            base_url = entry.get("base_url") or spec.base_url
             for model_spec in spec.models:
                 choices.append(
                     {
                         "id": model_spec.id,
                         "provider": spec_name,
-                        "local": False,
+                        "local": endpoint_is_local(base_url),
                         "note": "outils" if model_spec.tools else "",
                         "tools_ok": bool(model_spec.tools),
                     }
@@ -4547,17 +4548,25 @@ def create_app(
                     {
                         "id": str(entry["model"]),
                         "provider": name,
-                        "local": False,
+                        # Mesuré le 12/12 : qwen4 tournait sur 127.0.0.1:8000 et
+                        # s'affichait « ☁️ API », à côté de DeepSeek. L'adresse dit
+                        # qui sert le modèle ; le nom ne le dit pas.
+                        "local": endpoint_is_local(entry.get("base_url")),
                         "note": "",
                         # A hand-written provider entry says nothing about tools.
                         "tools_ok": None,
                     }
                 )
 
+        current_base = (configured.get(app.state.kind) or {}).get("base_url") or (
+            read_custom().get(app.state.kind) or {}
+        ).get("base_url")
         current = {
             "id": app.state.model,
             "provider": app.state.kind,
-            "local": app.state.kind == "ollama",
+            # Le modèle actif suit la même règle que la liste : une adresse de
+            # boucle locale est locale, quel que soit le nom du fournisseur.
+            "local": app.state.kind == "ollama" or endpoint_is_local(current_base),
             "note": "actif",
             "tools_ok": (
                 _local_tools_ok(str(app.state.model)) if app.state.kind == "ollama" else None
