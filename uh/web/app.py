@@ -604,6 +604,47 @@ def _uh_version_on(host: str, port: int, timeout: float = 1.5) -> Optional[str]:
     return str(payload.get("version") or "?")
 
 
+def app_window_geometry(screen_w: int, screen_h: int) -> tuple[int, int, int, int]:
+    """Taille et position d'une fenêtre d'application, centrée sur l'écran.
+
+    Mesuré le 12/12 : `msedge --app=…` sans géométrie s'ouvre là où Windows décide
+    (souvent en haut à gauche, à la taille de la dernière fenêtre), ce qui ne
+    ressemble pas à une application mais à un onglet détaché. 90 % de l'écran,
+    plafonné à 1600×1000 pour rester lisible sur un 4K, et centré.
+    """
+    width = max(720, min(1600, int(screen_w * 0.90)))
+    height = max(560, min(1000, int(screen_h * 0.90)))
+    return width, height, (screen_w - width) // 2, (screen_h - height) // 2
+
+
+def _primary_screen() -> tuple[int, int]:
+    """Taille utile de l'écran principal (zone de travail, sans la barre des tâches).
+
+    ``None``-safe : hors Windows, ou si l'appel échoue, on retombe sur 1920×1080,
+    qui reste une fenêtre correcte sur n'importe quel écran.
+    """
+    default = (1920, 1080)
+    if os.name != "nt":
+        return default
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        spi_getworkarea = 0x0030
+        # `getattr` plutôt que `ctypes.windll` : le second n'existe pas dans les
+        # stubs Linux, et cette fonction est importée partout.
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return default
+        ok = windll.user32.SystemParametersInfoW(spi_getworkarea, 0, ctypes.byref(rect), 0)
+        if ok and rect.right > rect.left and rect.bottom > rect.top:
+            return int(rect.right - rect.left), int(rect.bottom - rect.top)
+    except Exception:  # noqa: BLE001 - une mesure d'ecran ne casse jamais un demarrage
+        pass
+    return default
+
+
 def _open_url(url: str, *, app_window: bool = False) -> None:
     """Open the cockpit in a browser window, best effort."""
     import webbrowser
@@ -612,10 +653,15 @@ def _open_url(url: str, *, app_window: bool = False) -> None:
         if app_window:
             import subprocess as _subprocess
 
+            width, height, left, top = app_window_geometry(*_primary_screen())
+            flags = [
+                f"--window-size={width},{height}",
+                f"--window-position={left},{top}",
+            ]
             for candidate in ("msedge", "chrome"):
                 try:
                     _subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-                        [candidate, f"--app={url}"],
+                        [candidate, f"--app={url}", *flags],
                         stdout=_subprocess.DEVNULL,
                         stderr=_subprocess.DEVNULL,
                     )

@@ -1835,6 +1835,16 @@ def _quit_existing_uh(host: str, port: int, timeout: float = 6.0) -> int:
     return EXIT_FAILURE
 
 
+def _app_requested(args: argparse.Namespace) -> bool:
+    """La fenêtre d'application est-elle demandée : `--app` ou la commande `uh app` ?
+
+    Une seule porte pour un utilisateur qui ne connaît pas les options : `uh app`
+    doit faire la même chose que `uh web --app`, et pas laisser un onglet de
+    navigateur en haut à gauche de l'écran.
+    """
+    return bool(getattr(args, "app", False)) or str(getattr(args, "command", "")) == "app"
+
+
 def cmd_web(args: argparse.Namespace) -> int:
     """Serve the local web interface. The heavy imports stay inside the extra."""
     host = (getattr(args, "host", None) or "127.0.0.1").strip()
@@ -1907,7 +1917,7 @@ def cmd_web(args: argparse.Namespace) -> int:
             host=host,
             port=int(args.port or 8765),
             open_browser=not getattr(args, "no_open", False),
-            app_window=bool(getattr(args, "app", False)),
+            app_window=_app_requested(args),
             allow_terminal=bool(getattr(args, "allow_terminal", False)),
             workspace=workspace,
             static_dir=static_dir,
@@ -2909,7 +2919,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dream_cmd.add_argument("--yes", action="store_true", help="do not ask for confirmation")
 
-    web = sub.add_parser("web", help="local web interface (needs the [web] extra)")
+    web = sub.add_parser(
+        "web",
+        aliases=["app"],
+        help="local web interface (needs the [web] extra); `uh app` opens it in a window",
+    )
     web.add_argument("--host", default=None, help="bind address (default 127.0.0.1)")
     web.add_argument(
         "--allow-remote",
@@ -3085,7 +3099,7 @@ def main(argv: list[str] | None = None) -> int:
                     return cmd_router_token_rotate(args)
                 return _sub_help(parser, "router token")
             return _sub_help(parser, "router")
-        if args.command == "web":
+        if args.command in ("web", "app"):
             return cmd_web(args)
         if args.command == "install-shortcut":
             return cmd_install_shortcut(args)

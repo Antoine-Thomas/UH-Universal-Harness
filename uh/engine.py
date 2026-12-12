@@ -600,6 +600,19 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
     occupied = _worth_naming(memory)
     processes = gpu_processes() if (not running and occupied) else []
     sentence = _sentence(running, managed, binary, model, memory, ghost, processes, ollama=ollama)
+    # Le modèle configuré tient-il dans la carte ? Mesuré le 12/12 : Qwen4 fait
+    # 32,7 Go pour 8 Go de VRAM — il tourne en débordant sur la RAM, lentement, et
+    # un utilisateur qui le choisit sans le savoir croit que UH est cassé.
+    size_gb = _model_size_gb(model) if model is not None else None
+    total_gb = float(memory.get("total_mb") or 0) / 1024 if memory.get("measured") else 0.0
+    oversized = bool(size_gb is not None and total_gb and size_gb > total_gb)
+    oversized_note = ""
+    if size_gb is not None and oversized:
+        oversized_note = (
+            f"Modèle de démonstration : {round(size_gb, 1)} Go pour "
+            f"{round(total_gb, 1)} Go de VRAM — il tournera en débordant sur la RAM, "
+            "lentement. Pour travailler, choisis un tag Ollama de 7-8B."
+        )
     if not running and not ghost and processes:
         # Une carte pleine sans « ghost » (un moteur répond, ou la mémoire est
         # ailleurs) : la phrase de base ne dit rien des 7 Go occupés.
@@ -617,6 +630,9 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
             "binary": str(binary) if binary else "",
             "model": str(model) if model else "",
             "log": str(log_path()),
+            "size_gb": round(float(size_gb), 1) if size_gb else None,
+            "oversized": oversized,
+            "oversized_note": oversized_note,
         },
         "ollama": {"url": ollama_url(), "running": ollama},
         "vram": memory,

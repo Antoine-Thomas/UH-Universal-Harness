@@ -107,6 +107,11 @@ export function createEnginePanel({ apiResult }) {
     if (llama.configured) {
       box.appendChild(line(`Binaire : ${short(llama.binary)}`, "machine-entry-meta"));
       box.appendChild(line(`Modèle : ${short(llama.model)}`, "machine-entry-meta"));
+      if (llama.oversized && llama.oversized_note) {
+        // Un 35B sur 8 Go n'est pas un bug : c'est une démonstration. Le dire avant
+        // que l'utilisateur croie que son application est cassée.
+        box.appendChild(line(llama.oversized_note, "machine-warning"));
+      }
     } else {
       box.appendChild(picker(container, llama));
     }
