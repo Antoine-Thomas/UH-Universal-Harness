@@ -1268,7 +1268,9 @@ async function loadModels() {
     .sort((a, b) => Number(b.size || 0) - Number(a.size || 0) || a.id.localeCompare(b.id));
   const groups = [
     ["API (cloud)", apiChoices],
-    ["Local (Ollama)", localChoices],
+    // Pas « (Ollama) » : un llama-server déclaré par `uh providers add` sur une
+    // adresse de boucle locale est local aussi, et il arrive par cette liste.
+    ["Local", localChoices],
   ];
 
   for (const [label, items] of groups) {
@@ -3385,6 +3387,10 @@ function providerCard(row) {
   const card = el("div", "provider-card");
   const head = el("div", "provider-head");
   head.appendChild(el("span", "provider-name", row.name));
+  // Mesuré le 12/12 : qwen4 répondait sur 127.0.0.1:8000 et s'affichait comme un
+  // fournisseur cloud, à côté de DeepSeek. Une adresse de boucle locale est un
+  // moteur local : le dire ici évite de croire qu'on envoie ses prompts ailleurs.
+  if (row.local === true) head.appendChild(el("span", "badge ok", "local"));
   const { status, label } = providerStatus(row);
   const badge = el("span", `badge ${status === "verified" ? "ok" : "warn"}`, label);
   head.appendChild(badge);

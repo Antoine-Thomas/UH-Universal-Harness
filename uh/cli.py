@@ -641,6 +641,14 @@ def _build_chain(
             local_names = []
         if local_names and ollama_model not in local_names:
             ollama_model = None
+        elif not local_names:
+            # No tag list at all (Ollama down, or nothing installed): an id that
+            # belongs to another provider must not become an Ollama tag. Measured
+            # 2026-12-12: the header read "ollama · fake-1b" - a pair that cannot
+            # work - and the turn went to a dead server instead of the selected
+            # provider. An empty list is a *reason to drop the id*, not a reason to
+            # keep it: this branch only runs when the id was configured elsewhere.
+            ollama_model = None
 
     if not ollama_model and not requested_model:
         try:

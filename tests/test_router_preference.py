@@ -106,3 +106,35 @@ def test_a_local_failure_falls_back_without_failing_the_pass(
 
     assert report.status == "ok", "a local failure is a note, not a failed pass"
     assert any("model call failed" in note for note in report.notes)
+
+
+def test_an_id_from_another_provider_never_becomes_an_ollama_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mesuré le 12/12 : l'en-tête lisait « ollama · fake-1b », un couple impossible.
+
+    `default_model` nommait le modèle d'un fournisseur maison ; Ollama ne répondait
+    pas, donc sa liste de tags était vide — et le garde-fou existant ne s'appliquait
+    que si la liste était non vide. Le tour partait vers un serveur mort au lieu du
+    fournisseur choisi.
+    """
+    from uh import cli, providers
+
+    monkeypatch.setattr(cli, "list_models", lambda: [])
+    monkeypatch.setattr(cli, "_cloudflare_entry", lambda: None)
+    monkeypatch.setattr(cli, "_deepseek_entry", lambda: None)
+    monkeypatch.setattr(cli, "_router_entry_if_configured", lambda: None)
+    monkeypatch.setenv("UH_OMNIROUTER_URL", "http://127.0.0.1:20128")
+
+    def fake_factory(kind: str, model: str) -> object:
+        if kind == "ollama":
+            return providers.OllamaProvider(model or "")
+        return providers.OmniRouterProvider("auto/best-free")
+
+    monkeypatch.setattr(cli, "_make_provider", fake_factory)
+
+    chain, _model = cli._build_chain(None, "fake-1b", preferred="fake")
+
+    pairs = [(kind, str(getattr(provider, "model", ""))) for kind, provider in chain]
+    assert not [pair for pair in pairs if pair == ("ollama", "fake-1b")], pairs
+    assert "omnirouter" in [kind for kind, _ in pairs], pairs

@@ -347,3 +347,50 @@ def test_the_choice_is_written_even_when_the_config_holds_tables(
     assert 'default_model = "deepseek-flash"' in text
     # A root key written below the header would belong to the table: it is above it.
     assert text.index("default_model") < text.index("[[mcp.servers]]")
+
+
+def test_a_provider_on_the_loopback_is_offered_as_local(monkeypatch, calls, tmp_path) -> None:
+    """Mesuré le 12/12 : qwen4 sur 127.0.0.1:8000 s'affichait « ☁️ API · qwen4 ».
+
+    Le nom ne dit pas qui sert le modèle ; l'adresse si.
+    """
+    import uh.keys as keys
+
+    monkeypatch.setattr(
+        keys,
+        "read_providers",
+        lambda: {
+            "qwen4": {
+                "keys": ["x"],
+                "model": "qwen4",
+                "base_url": "http://127.0.0.1:8000",
+            }
+        },
+    )
+
+    payload = call(monkeypatch, calls, tmp_path, "GET", "/api/models").json()
+    row = next(c for c in payload["choices"] if c["provider"] == "qwen4")
+
+    assert row["local"] is True, row
+
+
+def test_a_remote_provider_stays_in_the_cloud_group(monkeypatch, calls, tmp_path) -> None:
+    """Une adresse publique reste cloud : le badge local ne doit pas se généraliser."""
+    import uh.keys as keys
+
+    monkeypatch.setattr(
+        keys,
+        "read_providers",
+        lambda: {
+            "maison": {
+                "keys": ["x"],
+                "model": "m1",
+                "base_url": "https://api.exemple.fr/v1",
+            }
+        },
+    )
+
+    payload = call(monkeypatch, calls, tmp_path, "GET", "/api/models").json()
+    row = next(c for c in payload["choices"] if c["provider"] == "maison")
+
+    assert row["local"] is False, row

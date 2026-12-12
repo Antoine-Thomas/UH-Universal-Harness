@@ -290,7 +290,10 @@ def test_the_model_menu_separates_api_from_local() -> None:
     body = APP_JS[start : start + 1 + following.start()] if following else APP_JS[start:]
 
     assert '["API (cloud)", apiChoices]' in body, "cloud models are their own group, first"
-    assert '["Local (Ollama)", localChoices]' in body, "local models are the second group"
+    # Le groupe s'appelle « Local » depuis le 12/12 : un llama-server déclaré sur
+    # une adresse de boucle locale y entre aussi, et « (Ollama) » l'en excluait par
+    # la phrase alors qu'il était déjà dans la liste.
+    assert '["Local", localChoices]' in body, "local models are the second group"
     assert "Number(b.size || 0) - Number(a.size || 0)" in body, "local models sort by weight"
     assert 'replace("API · ", "")' in body, "the provider is shown next to the id"
     assert "Go" in body, "a local line carries its size"

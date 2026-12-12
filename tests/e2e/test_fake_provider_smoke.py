@@ -19,16 +19,19 @@ def test_the_page_loads_and_the_fake_provider_answers(browser, fake_provider) ->
     server, fake = fake_provider
 
     _context, page = open_app(browser, server)
+    # Le préfixe est le *fournisseur*, pas un mot du libellé : un ancien
+    # `.includes('fake')` attrapait aussi une option `ollama/fake-1b`, et le tour
+    # partait vers un serveur mort (mesuré le 12/12 sur la PR #151).
     # La liste du haut se remplit après /api/models : on attend l'option, on ne
     # devine pas un délai. C'est le chemin de l'opérateur, donc la bonne session.
     page.wait_for_function(
         """() => Array.from(document.querySelectorAll('#model-select option'))
-                 .some(o => (o.value + ' ' + o.textContent).toLowerCase().includes('fake'))""",
+                 .some(o => o.value.startsWith('fake/'))""",
         timeout=20000,
     )
     value = page.evaluate(
         """() => Array.from(document.querySelectorAll('#model-select option'))
-             .find(o => (o.value + ' ' + o.textContent).toLowerCase().includes('fake')).value"""
+             .find(o => o.value.startsWith('fake/')).value"""
     )
     print("option choisie :", value)
     page.select_option("#model-select", value)
