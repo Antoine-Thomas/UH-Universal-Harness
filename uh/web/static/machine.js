@@ -60,6 +60,7 @@ export function createEnginePanel({ apiResult }) {
     const box = document.createElement("div");
     box.className = "machine-entry engine-box";
     const llama = data.llama || {};
+    const ollama = data.ollama || {};
     const vram = data.vram || {};
     box.appendChild(line("Moteur local", "machine-title"));
     box.appendChild(line(data.sentence || "état inconnu", llama.running ? "machine-reason" : "machine-warning"));
@@ -71,6 +72,11 @@ export function createEnginePanel({ apiResult }) {
         ),
       );
     }
+    if (ollama.running) {
+      // Un tag Ollama n'a pas besoin de llama-server : le panneau le dit, sinon
+      // « moteur local » laisse croire que le binaire configuré tourne.
+      box.appendChild(line(`Ollama répond sur ${ollama.url || "127.0.0.1:11434"}`, "machine-entry-meta"));
+    }
     const actions = document.createElement("div");
     actions.className = "machine-actions";
     if (llama.running) {
@@ -81,10 +87,14 @@ export function createEnginePanel({ apiResult }) {
       const start = action("Démarrer le moteur local", "primary", (event) =>
         call("/api/engine/start", container, event.currentTarget),
       );
-      start.disabled = !llama.configured;
-      if (!llama.configured) {
+      // Le bouton suit le modèle choisi (U6c) : un tag Ollama démarre Ollama, un
+      // .gguf démarre llama-server. Il n'est donc plus verrouillé sur le binaire.
+      start.disabled = !llama.configured && !ollama.running;
+      if (start.disabled) {
         // Plus de renvoi vers UH_LLAMA_BINARY : le choix se fait ici (U6b).
         start.title = "Choisis d'abord le binaire et le modèle ci-dessous.";
+      } else {
+        start.title = "Démarre le moteur qui sert le modèle choisi dans le sélecteur.";
       }
       actions.appendChild(start);
     }

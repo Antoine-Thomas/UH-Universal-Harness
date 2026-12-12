@@ -65,6 +65,15 @@ SECONDS_PER_GB = 10.0
 START_TIMEOUT_MAX = 900.0
 START_TIMEOUT_ENV = "UH_LLAMA_START_TIMEOUT"
 STOP_TIMEOUT = 20.0
+
+#: Charger un modèle Ollama dans la carte : un 7B froid sur un portable prend une
+#: minute, un 32B plusieurs ; ce budget couvre le chargement, pas une génération.
+WARM_TIMEOUT = 600.0
+#: Ollama décharge un modèle après 5 min par défaut : un tour toutes les 10 min
+#: ne repaie pas le chargement.
+WARM_KEEP_ALIVE = "10m"
+#: En dessous, la carte n'a pas la place d'un modèle : refuser, plutôt qu'attendre.
+CARD_FLOOR_MB = 1536
 POLL_INTERVAL = 0.5
 GIB = 1024**3
 
@@ -747,6 +756,116 @@ def start(
         status=504,
         reason="start_timeout",
     )
+
+
+def _looks_like_a_file(model: str) -> bool:
+    text = str(model or "").strip()
+    return text.lower().endswith(".gguf") or "\\" in text or "/" in text
+
+
+def ollama_serves(model: str) -> Optional[bool]:
+    """Ce modèle est-il servi par Ollama ? ``None`` quand rien ne permet de savoir.
+
+    Mesuré le 12/12 au soir : ``qwen2.5:7b`` et le GGUF de Qwen4 sont deux moteurs
+    différents, et le bouton « Démarrer » les confondait. La liste de tags tranche ;
+    quand elle est muette (service arrêté), l'appelant retombe sur le fournisseur
+    du tour plutôt que de deviner.
+    """
+    text = str(model or "").strip()
+    if not text or _looks_like_a_file(text):
+        return False
+    from . import ollama_spawn
+
+    try:
+        names = ollama_spawn.models()
+    except Exception:  # noqa: BLE001 - une sonde qui échoue n'est pas une réponse
+        return None
+    if not names:
+        return None
+    return text in names or any(str(name).split(":")[0] == text for name in names)
+
+
+def _warm(name: str, *, client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+    """Charger le modèle dans la carte sans générer : ``keep_alive`` le garde prêt.
+
+    Ollama répond à ``/api/tags`` sans qu'aucun modèle n'occupe la carte ; le
+    premier tour payait alors le chargement complet et l'écran le prenait pour une
+    panne. Un ``generate`` vide paie ce coût une fois, ici, et le tour suivant part
+    à la vitesse du modèle.
+    """
+    body = {"model": name, "prompt": "", "keep_alive": WARM_KEEP_ALIVE}
+    own = client is None
+    http = client or httpx.Client(timeout=WARM_TIMEOUT)
+    try:
+        answer = http.post(f"{ollama_url()}/api/generate", json=body)
+        answer.raise_for_status()
+        return dict(answer.json())
+    except httpx.HTTPError as exc:
+        raise EngineError(
+            f"Ollama n'a pas pu charger « {name} » : {exc}", status=409, reason="warm_failed"
+        ) from exc
+    finally:
+        if own:
+            http.close()
+
+
+def start_for(
+    model: str,
+    *,
+    provider: str = "",
+    confirm: bool = False,
+    client: Optional[httpx.Client] = None,
+) -> Dict[str, Any]:
+    """Démarrer le moteur qui sert *ce* modèle, pas celui que porte ``engine.json``.
+
+    Mesuré le 12/12 au soir : ``qwen2.5:7b`` choisi dans le sélecteur, le bouton a
+    lancé le GGUF de 32,7 Go configuré pour Qwen4 — la carte s'est remplie, le
+    petit modèle n'a jamais eu de place, et l'écran disait seulement « le modèle
+    local charge ou réfléchit ». Le bouton suit maintenant le modèle choisi :
+    Ollama pour un tag, ``llama-server`` pour un .gguf.
+    """
+    if confirm is not True:
+        raise EngineError(
+            "démarrer le moteur local demande un clic explicite", status=403, reason="no_consent"
+        )
+    name = str(model or "").strip()
+    if not name:
+        raise EngineError(
+            "aucun modèle choisi : le bouton ne sait pas quoi lancer",
+            status=400,
+            reason="no_model_choice",
+        )
+
+    local = ollama_serves(name)
+    if local is None:
+        # Liste muette (service arrêté) : le fournisseur du tour départage, sans
+        # jamais transformer un identifiant étranger en étiquette Ollama.
+        local = str(provider or "").strip().lower() == "ollama"
+    if not local:
+        return {"kind": "llama.cpp", "model": name, **start(confirm=True)}
+
+    memory = vram()
+    free = memory.get("free_mb")
+    if memory.get("measured") and free is not None and float(free) < CARD_FLOOR_MB:
+        raise EngineError(
+            f"la carte est pleine ({round(float(free) / 1024, 1)} Go libres sur "
+            f"{round(float(memory.get('total_mb') or 0) / 1024, 1)}) : arrêter le moteur "
+            "qui la tient libère sa VRAM, puis démarrer",
+            status=409,
+            reason="card_full",
+        )
+
+    from . import ollama_spawn
+
+    state = ollama_spawn.ensure()
+    if state == ollama_spawn.NOT_INSTALLED:
+        raise EngineError(
+            "Ollama ne répond pas et ne se lance pas : vérifie qu'il est installé",
+            status=409,
+            reason="no_engine",
+        )
+    _warm(name, client=client)
+    return {"kind": "ollama", "model": name, "state": state, "url": ollama_url()}
 
 
 def stop(*, timeout: float = STOP_TIMEOUT) -> Dict[str, Any]:

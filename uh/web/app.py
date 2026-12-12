@@ -3218,8 +3218,22 @@ def create_app(
         from .. import engine as uh_engine
 
         _engine_loopback("démarrer le moteur local")
-        confirm = bool((payload or {}).get("confirm"))
+        body = payload or {}
+        confirm = bool(body.get("confirm"))
+        chosen = str(body.get("model") or "").strip()
+        provider = str(body.get("provider") or "")
+        if not chosen:
+            # Le sélecteur ne dit rien au panneau Machine : le serveur sait quel
+            # modèle est choisi (`POST /api/models`), et c'est lui la cible.
+            chosen = str(getattr(app.state, "model", "") or "").strip()
+            provider = str(getattr(app.state, "kind", "") or "")
         try:
+            # Le bouton suit le modèle choisi : Ollama pour un tag, llama-server
+            # pour un .gguf (mesuré le 12/12 : il lançait Qwen4 quoi qu'on choisisse).
+            if chosen:
+                return await asyncio.to_thread(
+                    lambda: uh_engine.start_for(chosen, provider=provider, confirm=confirm)
+                )
             return await asyncio.to_thread(lambda: uh_engine.start(confirm))
         except uh_engine.EngineError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
