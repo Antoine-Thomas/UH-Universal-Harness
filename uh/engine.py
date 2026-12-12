@@ -539,11 +539,20 @@ def _sentence(
     memory: Dict[str, Any],
     ghost: bool,
     processes: Optional[List[Dict[str, Any]]] = None,
+    *,
+    ollama: bool = False,
 ) -> str:
     if running:
         used = f" · ~{memory.get('used_gb')} Go de VRAM utilisés" if memory.get("measured") else ""
         how = "lancé par UH" if managed else "lancé à la main"
         return f"Moteur local actif sur le port {LLAMA_PORT}{used} ({how})."
+    if ollama:
+        # Mesuré le 12/12 au soir : Ollama servait qwen2.5:7b et le panneau disait
+        # « aucun moteur local ne répond », parce qu'il ne regardait que llama-server.
+        return (
+            f"Ollama répond sur {ollama_url()} : un tag Ollama se sert sans "
+            "llama-server. Le bouton lance le moteur du modèle choisi."
+        )
     if ghost:
         who = _occupant_sentence(processes or [], memory)
         if not who:
@@ -590,7 +599,7 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
     # nvidia-smi à chaque poll serait un coût pour rien.
     occupied = _worth_naming(memory)
     processes = gpu_processes() if (not running and occupied) else []
-    sentence = _sentence(running, managed, binary, model, memory, ghost, processes)
+    sentence = _sentence(running, managed, binary, model, memory, ghost, processes, ollama=ollama)
     if not running and not ghost and processes:
         # Une carte pleine sans « ghost » (un moteur répond, ou la mémoire est
         # ailleurs) : la phrase de base ne dit rien des 7 Go occupés.

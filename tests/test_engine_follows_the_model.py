@@ -153,3 +153,20 @@ def test_the_engine_panel_names_ollama_when_it_answers() -> None:
         encoding="utf-8"
     )
     assert "Ollama répond" in source
+
+
+def test_the_panel_says_ollama_answers_instead_of_nothing_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mesuré le 12/12 au soir : Ollama servait qwen2.5:7b, le panneau disait
+    « aucun moteur local ne répond » — il ne regardait que llama-server."""
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: True)
+    monkeypatch.setattr(engine, "record", lambda: None)
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
+
+    state = engine.status()
+
+    assert state["ollama"]["running"] is True
+    assert "Ollama répond" in state["sentence"], state["sentence"]
+    assert "aucun moteur local ne répond" not in state["sentence"].lower()
