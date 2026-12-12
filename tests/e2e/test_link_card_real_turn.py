@@ -43,12 +43,12 @@ def test_a_real_turn_shows_the_card_without_asking_anything(browser, fake_provid
 
     page.wait_for_function(
         """() => Array.from(document.querySelectorAll('#model-select option'))
-                 .some(o => (o.value + ' ' + o.textContent).toLowerCase().includes('fake'))""",
+                 .some(o => o.value.startsWith('fake/'))""",
         timeout=20000,
     )
     value = page.evaluate(
         """() => Array.from(document.querySelectorAll('#model-select option'))
-             .find(o => (o.value + ' ' + o.textContent).toLowerCase().includes('fake')).value"""
+             .find(o => o.value.startsWith('fake/')).value"""
     )
     page.select_option("#model-select", value)
     page.wait_for_timeout(2000)

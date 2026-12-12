@@ -327,3 +327,18 @@ def test_console_local_only_off_handles_eof(
     assert "cancelled" in (result.out or "")
     assert admin.settings()["allow_remote"] is False
     assert admin.settings()["consent"] is False
+
+
+def test_only_a_real_loopback_address_counts_as_local() -> None:
+    """La règle est stricte : un nom qui *contient* 127.0.0.1 n'est pas la boucle locale."""
+    from uh.providers_admin import endpoint_is_local
+
+    assert endpoint_is_local("http://127.0.0.1:8000") is True
+    assert endpoint_is_local("http://localhost:11434/v1") is True
+    assert endpoint_is_local("http://[::1]:8000") is True
+    assert endpoint_is_local("http://127.0.0.2:8000") is True  # tout 127/8 est local
+    # Piège de suffixe : un nom qui commence par l'adresse reste un nom public.
+    assert endpoint_is_local("https://127.0.0.1.exemple.fr/v1") is False
+    assert endpoint_is_local("https://api.deepseek.com") is False
+    assert endpoint_is_local("") is False
+    assert endpoint_is_local(None) is False
