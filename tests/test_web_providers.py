@@ -532,6 +532,32 @@ def test_enabling_remote_with_consent_writes_both(
     assert cfg.get("router_strategy") == "round-robin"
 
 
+def test_a_config_file_with_a_table_answers_409_instead_of_crashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mesuré le 12/12 : un `[mcp]` dans config.toml faisait un 500 sur PUT settings.
+
+    Le refus du writer plat est une décision (voir test_allowed_paths) ; ce qui
+    n'en était pas une, c'est un écran cassé. La phrase part en 409.
+    """
+    app = make_app(tmp_path, monkeypatch)
+    (tmp_path / "home" / "config.toml").write_text("[mcp]\nallowed = []\n", encoding="utf-8")
+
+    async def scenario():
+        async with client(app) as http:
+            return await http.put(
+                "/api/router/settings",
+                json={"allow_remote": True, "consent": True},
+                headers=AUTH,
+            )
+
+    response = run(scenario())
+
+    assert response.status_code == 409, response.text
+    assert "nested table" in response.json()["detail"]
+    assert "config.toml" in response.json()["detail"]
+
+
 def test_the_cloud_fallback_switch_is_refused_without_consent_then_persisted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
