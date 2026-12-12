@@ -2551,6 +2551,24 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
 .machine-progress { font-size: 12px; color: var(--accent); }
 .machine-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .machine-actions button { min-height: 32px; }
+/* U6b : choisir le binaire et le .gguf. Deux champs lisibles, un « Parcourir »
+   par champ, et le bouton d'enregistrement en dessous. */
+.engine-picker { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.engine-field { display: flex; flex-direction: column; gap: 4px; }
+.engine-field-row { display: flex; gap: 8px; align-items: center; }
+.engine-field-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  border-radius: 6px;
+}
+.engine-field-row button { flex: 0 0 auto; min-height: 32px; }
 .engine-section { display: flex; flex-direction: column; gap: 8px; }
 .engine-box { border-color: var(--accent); }
 

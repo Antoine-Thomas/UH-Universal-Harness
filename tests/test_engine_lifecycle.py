@@ -250,6 +250,127 @@ def test_free_vram_asks_ollama_to_unload_and_never_kills_the_service(tmp_path, m
     assert keep_alive == [("POST", "/api/generate", {"model": "qwen4:latest", "keep_alive": 0})]
 
 
+def test_freeing_vram_with_nothing_to_unload_does_not_blame_the_desktop(
+    tmp_path, monkeypatch
+) -> None:
+    """Mesuré le 12/12 : la phrase disait « dont le bureau Windows » alors que la
+    carte était tenue par un jeu. Nommer les causes possibles, pas un coupable."""
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: True)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7512,
+            "free_mb": 506,
+            "total_gb": 8.0,
+            "used_gb": 7.3,
+            "free_gb": 0.5,
+        },
+    )
+    monkeypatch.setattr(engine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": []})
+        return httpx.Response(200, json={"done": True})
+
+    result = engine.free_vram(True, client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    assert result["unloaded"] == []
+    assert "bureau Windows" not in result["sentence"]
+    assert "jeu" in result["sentence"] and "cache WDDM" in result["sentence"]
+
+
+def test_naming_processes_only_when_the_card_is_really_loaded() -> None:
+    """À 2,2 Go sur 8, nommer `explorer.exe` serait du bruit (mesuré le 12/12)."""
+    assert engine._worth_naming({"measured": True, "total_mb": 8192, "free_mb": 5809}) is False
+    assert engine._worth_naming({"measured": True, "total_mb": 8192, "free_mb": 506}) is True
+    assert engine._worth_naming({"measured": False}) is False
+
+
+def test_a_lightly_used_card_says_nothing_about_its_processes(tmp_path, monkeypatch) -> None:
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: True)
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 2209,
+            "free_mb": 5809,
+            "total_gb": 8.0,
+            "used_gb": 2.2,
+            "free_gb": 5.7,
+        },
+    )
+
+    state = engine.status()
+
+    assert "La carte est utilisée par" not in state["sentence"]
+    assert state["gpu_processes"] == []
+
+
+def test_gpu_processes_parses_the_driver_and_never_invents_memory(monkeypatch) -> None:
+    monkeypatch.setattr(
+        engine,
+        "_run",
+        lambda *a, **k: (
+            "26084, TextInputHost.exe, [N/A]\n"
+            "6940, F:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077\\bin\\x64\\Cyberpunk2077.exe, [N/A]"
+        ),
+    )
+
+    found = engine.gpu_processes()
+
+    assert [item["name"] for item in found] == ["TextInputHost.exe", "Cyberpunk2077.exe"]
+    assert found[1]["pid"] == 6940
+    assert found[1]["used_mb"] is None, "WDDM ne donne pas la mémoire par processus"
+
+
+def test_gpu_processes_keeps_the_number_when_the_driver_gives_one(monkeypatch) -> None:
+    monkeypatch.setattr(engine, "_run", lambda *a, **k: "6940, Cyberpunk2077.exe, 5120")
+
+    assert engine.gpu_processes() == [{"pid": 6940, "name": "Cyberpunk2077.exe", "used_mb": 5120}]
+
+
+def test_the_sentence_names_the_program_that_holds_the_card(tmp_path, monkeypatch) -> None:
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: False)
+    monkeypatch.setattr(
+        engine,
+        "gpu_processes",
+        lambda: [{"pid": 6940, "name": "Cyberpunk2077.exe", "used_mb": None}],
+    )
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7642,
+            "free_mb": 550,
+            "total_gb": 8.0,
+            "used_gb": 7.5,
+            "free_gb": 0.5,
+        },
+    )
+
+    state = engine.status()
+
+    assert "Cyberpunk2077.exe (pid 6940)" in state["sentence"]
+    assert "le pilote ne donne pas la VRAM par processus" in state["sentence"]
+    assert "7.5 Go utilisés au total" in state["sentence"]
+    assert state["gpu_processes"] == [{"pid": 6940, "name": "Cyberpunk2077.exe", "used_mb": None}]
+
+
 def test_free_vram_refuses_without_a_click(tmp_path, monkeypatch) -> None:
     _configure(monkeypatch, tmp_path)
 
@@ -263,6 +384,8 @@ def test_ghost_vram_is_named_instead_of_read_as_a_shortage(tmp_path, monkeypatch
     _configure(monkeypatch, tmp_path)
     monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
     monkeypatch.setattr(engine, "ollama_answers", lambda url=None: False)
+    # Le pilote ne nomme personne : c'est le cas où la phrase à deux causes parle.
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
     monkeypatch.setattr(
         engine,
         "vram",
@@ -282,6 +405,11 @@ def test_ghost_vram_is_named_instead_of_read_as_a_shortage(tmp_path, monkeypatch
     assert state["ghost"] is True
     assert state["sentence"] == engine.GHOST_SENTENCE
     assert "0.3 Go" not in state["sentence"]
+    # Une carte pleine n'est pas forcément un cache WDDM : une fenêtre de jeu ou un
+    # navigateur tient la même mémoire. La phrase doit laisser les deux portes
+    # ouvertes, sinon elle envoie l'utilisateur redémarrer pour rien.
+    assert "cache WDDM" in state["sentence"]
+    assert "jeu" in state["sentence"]
 
 
 def test_a_running_engine_is_named_with_its_memory(tmp_path, monkeypatch) -> None:
@@ -371,3 +499,83 @@ def test_the_stop_route_needs_a_confirmation(tmp_path, monkeypatch) -> None:
     response = call(app, "POST", "/api/engine/stop", {})
 
     assert response.status_code == 400
+
+
+# --------------------------------------------------------------------------- #
+# budget de démarrage (proportionnel au poids du .gguf)
+# --------------------------------------------------------------------------- #
+def test_the_start_budget_follows_the_model_size(monkeypatch) -> None:
+    """Mesuré le 12/12 : 35 Go ne chargent pas en 120 s."""
+    monkeypatch.delenv(engine.START_TIMEOUT_ENV, raising=False)
+
+    assert engine.start_budget(size_gb=1.0) == engine.START_TIMEOUT, "plancher"
+    assert engine.start_budget(size_gb=35.2) == pytest.approx(352.0)
+    assert engine.start_budget(size_gb=500.0) == engine.START_TIMEOUT_MAX, "plafond"
+    assert engine.start_budget() == engine.START_TIMEOUT, "taille inconnue : plancher"
+
+
+def test_the_operator_can_force_the_budget(monkeypatch) -> None:
+    monkeypatch.setenv(engine.START_TIMEOUT_ENV, "45")
+    assert engine.start_budget(size_gb=35.0) == 45.0
+
+    monkeypatch.setenv(engine.START_TIMEOUT_ENV, "trois")
+    with pytest.raises(engine.EngineError) as caught:
+        engine.start_budget(size_gb=35.0)
+
+    assert caught.value.status == 400
+    assert "pas un nombre de secondes" in str(caught.value)
+
+
+def test_a_server_that_never_answers_names_the_budget_and_the_way_out(
+    tmp_path, monkeypatch
+) -> None:
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+
+    with pytest.raises(engine.EngineError) as caught:
+        engine.start(confirm=True, popen=lambda *a, **k: FakeChild(), timeout=1)
+
+    assert caught.value.status == 504
+    assert engine.START_TIMEOUT_ENV in str(caught.value)
+    assert "budget calculé sur" in str(caught.value)
+
+
+def test_the_budget_counts_every_shard_of_a_split_model(tmp_path, monkeypatch) -> None:
+    """Mesuré le 12/12 : 12,5 Go comptés pour un modèle de 32,8 Go en deux fragments."""
+    monkeypatch.delenv(engine.START_TIMEOUT_ENV, raising=False)
+    for index in (1, 2):
+        shard = tmp_path / f"qwen4-0000{index}-of-00002.gguf"
+        shard.write_bytes(b"x" * (1024 * 1024))  # 1 Mio par fragment
+
+    first = tmp_path / "qwen4-00001-of-00002.gguf"
+    assert engine._model_size_gb(first) == pytest.approx(2 / 1024, rel=0.01)
+
+    # Le budget reste au plancher pour 2 Mio, mais il lit bien les DEUX fichiers :
+    # le doublement se voit sur la taille, pas sur un budget déjà plafonné.
+    assert engine.start_budget(first) == engine.START_TIMEOUT
+
+
+def test_the_process_name_is_split_on_the_driver_separator_whatever_the_host() -> None:
+    """Le pilote rend un chemin Windows **ou** POSIX selon la machine.
+
+    `os.path.basename` ne coupe que le séparateur de l'hôte : sur Linux, un
+    chemin Windows revenait entier (CI Ubuntu de la PR #149, mesuré le 12/12).
+    """
+    assert engine._process_name("F:\SteamLibrary\bin\x64\Cyberpunk2077.exe") == (
+        "Cyberpunk2077.exe"
+    )
+    assert engine._process_name("/usr/lib/llama-server") == "llama-server"
+    assert engine._process_name("  llama-server.exe  ") == "llama-server.exe"
+    assert engine._process_name("") == ""
+
+
+def test_gpu_processes_never_calls_the_host_basename(monkeypatch) -> None:
+    """Contre-épreuve portable : le code ne dépend plus de `os.path.basename`."""
+
+    def boom(_path):
+        raise AssertionError("basename de l'hôte appelé : le nom dépendrait de la plateforme")
+
+    monkeypatch.setattr(engine.os.path, "basename", boom)
+    monkeypatch.setattr(engine, "_run", lambda *a, **k: "42, F:\bin\llama-server.exe, [N/A]")
+
+    assert engine.gpu_processes() == [{"pid": 42, "name": "llama-server.exe", "used_mb": None}]

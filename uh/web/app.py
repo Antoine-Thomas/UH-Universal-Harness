@@ -3205,6 +3205,39 @@ def create_app(
         except uh_engine.EngineError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
+    @app.post("/api/engine/configure", dependencies=[Depends(require_token)])
+    async def engine_configure(payload: Annotated[Optional[dict], Body()] = None) -> dict:
+        """Enregistre le binaire et le .gguf choisis dans l'interface (U6b)."""
+        from .. import engine as uh_engine
+
+        _engine_loopback("enregistrer le moteur local")
+        body = payload or {}
+        if not body.get("confirm"):
+            raise HTTPException(
+                status_code=400,
+                detail='envoie {"confirm": true} avec "binary" et "model" pour enregistrer',
+            )
+        try:
+            return await asyncio.to_thread(
+                lambda: uh_engine.choose(
+                    str(body.get("binary") or ""), str(body.get("model") or "")
+                )
+            )
+        except uh_engine.EngineError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+    @app.post("/api/engine/browse", dependencies=[Depends(require_token)])
+    async def engine_browse(payload: Annotated[Optional[dict], Body()] = None) -> dict:
+        """Ouvre un dialogue système sur le bureau et rend le chemin choisi."""
+        from .. import engine as uh_engine
+
+        _engine_loopback("ouvrir le dialogue de choix")
+        kind = str((payload or {}).get("kind") or "")
+        try:
+            return await asyncio.to_thread(lambda: uh_engine.browse(kind))
+        except uh_engine.EngineError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
     # -- decision ---------------------------------------------------------- #
     @app.get("/api/sessions/{session_id}/decision", dependencies=[Depends(require_token)])
     async def session_decision(session_id: str) -> dict:

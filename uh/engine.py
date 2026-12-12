@@ -24,9 +24,11 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -54,8 +56,17 @@ PROBE_TIMEOUT = 1.5
 #: Un 35B en Q4 a besoin de charger 20 Go depuis le disque : mesuré 20-30 s pour
 #: le premier token, et davantage sur un disque froid.
 START_TIMEOUT = 120.0
+#: Secondes par Go de ``.gguf``. Mesuré le 12/12 : 35 Go en deux fragments sur une
+#: carte de 8 Go — le plancher de 120 s expirait pendant le chargement, UH tuait le
+#: serveur qu'il venait de lancer, et l'utilisateur lisait un échec alors que le
+#: modèle chargeait normalement.
+SECONDS_PER_GB = 10.0
+#: Plafond : au-delà, on n'attend plus, on demande à l'opérateur de forcer.
+START_TIMEOUT_MAX = 900.0
+START_TIMEOUT_ENV = "UH_LLAMA_START_TIMEOUT"
 STOP_TIMEOUT = 20.0
 POLL_INTERVAL = 0.5
+GIB = 1024**3
 
 #: En dessous, la VRAM occupée est celle du bureau : mesuré le 11/12 sur une
 #: 3070 Ti 8 Go, 1353 Mo utilisés sans aucun moteur lancé. Au-dessus, c'est un
@@ -63,9 +74,10 @@ POLL_INTERVAL = 0.5
 GHOST_MIN_MB = 2048
 
 GHOST_SENTENCE = (
-    "Windows garde la VRAM en cache (WDDM) : le processus est parti, la carte "
-    "affiche encore la mémoire allouée. Un redémarrage du PC est nécessaire pour "
-    "la récupérer."
+    "La carte affiche encore de la mémoire alors qu'aucun moteur local ne répond : "
+    "soit Windows garde la VRAM d'un processus quitté (cache WDDM), soit un autre "
+    "programme l'occupe (jeu, navigateur, montage). Ferme ces programmes ; si la "
+    "mémoire reste prise, un redémarrage du PC est nécessaire."
 )
 
 #: Le seul enfant que ce module possède. Un pid enregistré couvre le cas d'un
@@ -127,22 +139,71 @@ def _clean_path(raw: str) -> Optional[Path]:
     return path if path.is_file() else None
 
 
-def find_binary() -> Optional[Path]:
-    """``UH_LLAMA_BINARY``, puis ``llama-server`` dans le ``PATH``.
+def _configured_path(key: str) -> Optional[Path]:
+    """Le chemin choisi dans l'interface, ou ``None``.
 
-    Une variable posée mais qui ne pointe vers rien vaut « pas installé » : c'est
-    ce qui permet de tester le cas sans désinstaller quoi que ce soit.
+    Le choix vit dans ``$UH_HOME/engine.json`` et **pas** dans ``config.toml`` :
+    ce dernier est édité à la main, peut contenir des tables imbriquées
+    (``[mcp]``) que l'écrivain plat d'UH refuserait de préserver, et une erreur
+    de configuration ne doit pas empêcher de choisir un modèle (mesuré le 12/12 :
+    ConfigError « contains a nested table (mcp) » sur le poste de l'utilisateur,
+    alors que le bouton venait d'être ajouté pour lui).
+    """
+    try:
+        raw = str(_choice().get(key) or "")
+    except Exception:  # noqa: BLE001 - un fichier illisible vaut « pas choisi »
+        return None
+    return _clean_path(raw)
+
+
+def config_path() -> Path:
+    """Le fichier où l'interface enregistre le binaire et le modèle."""
+    return uh_home() / "engine.json"
+
+
+def _choice() -> Dict[str, str]:
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {key: str(value) for key, value in data.items() if isinstance(value, str)}
+
+
+def _save_choice(binary: Path, model: Path) -> None:
+    """Écrit le choix (binaire + modèle) de façon atomique."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"binary": str(binary), "model": str(model)}, ensure_ascii=False, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(payload + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def find_binary() -> Optional[Path]:
+    """``UH_LLAMA_BINARY``, puis le choix de l'interface, puis le ``PATH``.
+
+    L'environnement garde la priorité : un opérateur qui exporte une variable
+    pour un test ne doit pas être contredit par un chemin enregistré la veille.
+    Une variable posée mais qui ne pointe vers rien vaut « pas installé ».
     """
     override = (os.environ.get(BINARY_ENV) or "").strip()
     if override:
         return _clean_path(override)
+    chosen = _configured_path("binary")
+    if chosen is not None:
+        return chosen
     found = shutil.which("llama-server")
     return Path(found) if found else None
 
 
 def find_model() -> Optional[Path]:
-    """Le ``.gguf`` à charger, ou ``None`` — jamais un modèle inventé."""
-    return _clean_path(os.environ.get(MODEL_ENV) or "")
+    """Le ``.gguf`` à charger : ``UH_LLAMA_MODEL``, puis le choix de l'interface."""
+    override = (os.environ.get(MODEL_ENV) or "").strip()
+    if override:
+        return _clean_path(override)
+    return _configured_path("model")
 
 
 # --------------------------------------------------------------------------- #
@@ -389,6 +450,78 @@ def _ghost(memory: Dict[str, Any]) -> bool:
     return int(memory.get("used_mb") or 0) >= GHOST_MIN_MB
 
 
+def _worth_naming(memory: Dict[str, Any]) -> bool:
+    """Nommer les processus n'a de sens que si la carte est vraiment chargée.
+
+    Mesuré le 12/12 : à 2,2 Go sur 8, la liste nommait `explorer.exe`,
+    `TextInputHost.exe` et dix-huit autres clients GPU du bureau — du bruit. Le
+    seuil est la moitié de la carte : au-delà, la mémoire manque pour un modèle et
+    la question « qui la tient ? » a une réponse utile.
+    """
+    if not memory.get("measured"):
+        return False
+    total = int(memory.get("total_mb") or 0)
+    free = int(memory.get("free_mb") or 0)
+    return bool(total) and free < total / 2
+
+
+def _process_name(raw: str) -> str:
+    """Le nom du processus, quel que soit le séparateur rendu par le pilote.
+
+    ``os.path.basename`` ne coupe que le séparateur de l'hôte : sur un runner
+    Linux, ``F:\\…\\Cyberpunk2077.exe`` revenait entier (mesuré le 12/12, CI
+    Ubuntu de la PR #149). ``nvidia-smi`` rend un chemin Windows ou POSIX selon
+    la machine, donc on coupe sur les deux.
+    """
+    return re.split(r"[\\/]", (raw or "").strip())[-1]
+
+
+def gpu_processes() -> List[Dict[str, Any]]:
+    """Les processus qui utilisent une carte, d'après ``nvidia-smi``.
+
+    Sous WDDM, le pilote rend ``[N/A]`` pour la mémoire par processus : ``used_mb``
+    vaut alors ``None``. On nomme donc le processus et on n'invente aucun chiffre —
+    « Cyberpunk2077.exe utilise la carte » est vrai, « il utilise 7 Go » ne serait
+    pas mesuré.
+    """
+    text = _run(
+        [
+            "nvidia-smi",
+            "--query-compute-apps=pid,process_name,used_memory",
+            "--format=csv,noheader,nounits",
+        ]
+    )
+    found: List[Dict[str, Any]] = []
+    for line in (text or "").splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 2 or not parts[1] or parts[1].lower() == "process_name":
+            continue
+        pid = int(parts[0]) if parts[0].isdigit() else 0
+        used = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
+        found.append({"pid": pid, "name": _process_name(parts[1]), "used_mb": used})
+    return found
+
+
+def _occupant_sentence(processes: List[Dict[str, Any]], memory: Dict[str, Any]) -> str:
+    """Nommer ce qui tient la carte, ou "" quand on ne sait rien.
+
+    Mesuré le 12/12 : la carte était tenue par un jeu et la phrase accusait
+    « le bureau Windows », puis aurait annoncé un redémarrage. Quand le pilote
+    nomme des processus, on les nomme ; quand il n'en nomme aucun, on se taît ici
+    et l'appelant garde sa phrase à deux causes (autre programme, ou cache WDDM).
+    """
+    names = [f"{item['name']} (pid {item['pid']})" for item in processes if item.get("name")]
+    if not names:
+        return ""
+    shown = ", ".join(names[:3])
+    more = f" et {len(names) - 3} autre(s)" if len(names) > 3 else ""
+    total = f" · {memory.get('used_gb')} Go utilisés au total" if memory.get("measured") else ""
+    return (
+        f"La carte est utilisée par {shown}{more} ; le pilote ne donne pas la VRAM "
+        f"par processus sous WDDM{total}."
+    )
+
+
 def _sentence(
     running: bool,
     managed: bool,
@@ -396,22 +529,36 @@ def _sentence(
     model: Optional[Path],
     memory: Dict[str, Any],
     ghost: bool,
+    processes: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     if running:
         used = f" · ~{memory.get('used_gb')} Go de VRAM utilisés" if memory.get("measured") else ""
         how = "lancé par UH" if managed else "lancé à la main"
         return f"Moteur local actif sur le port {LLAMA_PORT}{used} ({how})."
     if ghost:
-        return GHOST_SENTENCE
+        who = _occupant_sentence(processes or [], memory)
+        if not who:
+            return GHOST_SENTENCE
+        return (
+            f"{who} Ferme ce programme ; si la mémoire reste prise, un redémarrage "
+            "du PC est nécessaire."
+        )
     if binary is None and model is None:
         return (
-            "Aucun moteur local ne répond, et aucun n'est configuré : renseigne "
-            f"{BINARY_ENV} (llama-server) et {MODEL_ENV} (le .gguf) dans l'environnement d'UH."
+            "Aucun moteur local ne répond, et aucun n'est choisi : choisis le binaire "
+            "llama-server et le fichier .gguf dans cette page (ou renseigne "
+            f"{BINARY_ENV} et {MODEL_ENV} dans l'environnement d'UH)."
         )
     if binary is None:
-        return f"Aucun moteur local ne répond, et {BINARY_ENV} ne pointe vers aucun llama-server."
+        return (
+            "Aucun moteur local ne répond, et aucun binaire llama-server n'est choisi "
+            f"({BINARY_ENV} ne pointe vers rien)."
+        )
     if model is None:
-        return f"Aucun moteur local ne répond, et {MODEL_ENV} ne pointe vers aucun fichier .gguf."
+        return (
+            "Aucun moteur local ne répond, et aucun modèle .gguf n'est choisi "
+            f"({MODEL_ENV} ne pointe vers rien)."
+        )
     return "Aucun moteur local ne répond : UH peut démarrer le modèle configuré."
 
 
@@ -430,6 +577,17 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
     ollama = ollama_answers()
     memory = vram()
     ghost = bool(not running and not ollama and _ghost(memory))
+    # La liste n'est demandée que quand elle explique quelque chose : un second
+    # nvidia-smi à chaque poll serait un coût pour rien.
+    occupied = _worth_naming(memory)
+    processes = gpu_processes() if (not running and occupied) else []
+    sentence = _sentence(running, managed, binary, model, memory, ghost, processes)
+    if not running and not ghost and processes:
+        # Une carte pleine sans « ghost » (un moteur répond, ou la mémoire est
+        # ailleurs) : la phrase de base ne dit rien des 7 Go occupés.
+        who = _occupant_sentence(processes, memory)
+        if who:
+            sentence = f"{sentence} {who}"
     return {
         "llama": {
             "url": base,
@@ -444,20 +602,68 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
         },
         "ollama": {"url": ollama_url(), "running": ollama},
         "vram": memory,
+        "gpu_processes": processes,
         "ghost": ghost,
-        "sentence": _sentence(running, managed, binary, model, memory, ghost),
+        "sentence": sentence,
     }
 
 
 # --------------------------------------------------------------------------- #
 # démarrage / arrêt / VRAM
 # --------------------------------------------------------------------------- #
+#: `xxx-00001-of-00002.gguf` : llama.cpp ouvre le premier fragment et charge les
+#: suivants ; le budget doit compter le tout (mesuré le 12/12 : 12,5 Go comptés
+#: pour un modèle de 32,8 Go, soit 125 s de budget au lieu de 328 s).
+_SHARD = re.compile(r"^(?P<prefix>.+)-(?P<index>\d{5})-of-(?P<count>\d{5})\.gguf$", re.IGNORECASE)
+
+
+def _model_size_gb(model: Path) -> Optional[float]:
+    """Poids réel du modèle, fragments compris ; ``None`` si rien ne se lit."""
+    match = _SHARD.match(model.name)
+    total = 0
+    if match:
+        count = int(match.group("count"))
+        for index in range(1, count + 1):
+            shard = model.with_name(f"{match.group('prefix')}-{index:05d}-of-{count:05d}.gguf")
+            try:
+                total += shard.stat().st_size
+            except OSError:
+                continue
+    if not total:
+        try:
+            total = model.stat().st_size
+        except OSError:
+            return None
+    return total / GIB if total else None
+
+
+def start_budget(model: Optional[Path] = None, *, size_gb: Optional[float] = None) -> float:
+    """Combien de temps attendre ``/health`` : proportionnel au poids du modèle.
+
+    ``UH_LLAMA_START_TIMEOUT`` fixe le budget à la main quand l'opérateur sait ce
+    qu'il attend (un disque réseau, un modèle déjà en cache…).
+    """
+    override = (os.environ.get(START_TIMEOUT_ENV) or "").strip()
+    if override:
+        try:
+            return max(1.0, float(override))
+        except ValueError:
+            raise EngineError(
+                f"{START_TIMEOUT_ENV}={override!r} n'est pas un nombre de secondes", status=400
+            ) from None
+    if size_gb is None and model is not None:
+        size_gb = _model_size_gb(model)
+    if not size_gb:
+        return START_TIMEOUT
+    return min(START_TIMEOUT_MAX, max(START_TIMEOUT, SECONDS_PER_GB * size_gb))
+
+
 def start(
     confirm: bool = False,
     *,
     popen: Optional[Callable[..., Any]] = None,
     probe: Optional[Callable[[], bool]] = None,
-    timeout: float = START_TIMEOUT,
+    timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Lancer ``llama-server`` en enfant invisible. Refusé sans clic explicite."""
     if confirm is not True:
@@ -518,7 +724,8 @@ def start(
 
     child = _CHILD
     _record_pid(int(child.pid), str(binary), base)
-    deadline = time.monotonic() + max(1.0, timeout)
+    budget = timeout if timeout is not None else start_budget(model)
+    deadline = time.monotonic() + max(1.0, budget)
     while time.monotonic() < deadline:
         if check():
             return {"state": "started", **status()}
@@ -529,8 +736,14 @@ def start(
 
     # Il n'a pas répondu : on ne laisse pas traîner ce qu'on vient de lancer.
     _stop_child(child)
+    try:
+        size_label = f"{model.stat().st_size / GIB:.0f} Go"
+    except OSError:  # pragma: no cover - le fichier a disparu entre-temps
+        size_label = "taille inconnue"
     raise EngineError(
-        f"llama-server n'a pas répondu sur {base} en {int(timeout)} s — journal : {log}",
+        f"llama-server n'a pas répondu sur {base} en {int(budget)} s "
+        f"(budget calculé sur {size_label} de modèle ; {START_TIMEOUT_ENV} pour forcer) "
+        f"— journal : {log}",
         status=504,
         reason="start_timeout",
     )
@@ -641,10 +854,19 @@ def free_vram(confirm: bool = False, *, client: Optional[httpx.Client] = None) -
             f"{after.get('free_gb', '?')} Go libres sur {after.get('total_gb', '?')} Go."
         )
     elif after.get("measured"):
-        sentence = (
-            f"Rien à décharger : {after.get('used_gb')} Go utilisés sur "
-            f"{after.get('total_gb')} Go, dont le bureau Windows."
-        )
+        # Mesuré le 12/12 : « dont le bureau Windows » était faux, la carte était
+        # tenue par un jeu. Nommer les causes possibles vaut mieux que désigner un
+        # coupable qu'on n'a pas mesuré — et nommer le processus quand le pilote
+        # le donne vaut mieux que les deux.
+        who = _occupant_sentence(gpu_processes(), after) if _worth_naming(after) else ""
+        if who:
+            sentence = f"Rien à décharger. {who}"
+        else:
+            sentence = (
+                f"Rien à décharger : {after.get('used_gb')} Go utilisés sur "
+                f"{after.get('total_gb')} Go — la mémoire est tenue par un autre programme "
+                "(jeu, navigateur, montage) ou par le cache WDDM de Windows."
+            )
     else:
         sentence = "VRAM non mesurable sur cette machine (nvidia-smi absent)."
     return {
@@ -655,6 +877,117 @@ def free_vram(confirm: bool = False, *, client: Optional[httpx.Client] = None) -
         "ghost": ghost,
         "sentence": sentence,
     }
+
+
+# --------------------------------------------------------------------------- #
+# choisir le binaire et le modèle (U6b)
+# --------------------------------------------------------------------------- #
+#: Une seule fenêtre de choix à la fois : deux dialogues empilés sur le bureau
+#: sont impossibles à comprendre, et le second volerait le focus du premier.
+_BROWSING = threading.Lock()
+
+
+def _ask_path(kind: str) -> Optional[str]:
+    """Le dialogue système de Windows, macOS ou Linux (Tk), ou une erreur claire.
+
+    Un navigateur ne peut pas lire un chemin local : le dialogue s'ouvre donc
+    côté serveur, sur le bureau de la machine qui fait tourner ``uh web``. C'est
+    la seule façon de proposer un vrai « Parcourir » sans demander de taper
+    ``C:\\...\\modele.gguf`` à la main.
+    """
+    try:
+        import tkinter
+        from tkinter import filedialog
+    except Exception as exc:  # noqa: BLE001 - pas de Tk, pas d'écran, pas de dialogue
+        raise EngineError(
+            f"aucun dialogue système disponible ({type(exc).__name__}) : "
+            "écris le chemin à la main dans le champ",
+            status=409,
+            reason="no_dialog",
+        ) from exc
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+    except Exception:  # noqa: BLE001 - certains gestionnaires refusent, sans conséquence
+        pass
+    try:
+        if kind == "binary":
+            chosen = filedialog.askopenfilename(
+                title="Choisir llama-server",
+                filetypes=[("Exécutable", "*.exe"), ("Tous les fichiers", "*.*")],
+            )
+        else:
+            chosen = filedialog.askopenfilename(
+                title="Choisir le modèle (.gguf)",
+                filetypes=[("Modèle GGUF", "*.gguf"), ("Tous les fichiers", "*.*")],
+            )
+    finally:
+        root.destroy()
+    return chosen or None
+
+
+def browse(kind: str, *, picker: Optional[Callable[[str], Optional[str]]] = None) -> Dict[str, Any]:
+    """Ouvre le dialogue et rend le chemin choisi, sans rien enregistrer.
+
+    Choisir n'est pas adopter : l'écriture n'a lieu qu'au clic sur « Enregistrer »
+    (:func:`choose`), qui revalide le fichier. Un annulation rend
+    ``{"cancelled": true}``, pas une erreur.
+    """
+    if kind not in {"binary", "model"}:
+        raise EngineError("on ne choisit que le binaire ou le modèle", status=400)
+    if not _BROWSING.acquire(blocking=False):
+        raise EngineError(
+            "une fenêtre de choix est déjà ouverte sur le bureau",
+            status=409,
+            reason="already_open",
+        )
+    try:
+        chosen = (picker or _ask_path)(kind)
+    finally:
+        _BROWSING.release()
+    if not chosen:
+        return {"kind": kind, "cancelled": True}
+    return {"kind": kind, "cancelled": False, "path": str(chosen)}
+
+
+def choose(binary: str, model: str) -> Dict[str, Any]:
+    """Enregistre le binaire et le modèle choisis, après les avoir vérifiés.
+
+    Fail-closed : un chemin qui n'existe pas, un modèle qui n'est pas un
+    ``.gguf`` ou un moteur en cours d'exécution sont refusés **avant** toute
+    écriture. Un mauvais chemin enregistré ressemble ensuite à une panne du
+    moteur, et l'utilisateur n'a aucun moyen de le savoir.
+    """
+    if llama_answers():
+        raise EngineError(
+            "arrête le moteur avant de changer de binaire ou de modèle : "
+            "le fichier en cours d'exécution ne peut pas être remplacé à chaud",
+            status=409,
+            reason="engine_running",
+        )
+    bin_path = _clean_path(binary)
+    if bin_path is None:
+        raise EngineError(
+            f"le binaire « {(binary or '').strip()} » n'est pas un fichier existant",
+            status=400,
+            reason="bad_binary",
+        )
+    model_path = _clean_path(model)
+    if model_path is None:
+        raise EngineError(
+            f"le modèle « {(model or '').strip()} » n'est pas un fichier existant",
+            status=400,
+            reason="bad_model",
+        )
+    if model_path.suffix.lower() != ".gguf":
+        raise EngineError(
+            f"« {model_path.name} » n'est pas un .gguf : llama-server ne charge que ce format",
+            status=400,
+            reason="not_gguf",
+        )
+    _save_choice(bin_path, model_path)
+    return status()
 
 
 def stop_if_started() -> bool:
@@ -676,9 +1009,13 @@ __all__ = [
     "EngineError",
     "BINARY_ENV",
     "MODEL_ENV",
+    "browse",
+    "choose",
     "free_vram",
     "find_binary",
     "find_model",
+    "gpu_processes",
+    "start_budget",
     "llama_answers",
     "log_path",
     "ollama_answers",
