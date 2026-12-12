@@ -214,6 +214,21 @@ def _in_chain() -> set[str]:
     return set(router.pool.states)
 
 
+def endpoint_is_local(url: Any) -> bool:
+    """Un fournisseur qui répond sur la boucle locale est un moteur local, pas un cloud.
+
+    Mesuré le 12/12 : qwen4 (``llama-server`` sur ``127.0.0.1:8000``) s'affichait
+    « ☁️ API · qwen4 » dans le sélecteur, à côté de DeepSeek, parce qu'il a été
+    déclaré avec ``uh providers add``. On lit l'URL, jamais le nom : un nom ne dit
+    pas qui sert le modèle, une adresse si.
+    """
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return bool(host) and is_loopback_bind(host)
+
+
 def provider_rows() -> list[dict[str, Any]]:
     """Every known provider with a **count** of keys - never a value."""
     specs = catalog()
@@ -231,6 +246,9 @@ def provider_rows() -> list[dict[str, Any]]:
             {
                 "name": name,
                 "base_url": entry.get("base_url") or (spec.base_url if spec else ""),
+                "local": endpoint_is_local(
+                    entry.get("base_url") or (spec.base_url if spec else "")
+                ),
                 "model": entry.get("model") or first_model,
                 "keys": len(keys),
                 "verified": spec.verified if spec else "custom",
