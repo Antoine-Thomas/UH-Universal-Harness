@@ -1069,12 +1069,30 @@ function renderHistory(messages) {
   }
 }
 
+//: Mesuré le 12/12 sur qwen2.5:7b : lire 20 829 tokens de contexte prend 44,6 s
+//: avant le premier mot (468 tok/s), alors qu'un « salut » sur un modèle déjà chargé
+//: répond en 0,6 s. Un contexte long est donc la seule raison honnête d'une attente
+//: d'une minute — le compteur doit le dire, et dire quoi faire.
+const LONG_CONTEXT_TOKENS = 12000;
+
 function updateGauge(messages) {
   const characters = messages.reduce((sum, m) => sum + (m.content || "").length, 0);
   const tokens = Math.max(1, Math.round(characters / 4));
   const percent = Math.min(100, (tokens / 8000) * 100);
   $("gauge-fill").style.width = `${percent}%`;
-  $("gauge-label").textContent = `contexte ~${tokens} tok`;
+  const label = $("gauge-label");
+  label.textContent = `contexte ~${tokens} tok`;
+  if (tokens >= LONG_CONTEXT_TOKENS) {
+    const seconds = Math.round(tokens / 468);
+    label.textContent = `contexte ~${tokens} tok · ~${seconds} s avant le 1er mot`;
+    label.title =
+      `Un contexte de ${tokens} tokens se relit à chaque tour : environ ${seconds} s ` +
+      "avant le premier mot sur ce poste. Une nouvelle discussion repart de zéro.";
+    label.classList.add("gauge-long");
+  } else {
+    label.title = "";
+    label.classList.remove("gauge-long");
+  }
 }
 
 // ------------------------------------------------------------------ status --
@@ -4856,18 +4874,27 @@ function modeRefusalCard(data) {
 // (« récupérez de la VRAM ») et l'utilisateur ne sait pas ce qui manque. Deux
 // causes, deux phrases : la lecture seule se règle en changeant de mode, une
 // demande de dessin sans moteur d'image non (le mode n'y change rien).
+//
+// Mesuré le 12/12 : la première version listait les noms bruts
+// (`mcp__atelier__list_directory`, `desktop_click`, … dix-huit lignes de code dans
+// un pavé orange). Un utilisateur lambda y lit une panne, pas une explication. La
+// carte dit maintenant ce que le retrait empêche, combien d'outils sont concernés,
+// et garde les noms en infobulle pour qui les cherche.
 function withheldCard(data) {
-  const tools = (data.tools || []).map((name) => `\`${name}\``).join(", ") || "des outils";
+  const names = Array.isArray(data.tools) ? data.tools.map(String) : [];
+  const count = names.length;
+  const plural = count > 1 ? "s" : "";
   const mode = String(data.mode || "chat");
   const causes = Array.isArray(data.causes) ? data.causes : [];
   const readable = causes.includes("mode");
   const card = el("div", "mode-card-inline");
+  if (names.length) card.title = names.join(", ");
   const text = readable
-    ? `UH a retiré ${tools} de ce tour : le mode « ${mode} » est en lecture seule. ` +
-      "Pour dessiner ou exécuter du code, passez en mode dev (Atelier)."
-    : `UH a retiré ${tools} de ce tour : la demande est une fabrication d'image et aucun ` +
-      "moteur d'image n'est installé. Ce n'est pas une question de mode — une recherche de " +
-      "photo ou un graphique, eux, fonctionnent.";
+    ? `Écriture et exécution sont désactivées ce tour (${count} outil${plural}). ` +
+      `Le mode « ${mode} » est en lecture seule : passer en mode dev (Atelier) les rétablit.`
+    : `Les outils qui produiraient une image sont désactivés ce tour (${count} outil${plural}) : ` +
+      "aucun moteur d'image n'est installé. Ce n'est pas une question de mode — une recherche " +
+      "de photo ou un graphique par code, eux, fonctionnent.";
   card.appendChild(el("div", "mode-card-text", text));
   if (readable) {
     const button = artifactButton(

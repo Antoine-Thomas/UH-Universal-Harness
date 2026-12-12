@@ -360,7 +360,13 @@ export function createMachinePanel({ apiResult, $ }) {
     if (recommended) {
       host.appendChild(machineEntryCard(recommended));
     } else {
-      host.appendChild(machineLine("Aucun modèle du catalogue ne tient sur cette machine.", "machine-warning"));
+      // « Aucun modèle ne tient sur cette machine » était faux dès qu'une
+      // projection suivait (« carte libérée : qwen2.5:7b tiendrait »). Mesuré le
+      // 12/12 : les deux phrases se contredisaient à trois lignes d'écart. On dit
+      // l'instant, et les raisons disent le reste.
+      host.appendChild(
+        machineLine("Rien ne tient dans la mémoire libre à cet instant.", "machine-reason"),
+      );
     }
     for (const reason of reasons) host.appendChild(machineLine(reason, "machine-reason"));
 
