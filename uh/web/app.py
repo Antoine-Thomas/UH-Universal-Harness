@@ -647,6 +647,19 @@ def create_app(
     app_window: bool = False,
 ) -> FastAPI:
     app = FastAPI(title="UH", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(uh_config.ConfigError)
+    async def _config_refused(_request: Request, exc: uh_config.ConfigError) -> JSONResponse:
+        """Un refus d'écriture de configuration est une réponse, pas un 500.
+
+        Mesuré le 12/12 : sur un `config.toml` qui contient `[mcp]`, un clic
+        « Enregistrer » dans le panneau Fournisseurs renvoyait
+        `500 Internal Server Error` et laissait un traceback dans le journal. La
+        phrase du refus est déjà écrite pour être lue : elle part telle quelle, en
+        `409`, avec le chemin et la sortie de secours.
+        """
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
     cfg = cfg or uh_config.load()
     app.state.cfg = cfg
     app.state.token = token or _stable_token(rotate=False)
