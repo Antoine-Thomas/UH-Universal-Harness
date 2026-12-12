@@ -411,6 +411,29 @@ def _turn_window_or_zero(kind: str, model: str, images: list[str]) -> int:
         return 0
 
 
+def _card_reading(kind: str) -> dict:
+    """La VRAM au démarrage d'un tour local, quand elle est mesurée.
+
+    Un tour Ollama qui n'avance pas est souvent une carte pleine : mesuré le
+    12/12, 0,6 Go libres sur 8 et 120 s sans un mot, alors qu'il suffisait de
+    libérer la VRAM. Lu une fois au départ du tour, pas à chaque palier.
+    """
+    if str(kind or "") != "ollama":
+        return {}
+    from .. import engine as uh_engine
+
+    try:
+        read = uh_engine.vram()
+    except Exception:  # noqa: BLE001 - une mesure qui échoue ne bloque pas le tour
+        return {}
+    if not read.get("measured"):
+        return {}
+    return {
+        "vram_free_gb": round(float(read["free_mb"]) / 1024, 1),
+        "vram_total_gb": round(float(read["total_mb"]) / 1024, 1),
+    }
+
+
 def _toolsets(
     app: FastAPI,
     *,
@@ -2541,6 +2564,7 @@ def create_app(
             kind=str(kind or ""),
             window=_turn_window_or_zero(kind, model, turn_images),
             started=turn_started,
+            **_card_reading(kind),
         )
         _reasoning_sink["watcher"] = watcher
         stop_watch = threading.Event()
@@ -4485,7 +4509,7 @@ def create_app(
         from ..keys import read_providers as read_custom
         from ..providers import all_provider_kinds
         from ..providers_admin import catalog as provider_catalog
-        from ..providers_admin import endpoint_is_local, read_providers
+        from ..providers_admin import provider_is_local, read_providers
 
         def _local_menu() -> list[dict]:
             """Discovery and capability probes, off the event loop.
@@ -4538,7 +4562,7 @@ def create_app(
                     {
                         "id": model_spec.id,
                         "provider": spec_name,
-                        "local": endpoint_is_local(base_url),
+                        "local": provider_is_local(spec_name, base_url),
                         "note": "outils" if model_spec.tools else "",
                         "tools_ok": bool(model_spec.tools),
                     }
@@ -4556,7 +4580,7 @@ def create_app(
                         # Mesuré le 12/12 : qwen4 tournait sur 127.0.0.1:8000 et
                         # s'affichait « ☁️ API », à côté de DeepSeek. L'adresse dit
                         # qui sert le modèle ; le nom ne le dit pas.
-                        "local": endpoint_is_local(entry.get("base_url")),
+                        "local": provider_is_local(name, entry.get("base_url")),
                         "note": "",
                         # A hand-written provider entry says nothing about tools.
                         "tools_ok": None,
@@ -4571,7 +4595,7 @@ def create_app(
             "provider": app.state.kind,
             # Le modèle actif suit la même règle que la liste : une adresse de
             # boucle locale est locale, quel que soit le nom du fournisseur.
-            "local": app.state.kind == "ollama" or endpoint_is_local(current_base),
+            "local": provider_is_local(app.state.kind, current_base),
             "note": "actif",
             "tools_ok": (
                 _local_tools_ok(str(app.state.model)) if app.state.kind == "ollama" else None

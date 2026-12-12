@@ -342,3 +342,18 @@ def test_only_a_real_loopback_address_counts_as_local() -> None:
     assert endpoint_is_local("https://api.deepseek.com") is False
     assert endpoint_is_local("") is False
     assert endpoint_is_local(None) is False
+
+
+def test_a_loopback_gateway_that_serves_the_cloud_is_not_local() -> None:
+    """Mesuré le 12/12 : OmniRouter sur 127.0.0.1:20128 était classé « local ».
+
+    Son `auto/best-free` a quitté le groupe Cloud, et le sélectionner faisait
+    attendre un modèle local qui n'existe pas. Une adresse de boucle locale ne dit
+    pas ce qui répond derrière : un relais cloud reste cloud.
+    """
+    from uh.providers_admin import provider_is_local
+
+    assert provider_is_local("omnirouter", "http://127.0.0.1:20128") is False
+    assert provider_is_local("router", "http://127.0.0.1:20128") is False
+    assert provider_is_local("qwen4", "http://127.0.0.1:8000") is True
+    assert provider_is_local("deepseek", "https://api.deepseek.com") is False

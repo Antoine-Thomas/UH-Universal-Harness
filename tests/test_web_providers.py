@@ -535,16 +535,42 @@ def test_enabling_remote_with_consent_writes_both(
     assert cfg.get("router_strategy") == "round-robin"
 
 
-def test_a_config_file_with_a_table_answers_409_instead_of_crashing(
+def test_a_config_file_with_a_table_still_saves_the_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Mesuré le 12/12 : un `[mcp]` dans config.toml faisait un 500 sur PUT settings.
+    """Mesuré le 12/12 : un `[mcp]` dans config.toml rendait l'enregistrement impossible.
 
-    Le refus du writer plat est une décision (voir test_allowed_paths) ; ce qui
-    n'en était pas une, c'est un écran cassé. La phrase part en 409.
+    Le writer plat refusait le fichier entier (500, puis 409 après traduction). Il
+    réécrit désormais la zone plate seule : le réglage passe, et la table reste.
     """
     app = make_app(tmp_path, monkeypatch)
-    (tmp_path / "home" / "config.toml").write_text("[mcp]\nallowed = []\n", encoding="utf-8")
+    config = tmp_path / "home" / "config.toml"
+    config.write_text("[mcp]\nallowed = []\n", encoding="utf-8")
+
+    async def scenario():
+        async with client(app) as http:
+            return await http.put(
+                "/api/router/settings",
+                json={"allow_remote": True, "consent": True},
+                headers=AUTH,
+            )
+
+    response = run(scenario())
+
+    assert response.status_code == 200, response.text
+    written = config.read_text(encoding="utf-8")
+    assert "[mcp]\nallowed = []\n" in written, written
+    assert "allow_remote = true" in written, written
+
+
+def test_a_refusal_that_stays_a_refusal_is_a_409(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quand l'écriture est vraiment ambiguë, l'écran reçoit la phrase, pas un 500."""
+    app = make_app(tmp_path, monkeypatch)
+    config = tmp_path / "home" / "config.toml"
+    # La clé visée est définie *dans* la table : écrire deux fois serait ambigu.
+    config.write_text("[mcp]\nallow_remote = false\n", encoding="utf-8")
 
     async def scenario():
         async with client(app) as http:
@@ -557,8 +583,7 @@ def test_a_config_file_with_a_table_answers_409_instead_of_crashing(
     response = run(scenario())
 
     assert response.status_code == 409, response.text
-    assert "nested table" in response.json()["detail"]
-    assert "config.toml" in response.json()["detail"]
+    assert "aussi défini dans une table" in response.json()["detail"]
 
 
 def test_the_cloud_fallback_switch_is_refused_without_consent_then_persisted(
