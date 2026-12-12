@@ -465,6 +465,17 @@ def _worth_naming(memory: Dict[str, Any]) -> bool:
     return bool(total) and free < total / 2
 
 
+def _process_name(raw: str) -> str:
+    """Le nom du processus, quel que soit le séparateur rendu par le pilote.
+
+    ``os.path.basename`` ne coupe que le séparateur de l'hôte : sur un runner
+    Linux, ``F:\\…\\Cyberpunk2077.exe`` revenait entier (mesuré le 12/12, CI
+    Ubuntu de la PR #149). ``nvidia-smi`` rend un chemin Windows ou POSIX selon
+    la machine, donc on coupe sur les deux.
+    """
+    return re.split(r"[\\/]", (raw or "").strip())[-1]
+
+
 def gpu_processes() -> List[Dict[str, Any]]:
     """Les processus qui utilisent une carte, d'après ``nvidia-smi``.
 
@@ -487,7 +498,7 @@ def gpu_processes() -> List[Dict[str, Any]]:
             continue
         pid = int(parts[0]) if parts[0].isdigit() else 0
         used = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
-        found.append({"pid": pid, "name": os.path.basename(parts[1]), "used_mb": used})
+        found.append({"pid": pid, "name": _process_name(parts[1]), "used_mb": used})
     return found
 
 

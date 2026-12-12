@@ -553,3 +553,29 @@ def test_the_budget_counts_every_shard_of_a_split_model(tmp_path, monkeypatch) -
     # Le budget reste au plancher pour 2 Mio, mais il lit bien les DEUX fichiers :
     # le doublement se voit sur la taille, pas sur un budget déjà plafonné.
     assert engine.start_budget(first) == engine.START_TIMEOUT
+
+
+def test_the_process_name_is_split_on_the_driver_separator_whatever_the_host() -> None:
+    """Le pilote rend un chemin Windows **ou** POSIX selon la machine.
+
+    `os.path.basename` ne coupe que le séparateur de l'hôte : sur Linux, un
+    chemin Windows revenait entier (CI Ubuntu de la PR #149, mesuré le 12/12).
+    """
+    assert engine._process_name("F:\SteamLibrary\bin\x64\Cyberpunk2077.exe") == (
+        "Cyberpunk2077.exe"
+    )
+    assert engine._process_name("/usr/lib/llama-server") == "llama-server"
+    assert engine._process_name("  llama-server.exe  ") == "llama-server.exe"
+    assert engine._process_name("") == ""
+
+
+def test_gpu_processes_never_calls_the_host_basename(monkeypatch) -> None:
+    """Contre-épreuve portable : le code ne dépend plus de `os.path.basename`."""
+
+    def boom(_path):
+        raise AssertionError("basename de l'hôte appelé : le nom dépendrait de la plateforme")
+
+    monkeypatch.setattr(engine.os.path, "basename", boom)
+    monkeypatch.setattr(engine, "_run", lambda *a, **k: "42, F:\bin\llama-server.exe, [N/A]")
+
+    assert engine.gpu_processes() == [{"pid": 42, "name": "llama-server.exe", "used_mb": None}]
