@@ -499,3 +499,57 @@ def test_the_stop_route_needs_a_confirmation(tmp_path, monkeypatch) -> None:
     response = call(app, "POST", "/api/engine/stop", {})
 
     assert response.status_code == 400
+
+
+# --------------------------------------------------------------------------- #
+# budget de démarrage (proportionnel au poids du .gguf)
+# --------------------------------------------------------------------------- #
+def test_the_start_budget_follows_the_model_size(monkeypatch) -> None:
+    """Mesuré le 12/12 : 35 Go ne chargent pas en 120 s."""
+    monkeypatch.delenv(engine.START_TIMEOUT_ENV, raising=False)
+
+    assert engine.start_budget(size_gb=1.0) == engine.START_TIMEOUT, "plancher"
+    assert engine.start_budget(size_gb=35.2) == pytest.approx(352.0)
+    assert engine.start_budget(size_gb=500.0) == engine.START_TIMEOUT_MAX, "plafond"
+    assert engine.start_budget() == engine.START_TIMEOUT, "taille inconnue : plancher"
+
+
+def test_the_operator_can_force_the_budget(monkeypatch) -> None:
+    monkeypatch.setenv(engine.START_TIMEOUT_ENV, "45")
+    assert engine.start_budget(size_gb=35.0) == 45.0
+
+    monkeypatch.setenv(engine.START_TIMEOUT_ENV, "trois")
+    with pytest.raises(engine.EngineError) as caught:
+        engine.start_budget(size_gb=35.0)
+
+    assert caught.value.status == 400
+    assert "pas un nombre de secondes" in str(caught.value)
+
+
+def test_a_server_that_never_answers_names_the_budget_and_the_way_out(
+    tmp_path, monkeypatch
+) -> None:
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+
+    with pytest.raises(engine.EngineError) as caught:
+        engine.start(confirm=True, popen=lambda *a, **k: FakeChild(), timeout=1)
+
+    assert caught.value.status == 504
+    assert engine.START_TIMEOUT_ENV in str(caught.value)
+    assert "budget calculé sur" in str(caught.value)
+
+
+def test_the_budget_counts_every_shard_of_a_split_model(tmp_path, monkeypatch) -> None:
+    """Mesuré le 12/12 : 12,5 Go comptés pour un modèle de 32,8 Go en deux fragments."""
+    monkeypatch.delenv(engine.START_TIMEOUT_ENV, raising=False)
+    for index in (1, 2):
+        shard = tmp_path / f"qwen4-0000{index}-of-00002.gguf"
+        shard.write_bytes(b"x" * (1024 * 1024))  # 1 Mio par fragment
+
+    first = tmp_path / "qwen4-00001-of-00002.gguf"
+    assert engine._model_size_gb(first) == pytest.approx(2 / 1024, rel=0.01)
+
+    # Le budget reste au plancher pour 2 Mio, mais il lit bien les DEUX fichiers :
+    # le doublement se voit sur la taille, pas sur un budget déjà plafonné.
+    assert engine.start_budget(first) == engine.START_TIMEOUT

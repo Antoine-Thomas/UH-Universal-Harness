@@ -36,6 +36,9 @@ def _closed_url() -> str:
 #: The names a live process of the developer's rewrites, **name for name**.
 #: `uh-web.log.1` is the product rotating its own journal (a numeric suffix the
 #: product adds), and `uh.db-wal`/`uh.db-shm` are SQLite's sidecars of a WAL store.
+#: `engine.json` holds the binary and the .gguf chosen from the Machine page: a
+#: live `uh web` writes it the moment the operator saves, so a gate running beside
+#: that window would read the operator's own click as a leak (measured 12/12).
 #: Everything else is matched exactly: `uhb.pid.bak` is an ordinary file and it is
 #: seen. A prefix match (`startswith`) exempted anything that began with one of
 #: these names, which is how a backup of the pid slipped through (review of #79).
@@ -46,7 +49,8 @@ _VOLATILE_NAME = re.compile(
     r"|uhb\.log(?:\.\d+)?"
     r"|uhb\.pid"
     r"|uh-web\.ps1"
-    r"|uh-web\.ico)"
+    r"|uh-web\.ico"
+    r"|engine\.json)"
 )
 
 

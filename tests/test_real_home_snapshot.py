@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 def _snapshot(directory: Path) -> dict[str, tuple[int, int]]:
     """Le cliché réel de la suite, importé depuis `tests/conftest.py`."""
@@ -46,6 +48,46 @@ def test_a_pid_appearing_mid_run_is_not_a_leak(tmp_path: Path) -> None:
     (tmp_path / "uhb.pid").write_text("5127", encoding="utf-8")
 
     assert _snapshot(tmp_path) == before
+
+
+def test_a_model_choice_saved_by_a_live_window_is_not_a_leak(tmp_path: Path) -> None:
+    """`engine.json` naît au clic « Enregistrer » d'un `uh web` vivant.
+
+    Mesuré le 12/12 : le gate a refusé un push légitime parce que le clic de
+    l'opérateur, dans la fenêtre d'à côté, venait d'écrire ce fichier.
+    """
+    before = _snapshot(tmp_path)
+
+    (tmp_path / "engine.json").write_text('{"binary": "x", "model": "y"}\n', encoding="utf-8")
+
+    assert _snapshot(tmp_path) == before
+
+
+def test_the_choice_file_name_stays_exact(tmp_path: Path) -> None:
+    """`engine.json.bak` n'est pas le fichier du produit : il doit être vu."""
+    before = _snapshot(tmp_path)
+
+    (tmp_path / "engine.json.bak").write_text("{}", encoding="utf-8")
+
+    assert _snapshot(tmp_path) != before
+
+
+def test_the_audit_hook_still_refuses_a_test_writing_the_choice_file() -> None:
+    """L'exemption du cliché n'ouvre pas l'écriture : le hook tranche à l'appel.
+
+    Le cliché ignore `engine.json` parce qu'une fenêtre vivante l'écrit ; un TEST
+    qui l'écrirait, lui, doit être arrêté avant l'écriture. Le fichier peut
+    légitimement exister (l'opérateur a choisi son modèle) : ce qui compte est
+    qu'il n'ait pas bougé.
+    """
+    target = Path.home() / ".uh" / "engine.json"
+    before = target.read_text(encoding="utf-8") if target.exists() else None
+
+    with pytest.raises(AssertionError, match="isolation leak"):
+        target.write_text("{}", encoding="utf-8")
+
+    after = target.read_text(encoding="utf-8") if target.exists() else None
+    assert after == before, "le vrai engine.json n'a pas bougé"
 
 
 def test_a_credential_written_mid_run_still_trips_the_guard(tmp_path: Path) -> None:

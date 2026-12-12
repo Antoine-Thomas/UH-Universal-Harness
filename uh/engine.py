@@ -24,6 +24,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -55,8 +56,17 @@ PROBE_TIMEOUT = 1.5
 #: Un 35B en Q4 a besoin de charger 20 Go depuis le disque : mesuré 20-30 s pour
 #: le premier token, et davantage sur un disque froid.
 START_TIMEOUT = 120.0
+#: Secondes par Go de ``.gguf``. Mesuré le 12/12 : 35 Go en deux fragments sur une
+#: carte de 8 Go — le plancher de 120 s expirait pendant le chargement, UH tuait le
+#: serveur qu'il venait de lancer, et l'utilisateur lisait un échec alors que le
+#: modèle chargeait normalement.
+SECONDS_PER_GB = 10.0
+#: Plafond : au-delà, on n'attend plus, on demande à l'opérateur de forcer.
+START_TIMEOUT_MAX = 900.0
+START_TIMEOUT_ENV = "UH_LLAMA_START_TIMEOUT"
 STOP_TIMEOUT = 20.0
 POLL_INTERVAL = 0.5
+GIB = 1024**3
 
 #: En dessous, la VRAM occupée est celle du bureau : mesuré le 11/12 sur une
 #: 3070 Ti 8 Go, 1353 Mo utilisés sans aucun moteur lancé. Au-dessus, c'est un
@@ -590,12 +600,59 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # démarrage / arrêt / VRAM
 # --------------------------------------------------------------------------- #
+#: `xxx-00001-of-00002.gguf` : llama.cpp ouvre le premier fragment et charge les
+#: suivants ; le budget doit compter le tout (mesuré le 12/12 : 12,5 Go comptés
+#: pour un modèle de 32,8 Go, soit 125 s de budget au lieu de 328 s).
+_SHARD = re.compile(r"^(?P<prefix>.+)-(?P<index>\d{5})-of-(?P<count>\d{5})\.gguf$", re.IGNORECASE)
+
+
+def _model_size_gb(model: Path) -> Optional[float]:
+    """Poids réel du modèle, fragments compris ; ``None`` si rien ne se lit."""
+    match = _SHARD.match(model.name)
+    total = 0
+    if match:
+        count = int(match.group("count"))
+        for index in range(1, count + 1):
+            shard = model.with_name(f"{match.group('prefix')}-{index:05d}-of-{count:05d}.gguf")
+            try:
+                total += shard.stat().st_size
+            except OSError:
+                continue
+    if not total:
+        try:
+            total = model.stat().st_size
+        except OSError:
+            return None
+    return total / GIB if total else None
+
+
+def start_budget(model: Optional[Path] = None, *, size_gb: Optional[float] = None) -> float:
+    """Combien de temps attendre ``/health`` : proportionnel au poids du modèle.
+
+    ``UH_LLAMA_START_TIMEOUT`` fixe le budget à la main quand l'opérateur sait ce
+    qu'il attend (un disque réseau, un modèle déjà en cache…).
+    """
+    override = (os.environ.get(START_TIMEOUT_ENV) or "").strip()
+    if override:
+        try:
+            return max(1.0, float(override))
+        except ValueError:
+            raise EngineError(
+                f"{START_TIMEOUT_ENV}={override!r} n'est pas un nombre de secondes", status=400
+            ) from None
+    if size_gb is None and model is not None:
+        size_gb = _model_size_gb(model)
+    if not size_gb:
+        return START_TIMEOUT
+    return min(START_TIMEOUT_MAX, max(START_TIMEOUT, SECONDS_PER_GB * size_gb))
+
+
 def start(
     confirm: bool = False,
     *,
     popen: Optional[Callable[..., Any]] = None,
     probe: Optional[Callable[[], bool]] = None,
-    timeout: float = START_TIMEOUT,
+    timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Lancer ``llama-server`` en enfant invisible. Refusé sans clic explicite."""
     if confirm is not True:
@@ -656,7 +713,8 @@ def start(
 
     child = _CHILD
     _record_pid(int(child.pid), str(binary), base)
-    deadline = time.monotonic() + max(1.0, timeout)
+    budget = timeout if timeout is not None else start_budget(model)
+    deadline = time.monotonic() + max(1.0, budget)
     while time.monotonic() < deadline:
         if check():
             return {"state": "started", **status()}
@@ -667,8 +725,14 @@ def start(
 
     # Il n'a pas répondu : on ne laisse pas traîner ce qu'on vient de lancer.
     _stop_child(child)
+    try:
+        size_label = f"{model.stat().st_size / GIB:.0f} Go"
+    except OSError:  # pragma: no cover - le fichier a disparu entre-temps
+        size_label = "taille inconnue"
     raise EngineError(
-        f"llama-server n'a pas répondu sur {base} en {int(timeout)} s — journal : {log}",
+        f"llama-server n'a pas répondu sur {base} en {int(budget)} s "
+        f"(budget calculé sur {size_label} de modèle ; {START_TIMEOUT_ENV} pour forcer) "
+        f"— journal : {log}",
         status=504,
         reason="start_timeout",
     )
@@ -940,6 +1004,7 @@ __all__ = [
     "find_binary",
     "find_model",
     "gpu_processes",
+    "start_budget",
     "llama_answers",
     "log_path",
     "ollama_answers",
