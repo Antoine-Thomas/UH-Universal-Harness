@@ -272,6 +272,7 @@ def test_freeing_vram_with_nothing_to_unload_does_not_blame_the_desktop(
         },
     )
     monkeypatch.setattr(engine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/ps":
@@ -283,6 +284,91 @@ def test_freeing_vram_with_nothing_to_unload_does_not_blame_the_desktop(
     assert result["unloaded"] == []
     assert "bureau Windows" not in result["sentence"]
     assert "jeu" in result["sentence"] and "cache WDDM" in result["sentence"]
+
+
+def test_naming_processes_only_when_the_card_is_really_loaded() -> None:
+    """À 2,2 Go sur 8, nommer `explorer.exe` serait du bruit (mesuré le 12/12)."""
+    assert engine._worth_naming({"measured": True, "total_mb": 8192, "free_mb": 5809}) is False
+    assert engine._worth_naming({"measured": True, "total_mb": 8192, "free_mb": 506}) is True
+    assert engine._worth_naming({"measured": False}) is False
+
+
+def test_a_lightly_used_card_says_nothing_about_its_processes(tmp_path, monkeypatch) -> None:
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: True)
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 2209,
+            "free_mb": 5809,
+            "total_gb": 8.0,
+            "used_gb": 2.2,
+            "free_gb": 5.7,
+        },
+    )
+
+    state = engine.status()
+
+    assert "La carte est utilisée par" not in state["sentence"]
+    assert state["gpu_processes"] == []
+
+
+def test_gpu_processes_parses_the_driver_and_never_invents_memory(monkeypatch) -> None:
+    monkeypatch.setattr(
+        engine,
+        "_run",
+        lambda *a, **k: (
+            "26084, TextInputHost.exe, [N/A]\n"
+            "6940, F:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077\\bin\\x64\\Cyberpunk2077.exe, [N/A]"
+        ),
+    )
+
+    found = engine.gpu_processes()
+
+    assert [item["name"] for item in found] == ["TextInputHost.exe", "Cyberpunk2077.exe"]
+    assert found[1]["pid"] == 6940
+    assert found[1]["used_mb"] is None, "WDDM ne donne pas la mémoire par processus"
+
+
+def test_gpu_processes_keeps_the_number_when_the_driver_gives_one(monkeypatch) -> None:
+    monkeypatch.setattr(engine, "_run", lambda *a, **k: "6940, Cyberpunk2077.exe, 5120")
+
+    assert engine.gpu_processes() == [{"pid": 6940, "name": "Cyberpunk2077.exe", "used_mb": 5120}]
+
+
+def test_the_sentence_names_the_program_that_holds_the_card(tmp_path, monkeypatch) -> None:
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: False)
+    monkeypatch.setattr(
+        engine,
+        "gpu_processes",
+        lambda: [{"pid": 6940, "name": "Cyberpunk2077.exe", "used_mb": None}],
+    )
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7642,
+            "free_mb": 550,
+            "total_gb": 8.0,
+            "used_gb": 7.5,
+            "free_gb": 0.5,
+        },
+    )
+
+    state = engine.status()
+
+    assert "Cyberpunk2077.exe (pid 6940)" in state["sentence"]
+    assert "le pilote ne donne pas la VRAM par processus" in state["sentence"]
+    assert "7.5 Go utilisés au total" in state["sentence"]
+    assert state["gpu_processes"] == [{"pid": 6940, "name": "Cyberpunk2077.exe", "used_mb": None}]
 
 
 def test_free_vram_refuses_without_a_click(tmp_path, monkeypatch) -> None:
@@ -298,6 +384,8 @@ def test_ghost_vram_is_named_instead_of_read_as_a_shortage(tmp_path, monkeypatch
     _configure(monkeypatch, tmp_path)
     monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
     monkeypatch.setattr(engine, "ollama_answers", lambda url=None: False)
+    # Le pilote ne nomme personne : c'est le cas où la phrase à deux causes parle.
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
     monkeypatch.setattr(
         engine,
         "vram",

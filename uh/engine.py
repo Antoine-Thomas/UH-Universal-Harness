@@ -440,6 +440,67 @@ def _ghost(memory: Dict[str, Any]) -> bool:
     return int(memory.get("used_mb") or 0) >= GHOST_MIN_MB
 
 
+def _worth_naming(memory: Dict[str, Any]) -> bool:
+    """Nommer les processus n'a de sens que si la carte est vraiment chargée.
+
+    Mesuré le 12/12 : à 2,2 Go sur 8, la liste nommait `explorer.exe`,
+    `TextInputHost.exe` et dix-huit autres clients GPU du bureau — du bruit. Le
+    seuil est la moitié de la carte : au-delà, la mémoire manque pour un modèle et
+    la question « qui la tient ? » a une réponse utile.
+    """
+    if not memory.get("measured"):
+        return False
+    total = int(memory.get("total_mb") or 0)
+    free = int(memory.get("free_mb") or 0)
+    return bool(total) and free < total / 2
+
+
+def gpu_processes() -> List[Dict[str, Any]]:
+    """Les processus qui utilisent une carte, d'après ``nvidia-smi``.
+
+    Sous WDDM, le pilote rend ``[N/A]`` pour la mémoire par processus : ``used_mb``
+    vaut alors ``None``. On nomme donc le processus et on n'invente aucun chiffre —
+    « Cyberpunk2077.exe utilise la carte » est vrai, « il utilise 7 Go » ne serait
+    pas mesuré.
+    """
+    text = _run(
+        [
+            "nvidia-smi",
+            "--query-compute-apps=pid,process_name,used_memory",
+            "--format=csv,noheader,nounits",
+        ]
+    )
+    found: List[Dict[str, Any]] = []
+    for line in (text or "").splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 2 or not parts[1] or parts[1].lower() == "process_name":
+            continue
+        pid = int(parts[0]) if parts[0].isdigit() else 0
+        used = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
+        found.append({"pid": pid, "name": os.path.basename(parts[1]), "used_mb": used})
+    return found
+
+
+def _occupant_sentence(processes: List[Dict[str, Any]], memory: Dict[str, Any]) -> str:
+    """Nommer ce qui tient la carte, ou "" quand on ne sait rien.
+
+    Mesuré le 12/12 : la carte était tenue par un jeu et la phrase accusait
+    « le bureau Windows », puis aurait annoncé un redémarrage. Quand le pilote
+    nomme des processus, on les nomme ; quand il n'en nomme aucun, on se taît ici
+    et l'appelant garde sa phrase à deux causes (autre programme, ou cache WDDM).
+    """
+    names = [f"{item['name']} (pid {item['pid']})" for item in processes if item.get("name")]
+    if not names:
+        return ""
+    shown = ", ".join(names[:3])
+    more = f" et {len(names) - 3} autre(s)" if len(names) > 3 else ""
+    total = f" · {memory.get('used_gb')} Go utilisés au total" if memory.get("measured") else ""
+    return (
+        f"La carte est utilisée par {shown}{more} ; le pilote ne donne pas la VRAM "
+        f"par processus sous WDDM{total}."
+    )
+
+
 def _sentence(
     running: bool,
     managed: bool,
@@ -447,13 +508,20 @@ def _sentence(
     model: Optional[Path],
     memory: Dict[str, Any],
     ghost: bool,
+    processes: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     if running:
         used = f" · ~{memory.get('used_gb')} Go de VRAM utilisés" if memory.get("measured") else ""
         how = "lancé par UH" if managed else "lancé à la main"
         return f"Moteur local actif sur le port {LLAMA_PORT}{used} ({how})."
     if ghost:
-        return GHOST_SENTENCE
+        who = _occupant_sentence(processes or [], memory)
+        if not who:
+            return GHOST_SENTENCE
+        return (
+            f"{who} Ferme ce programme ; si la mémoire reste prise, un redémarrage "
+            "du PC est nécessaire."
+        )
     if binary is None and model is None:
         return (
             "Aucun moteur local ne répond, et aucun n'est choisi : choisis le binaire "
@@ -488,6 +556,17 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
     ollama = ollama_answers()
     memory = vram()
     ghost = bool(not running and not ollama and _ghost(memory))
+    # La liste n'est demandée que quand elle explique quelque chose : un second
+    # nvidia-smi à chaque poll serait un coût pour rien.
+    occupied = _worth_naming(memory)
+    processes = gpu_processes() if (not running and occupied) else []
+    sentence = _sentence(running, managed, binary, model, memory, ghost, processes)
+    if not running and not ghost and processes:
+        # Une carte pleine sans « ghost » (un moteur répond, ou la mémoire est
+        # ailleurs) : la phrase de base ne dit rien des 7 Go occupés.
+        who = _occupant_sentence(processes, memory)
+        if who:
+            sentence = f"{sentence} {who}"
     return {
         "llama": {
             "url": base,
@@ -502,8 +581,9 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
         },
         "ollama": {"url": ollama_url(), "running": ollama},
         "vram": memory,
+        "gpu_processes": processes,
         "ghost": ghost,
-        "sentence": _sentence(running, managed, binary, model, memory, ghost),
+        "sentence": sentence,
     }
 
 
@@ -701,12 +781,17 @@ def free_vram(confirm: bool = False, *, client: Optional[httpx.Client] = None) -
     elif after.get("measured"):
         # Mesuré le 12/12 : « dont le bureau Windows » était faux, la carte était
         # tenue par un jeu. Nommer les causes possibles vaut mieux que désigner un
-        # coupable qu'on n'a pas mesuré.
-        sentence = (
-            f"Rien à décharger : {after.get('used_gb')} Go utilisés sur "
-            f"{after.get('total_gb')} Go — la mémoire est tenue par un autre programme "
-            "(jeu, navigateur, montage) ou par le cache WDDM de Windows."
-        )
+        # coupable qu'on n'a pas mesuré — et nommer le processus quand le pilote
+        # le donne vaut mieux que les deux.
+        who = _occupant_sentence(gpu_processes(), after) if _worth_naming(after) else ""
+        if who:
+            sentence = f"Rien à décharger. {who}"
+        else:
+            sentence = (
+                f"Rien à décharger : {after.get('used_gb')} Go utilisés sur "
+                f"{after.get('total_gb')} Go — la mémoire est tenue par un autre programme "
+                "(jeu, navigateur, montage) ou par le cache WDDM de Windows."
+            )
     else:
         sentence = "VRAM non mesurable sur cette machine (nvidia-smi absent)."
     return {
@@ -854,6 +939,7 @@ __all__ = [
     "free_vram",
     "find_binary",
     "find_model",
+    "gpu_processes",
     "llama_answers",
     "log_path",
     "ollama_answers",
