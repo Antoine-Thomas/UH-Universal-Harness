@@ -13,6 +13,9 @@ const state = {
   sessionId: null,
   streaming: false,
   abort: null,
+  //: La dernière explication de retrait d'outils montrée : la même ne se répète pas
+  //: au tour suivant (mesuré le 12/12 : la carte revenait à chaque message).
+  lastWithheldSignature: "",
   commands: [],
   paletteIndex: 0,
   filtered: [],
@@ -2907,6 +2910,7 @@ async function sendMessage(text, options = {}) {
           });
         } else if (event === "tools_withheld") {
           guardedStep("tools_withheld", () => {
+            // null = même explication que le tour précédent : rien à redire.
             withheldCard(data);
           });
         } else if (event === "notice") {
@@ -4857,6 +4861,8 @@ async function toggleModeFromBadge() {
 // One call, used by the badge and by the refusal card: switch, then report.
 async function applyMode(mode) {
   const answer = await api("/api/uhb/mode", { method: "POST", body: JSON.stringify({ mode }) });
+  // Le mode change : l'explication redevient utile au prochain tour.
+  state.lastWithheldSignature = "";
   await refreshModeBadge();
   return answer;
 }
@@ -4911,6 +4917,12 @@ function withheldCard(data) {
   const readable = causes.includes("mode");
   const card = el("div", "mode-card-inline");
   if (names.length) card.title = names.join(", ");
+  // Une même explication ne se répète pas à chaque tour : mesuré le 12/12, la carte
+  // revenait à chaque message alors que rien n'avait changé. Elle réapparaît dès que
+  // la cause change (autre mode, autres outils).
+  const signature = `${mode}|${names.sort().join(",")}|${causes.slice().sort().join(",")}`;
+  if (signature === state.lastWithheldSignature) return null;
+  state.lastWithheldSignature = signature;
   const text = readable
     ? `Écriture et exécution sont désactivées ce tour (${count} outil${plural}). ` +
       `Le mode « ${mode} » est en lecture seule : passer en mode dev (Atelier) les rétablit.`

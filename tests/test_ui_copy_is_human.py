@@ -70,3 +70,18 @@ def test_the_withheld_banner_is_a_thin_band_not_an_alarm() -> None:
 
 def test_the_long_context_colour_exists() -> None:
     assert ".telem-gauge-label.gauge-long" in _read("style.css")
+
+
+def test_the_same_withheld_explanation_is_not_repeated_every_turn() -> None:
+    """Mesuré le 12/12 : la carte revenait à chaque message, rien n'ayant changé."""
+    client = _read("app.js")
+
+    assert 'state.lastWithheldSignature = ""' in client, "le champ existe et se réinitialise"
+    assert "if (signature === state.lastWithheldSignature) return null;" in client
+    assert "state.lastWithheldSignature = signature;" in client
+
+
+def test_changing_the_mode_makes_the_explanation_useful_again() -> None:
+    body = _function_body(_read("app.js"), "applyMode")
+
+    assert 'state.lastWithheldSignature = ""' in body, "changer de mode réarme la carte"
