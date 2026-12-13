@@ -109,6 +109,36 @@ def ensure(target: Optional[str] = None, timeout: float = START_TIMEOUT) -> str:
     return NOT_INSTALLED
 
 
+def loaded(target: Optional[str] = None, timeout: float = PROBE_TIMEOUT) -> list:
+    """Modèles résidents en VRAM selon Ollama, avec leur taille : jamais une exception.
+
+    Mesuré le 13/12 : le panneau « Moteur local » affichait 7,3 Go pris sur 8 Go et
+    nommait `explorer.exe` et `NVIDIA Overlay.exe` — parce que WDDM ne donne pas la
+    VRAM par processus. Le vrai occupant était `qwen3:8b`, chargé par Ollama à
+    6,3 Go, et il générait à **2,43 tok/s** (relevé dans `server.log`). On demande
+    donc à Ollama qui il tient, au lieu de deviner par les processus du bureau.
+    """
+    try:
+        with httpx.Client(timeout=timeout) as http:
+            payload = http.get(f"{(target or url())}/api/ps").json()
+    except Exception:  # noqa: BLE001 - une sonde muette n'est pas une erreur
+        return []
+    entries = payload.get("models") if isinstance(payload, dict) else None
+    answer = []
+    for entry in entries or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        vram = entry.get("size_vram") or 0
+        answer.append(
+            {
+                "name": str(entry["name"]),
+                "vram_gb": round(float(vram) / 1024**3, 2) if vram else 0.0,
+                "expires_at": str(entry.get("expires_at") or ""),
+            }
+        )
+    return answer
+
+
 def models(target: Optional[str] = None, timeout: float = PROBE_TIMEOUT) -> list:
     """Installed model names, or an empty list - never an exception."""
     try:

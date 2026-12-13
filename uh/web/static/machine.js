@@ -60,6 +60,7 @@ export function createEnginePanel({ apiResult }) {
     const box = document.createElement("div");
     box.className = "machine-entry engine-box";
     const llama = data.llama || {};
+    const ollama = data.ollama || {};
     const vram = data.vram || {};
     box.appendChild(line("Moteur local", "machine-title"));
     box.appendChild(line(data.sentence || "état inconnu", llama.running ? "machine-reason" : "machine-warning"));
@@ -71,6 +72,15 @@ export function createEnginePanel({ apiResult }) {
         ),
       );
     }
+    // Qui tient la carte, quand Ollama le sait : la liste des processus du bureau
+    // (explorer.exe, NVIDIA Overlay…) ne dit rien de la VRAM sous WDDM et faisait
+    // chercher au mauvais endroit (mesuré le 13/12 : 7,3 Go pris, occupant muet).
+    if (data.holder_note) box.appendChild(line(data.holder_note, "machine-reason"));
+    if (ollama.running) {
+      // Un tag Ollama n'a pas besoin de llama-server : le panneau le dit, sinon
+      // « moteur local » laisse croire que le binaire configuré tourne.
+      box.appendChild(line(`Ollama répond sur ${ollama.url || "127.0.0.1:11434"}`, "machine-entry-meta"));
+    }
     const actions = document.createElement("div");
     actions.className = "machine-actions";
     if (llama.running) {
@@ -81,10 +91,18 @@ export function createEnginePanel({ apiResult }) {
       const start = action("Démarrer le moteur local", "primary", (event) =>
         call("/api/engine/start", container, event.currentTarget),
       );
+      // Le bouton démarre **llama-server**, donc il exige les deux fichiers — c'est
+      // l'invariant que ce panneau protège depuis le lot U6b, et le test e2e le
+      // vérifie. U6c ne le contredit pas : quand un `.gguf` est configuré, le bouton
+      // suit le modèle choisi dans le sélecteur (un tag Ollama démarre Ollama). Sans
+      // configuration, un tag n'a pas besoin de ce bouton : Ollama le charge au
+      // premier message, et la phrase au-dessus le dit déjà.
       start.disabled = !llama.configured;
-      if (!llama.configured) {
+      if (start.disabled) {
         // Plus de renvoi vers UH_LLAMA_BINARY : le choix se fait ici (U6b).
         start.title = "Choisis d'abord le binaire et le modèle ci-dessous.";
+      } else {
+        start.title = "Démarre le moteur qui sert le modèle choisi dans le sélecteur.";
       }
       actions.appendChild(start);
     }
@@ -96,7 +114,16 @@ export function createEnginePanel({ apiResult }) {
     box.appendChild(actions);
     if (llama.configured) {
       box.appendChild(line(`Binaire : ${short(llama.binary)}`, "machine-entry-meta"));
-      box.appendChild(line(`Modèle : ${short(llama.model)}`, "machine-entry-meta"));
+      // « Configuration » et non « ce qui tourne » : le 13/12, l'opérateur a lu
+      // « Modèle : Qwen4…gguf » et en a conclu que Qwen4 occupait la carte, alors
+      // que `llama-server` ne tournait pas — c'était `qwen3:8b` via Ollama.
+      const state = llama.running ? "chargé" : "configuré, non chargé";
+      box.appendChild(line(`Modèle : ${short(llama.model)} (${state})`, "machine-entry-meta"));
+      if (llama.oversized && llama.oversized_note) {
+        // Un 35B sur 8 Go n'est pas un bug : c'est une démonstration. Le dire avant
+        // que l'utilisateur croie que son application est cassée.
+        box.appendChild(line(llama.oversized_note, "machine-warning"));
+      }
     } else {
       box.appendChild(picker(container, llama));
     }
@@ -345,7 +372,13 @@ export function createMachinePanel({ apiResult, $ }) {
     if (recommended) {
       host.appendChild(machineEntryCard(recommended));
     } else {
-      host.appendChild(machineLine("Aucun modèle du catalogue ne tient sur cette machine.", "machine-warning"));
+      // « Aucun modèle ne tient sur cette machine » était faux dès qu'une
+      // projection suivait (« carte libérée : qwen2.5:7b tiendrait »). Mesuré le
+      // 12/12 : les deux phrases se contredisaient à trois lignes d'écart. On dit
+      // l'instant, et les raisons disent le reste.
+      host.appendChild(
+        machineLine("Rien ne tient dans la mémoire libre à cet instant.", "machine-reason"),
+      );
     }
     for (const reason of reasons) host.appendChild(machineLine(reason, "machine-reason"));
 

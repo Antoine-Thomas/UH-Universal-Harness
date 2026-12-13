@@ -1060,6 +1060,25 @@ _DRAWN_PHRASE = re.compile(
     + r")\b"
 )
 
+#: Mots qui disent *comment* dessiner : du code, pas une image générée. Mesuré le
+#: 12/12 au soir : « dessine un chien en vectoriel » retirait `execute_code`, et le
+#: modele repondait « je n'ai pas la capacite de dessiner ». Un rendu vectoriel
+#: (SVG), un tracé matplotlib ou un dessin en ASCII EST du code : la demande nomme
+#: le moyen, elle n'est donc pas une fabrication d'image.
+CODE_RENDERING_WORDS = (
+    "vectoriel",
+    "vectorielle",
+    "vectoriels",
+    "vectorielles",
+    "vector",
+    "svg",
+    "matplotlib",
+    "python",
+    "turtle",
+    "ascii",
+    "diagramme",
+)
+
 #: Une phrase, deux options, aucune action. G13 remplacera ce texte par un vrai
 #: choix de capacités (registre, coût, VRAM mesurée) ; d'ici là, le chat le dit.
 GENERATION_NOTICE = (
@@ -1105,9 +1124,16 @@ def wants_generation(text: str) -> bool:
     une recherche d'image » et « fais un rapport sur les images » devenaient des
     demandes de dessin, et le garde retirait l'outil utile (mesuré le 03/12).
 
+    Exception : une demande qui dit *comment* dessiner en code. Mesuré le 12/12 au
+    soir : « dessine un chien en vectoriel » retirait `execute_code`, alors qu'un
+    rendu vectoriel EST du code — la phrase nomme le moyen, donc ce n'est pas une
+    fabrication d'image.
+
     :data:`GENERATION_WORDS` reste la liste publique, et un test vérifie que chaque
     mot qu'elle annonce est bien utilisé par l'une de ces deux règles.
     """
+    if _hits(text, CODE_RENDERING_WORDS):
+        return False
     if _hits(text, IMAGE_MAKING_VERBS):
         return True
     return bool(_DRAWN_PHRASE.search(_fold(text)))

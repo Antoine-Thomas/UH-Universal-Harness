@@ -467,21 +467,30 @@ class _InsistingOnce:
         return {"role": "assistant", "content": "je ne peux pas dessiner"}
 
 
-def test_the_refusal_payload_carries_the_mode_so_the_model_cannot_invent_one(
+def test_in_dev_the_drawing_tool_runs_instead_of_being_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le refus typé porte le mode réel : « chat » devient une contradiction, pas un doute."""
+    """Décision inversée le 12/12 au soir (GO opérateur : « le mode dev est souverain »).
+
+    L'ancien test exigeait, en mode dev, un refus typé `image_creation_withheld`
+    portant le mode. Mesure du 12/12 au soir, sur les captures de l'utilisateur : ce
+    refus est exactement ce qui empêchait tout dessin par code en atelier (le modèle
+    répondait « je n'ai pas la capacité de dessiner des images »). En dev, l'outil
+    est offert et s'exécute ; le refus typé reste celui des modes en lecture seule
+    (voir `test_a_model_that_insists_gets_the_real_cause_not_the_switch`).
+    """
     from uh import config as uh_config
     from uh import console as uh_console
 
     monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
     provider = _InsistingOnce()
+    toolset = CatalogueToolset("uhb", [EXECUTE])
     session = uh_console.ChatSession(
         provider_factory=lambda kind, model: provider,
         provider_kind="stub",
         chain=[("stub", provider)],
         model="stub:1b",
-        toolsets={"uhb": CatalogueToolset("uhb", [EXECUTE])},
+        toolsets={"uhb": toolset},
         workspace=tmp_path,
         cfg=uh_config.load(),
         stream=False,
@@ -492,13 +501,15 @@ def test_the_refusal_payload_carries_the_mode_so_the_model_cannot_invent_one(
 
     assert session.run_text("dessine un chien") == 0
 
-    results = [m for m in session.history if m.get("role") == "tool"]
-    assert results, session.history
-    payload = json.loads(results[0]["content"])
-    assert payload["reason"] == "image_creation_withheld"
-    assert payload["mode"] == "dev", "le refus dit le mode qui a servi au tour"
-    assert payload["mode_unchanged"] is True
-    assert "pas une lecture seule" in payload["error"], "le refus nie explicitement chat"
+    assert toolset.calls == ["execute_code"], "en dev, l'outil s'exécute au lieu d'être refusé"
+    refusals = [
+        message
+        for message in session.history
+        if message.get("role") == "tool"
+        and isinstance(message.get("content"), str)
+        and "image_creation_withheld" in message["content"]
+    ]
+    assert refusals == [], "aucun refus de génération ne doit arriver en mode dev"
 
 
 def test_the_operator_notice_names_the_guard_and_promises_no_magic_word(

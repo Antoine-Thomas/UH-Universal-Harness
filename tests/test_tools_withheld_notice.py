@@ -69,17 +69,20 @@ def test_read_only_mode_names_the_tool_and_the_way_out(tmp_path, monkeypatch) ->
     assert said[0]["mode"] == "chat"
 
 
-def test_a_drawing_request_in_dev_names_the_missing_engine_not_the_mode(
-    tmp_path, monkeypatch
-) -> None:
+def test_a_drawing_request_in_dev_withholds_nothing(tmp_path, monkeypatch) -> None:
+    """Décision inversée le 12/12 au soir (GO opérateur : « le mode dev est souverain »).
+
+    L'ancien test exigeait, en mode dev, un cadre `tools_withheld` de cause
+    « image » : `execute_code` était retiré et annoncé. Mesure du 12/12 au soir, sur
+    les captures de l'utilisateur : ce retrait empêchait tout dessin par code, et le
+    modèle répondait « je n'ai pas la capacité de dessiner des images ». En mode qui
+    écrit, plus rien n'est retiré — donc rien n'est annoncé.
+    """
     session, events = make_session(tmp_path, monkeypatch, "dev")
 
     session._intent_toolsets([{"role": "user", "content": "dessine moi un chien"}])
 
-    said = frames(events, "tools_withheld")
-    assert len(said) == 1, events
-    assert said[0]["causes"] == ["image"], "le mode est déjà dev : il n'y est pour rien"
-    assert "execute_code" in said[0]["tools"]
+    assert frames(events, "tools_withheld") == [], events
 
 
 def test_an_ordinary_turn_says_nothing(tmp_path, monkeypatch) -> None:

@@ -94,12 +94,21 @@ class FakeResponse:
 
 
 def test_ollama_survives_one_dropped_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = {"n": 0}
+    """Une connexion coupée au premier essai, le second aboutit.
+
+    Le compte porte sur les appels de **chat** : le provider demande maintenant les
+    capacités du modèle (`/api/show`) avant d'envoyer `think: false` — une sonde qui
+    n'est pas une tentative de dialogue, et que le cache du module ne refait pas.
+    """
+    calls = {"n": 0, "chat": 0}
 
     def flaky(*args, **kwargs):
         calls["n"] += 1
-        if calls["n"] == 1:
-            raise httpx.ConnectError("[WinError 10054] the peer closed the connection")
+        body = kwargs.get("json") or {}
+        if "messages" in body:
+            calls["chat"] += 1
+            if calls["chat"] == 1:
+                raise httpx.ConnectError("[WinError 10054] the peer closed the connection")
         return FakeResponse()
 
     monkeypatch.setattr(httpx, "post", flaky)
@@ -108,7 +117,7 @@ def test_ollama_survives_one_dropped_connection(monkeypatch: pytest.MonkeyPatch)
 
     message = provider.chat([{"role": "user", "content": "salut"}], [])
 
-    assert calls["n"] == 2, "the second attempt is what made this answer exist"
+    assert calls["chat"] == 2, "the second attempt is what made this answer exist"
     assert message["content"] == "bonjour"
 
 

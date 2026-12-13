@@ -111,21 +111,52 @@ def test_a_single_string_is_accepted(
     assert uh_config.load().file_allowed_paths() == [tmp_path / "un"]
 
 
-def test_the_flat_writer_refuses_to_drop_a_table(
+def test_a_hand_written_table_survives_a_flat_write(
     workspace: Path, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Better a refusal than silently deleting a hand-written table."""
+    """Une table écrite à la main ne doit plus bloquer l'enregistrement d'un réglage.
+
+    Mesuré le 12/12 : `[mcp]` dans config.toml rendait le panneau Fournisseurs
+    inutilisable (refus du writer plat). Décision inversée : on réécrit la zone
+    plate seule, et le bloc de table revient octet pour octet.
+    """
     uh_home = tmp_path / "uh-home"
     uh_home.mkdir(exist_ok=True)  # conftest already created $UH_HOME
     monkeypatch.setenv("UH_HOME", str(uh_home))
-    (uh_home / "config.toml").write_text("[providers.file]\nallowed_paths = []\n", encoding="utf-8")
+    original = (
+        "# mon fichier\n"
+        "banner = true\n"
+        'unknown_from_a_newer_build = "garde-la"\n'
+        "\n"
+        "[providers.file]\n"
+        "allowed_paths = []\n"
+    )
+    (uh_home / "config.toml").write_text(original, encoding="utf-8")
+
+    uh_config.write_layer("user", "banner", False)
+
+    written = (uh_home / "config.toml").read_text(encoding="utf-8")
+    assert "banner = false" in written, written
+    # la table est intacte, octet pour octet
+    assert "[providers.file]\nallowed_paths = []\n" in written, written
+    # et une clé inconnue de la zone plate n'est plus supprimée
+    assert 'unknown_from_a_newer_build = "garde-la"' in written, written
+
+
+def test_a_key_defined_inside_a_table_is_refused(
+    workspace: Path, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Écrire la même clé deux fois serait ambigu : le refus reste, et il est nommé."""
+    uh_home = tmp_path / "uh-home"
+    uh_home.mkdir(exist_ok=True)
+    monkeypatch.setenv("UH_HOME", str(uh_home))
+    (uh_home / "config.toml").write_text("[providers.file]\nbanner = true\n", encoding="utf-8")
 
     with pytest.raises(uh_config.ConfigError) as caught:
         uh_config.write_layer("user", "banner", False)
 
-    assert "nested table" in str(caught.value)
-    assert "UH_ALLOWED_PATHS" in str(caught.value)
-    assert "[providers.file]" in (uh_home / "config.toml").read_text(encoding="utf-8")
+    assert "aussi défini dans une table" in str(caught.value)
+    assert "banner = true" in (uh_home / "config.toml").read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #
@@ -206,3 +237,28 @@ def test_display_paths_uses_the_tilde(home: Path) -> None:
 
     assert "~/Desktop" in rendered
     assert str(home) not in rendered
+
+
+def test_the_writer_keeps_the_line_endings_of_the_user_file(
+    workspace: Path, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un writer ne change pas les fins de ligne d'un fichier qu'il n'a pas écrit.
+
+    Mesuré sur le vrai config.toml de l'utilisateur : 34 320 octets avant, 34 320
+    après, 962 CRLF avant et après. Une première version en perdait 962 (read_text
+    normalise, write_text réécrit en LF) et glissait un LF dans un fichier CRLF.
+    """
+    uh_home = tmp_path / "uh-home"
+    uh_home.mkdir(exist_ok=True)
+    monkeypatch.setenv("UH_HOME", str(uh_home))
+    crlf = b'banner = true\r\n\r\n[[mcp.servers]]\r\nname = "x"\r\n'
+    config = uh_home / "config.toml"
+    config.write_bytes(crlf)
+
+    uh_config.write_layer("user", "banner", False)
+
+    after = config.read_bytes()
+    assert after.count(b"\r\n") == crlf.count(b"\r\n"), after
+    assert b"\n" not in after.replace(b"\r\n", b""), "un LF nu a ete introduit"
+    assert after[after.index(b"[[mcp.servers]]") :] == crlf[crlf.index(b"[[mcp.servers]]") :]
+    assert b"banner = false" in after

@@ -805,7 +805,16 @@ class ChatSession:
         Un échec de ce filtre rend le catalogue INCHANGÉ et le dit au journal : un
         garde-fou qui tombe ne doit jamais retirer une capacité par accident (même
         règle que le routeur).
+
+        Le mode qui écrit est souverain : mesuré le 12/12 au soir, en mode « dev »,
+        « dessine un chien en vectoriel » retirait `execute_code` et le modèle
+        répondait « je n'ai pas la capacité de dessiner ». Un rendu de code est
+        exactement ce qu'un mode d'atelier sert à faire ; le garde-fou ne garde que
+        les modes en lecture seule.
         """
+        mode = str(getattr(self, "mode", "") or "")
+        if mode and not uh_mode_gate.is_read_only(mode):
+            return toolsets
         self._creation_notice = self._creation_refusal(base)
         if not self._creation_notice:
             return toolsets

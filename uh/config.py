@@ -171,6 +171,65 @@ def _quote(text: str) -> str:
     return '"' + "".join(out) + '"'
 
 
+def _render_scalar(key: str, value: Any) -> str:
+    """Le rendu TOML d'une valeur plate, ou un refus nomme."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return _quote(value)
+    raise ConfigError(f"cannot write '{key}': only booleans, integers and strings are supported")
+
+
+def _write_flat_key_preserving_tables(path: Path, key: str, value: Any) -> Path:
+    """Écrit une clé plate sans toucher aux tables du fichier.
+
+    Mesuré le 12/12 sur le poste de l'utilisateur : un ``config.toml`` contenant
+    ``[mcp]`` rendait tout l'enregistrement des réglages impossible — le writer
+    refusait le fichier entier, et l'écran répondait 500 (puis 409). Une table
+    écrite à la main n'est pas une raison de ne plus pouvoir enregistrer un
+    réglage : on réécrit la **zone plate seule**, et les blocs ``[table]``
+    reviennent octet pour octet. Les clés inconnues de cette zone sont conservées
+    (l'ancien chemin les supprimait), et une clé définie *dans* une table est
+    refusée : écrire deux fois la même clé serait ambigu.
+    """
+    text = path.read_bytes().decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    cut = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+    head, tail = lines[:cut], lines[cut:]
+
+    # La fin de ligne du fichier, pas la nôtre : injecter un LF dans un fichier CRLF
+    # mélange les conventions et fait disparaître un \r à chaque écriture (mesuré :
+    # 962 CRLF avant, 961 après, sur le config.toml de l'utilisateur).
+    eol = "\r\n" if "\r\n" in text else "\n"
+    rendered = f"{key} = {_render_scalar(key, value)}{eol}"
+    pattern = re.compile(rf"^{re.escape(key)}\s*=")
+    for index, line in enumerate(head):
+        if pattern.match(line):
+            head[index] = rendered
+            break
+    else:
+        if head and not head[-1].endswith("\n"):
+            head[-1] += "\n"
+        head.append(rendered)
+
+    if any(pattern.match(line.strip()) for line in tail):
+        raise ConfigError(
+            f"'{key}' est aussi défini dans une table de {path} : UH ne devine pas "
+            "laquelle des deux valeurs compte, éditez le fichier à la main"
+        )
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    # Octets, pas texte : les fins de ligne du fichier de l'utilisateur reviennent
+    # telles quelles (mesuré : read_text/write_text sur un config.toml CRLF rendait
+    # 962 octets de moins sur 34 320, sans changer une seule valeur).
+    temporary.write_bytes("".join(head + tail).encode("utf-8"))
+    os.replace(temporary, path)
+    return path
+
+
 def dump_flat_toml(values: dict[str, Any]) -> str:
     """Serialise flat key/value pairs. Non-scalar values raise :class:`ConfigError`."""
     lines = [HEADER.rstrip("\n"), ""]
@@ -200,12 +259,9 @@ def write_layer(layer: str, key: str, raw_value: Any) -> Path:
     existing = read_toml(path)
     nested = {key: value for key, value in existing.items() if isinstance(value, dict)}
     if nested:
-        # The writer is flat: rewriting this file would silently drop the table.
-        raise ConfigError(
-            f"{path} contains a nested table ({', '.join(sorted(nested))}); UH's "
-            "writer is flat and would drop it - edit the file by hand, or set "
-            "UH_ALLOWED_PATHS instead"
-        )
+        # A hand-written table is not a reason to refuse every setting: rewrite the
+        # flat zone alone, leave `[table]` blocks byte for byte.
+        return _write_flat_key_preserving_tables(path, key, value)
     for other_key in list(existing):
         if other_key not in KEY_TYPES:
             del existing[other_key]  # unknown key from a newer build: dropped, warned at load

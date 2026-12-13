@@ -229,6 +229,21 @@ def endpoint_is_local(url: Any) -> bool:
     return bool(host) and is_loopback_bind(host)
 
 
+#: Relais locaux qui servent des modèles **du cloud**. Mesuré le 12/12 : OmniRouter
+#: écoute sur 127.0.0.1:20128, donc la règle d'URL le classait « local » ; son
+#: `auto/best-free` a quitté le groupe Cloud, et le sélectionner faisait attendre un
+#: modèle local qui n'existe pas. Une adresse de boucle locale ne dit pas ce qui
+#: répond derrière : ces deux kinds proxifient des modèles distants.
+CLOUD_GATEWAYS = frozenset({"omnirouter", "router"})
+
+
+def provider_is_local(name: Any, url: Any) -> bool:
+    """Le fournisseur sert-il *cette machine* ? Un relais cloud n'est pas local."""
+    if str(name or "").strip().lower() in CLOUD_GATEWAYS:
+        return False
+    return endpoint_is_local(url)
+
+
 def provider_rows() -> list[dict[str, Any]]:
     """Every known provider with a **count** of keys - never a value."""
     specs = catalog()
@@ -246,8 +261,8 @@ def provider_rows() -> list[dict[str, Any]]:
             {
                 "name": name,
                 "base_url": entry.get("base_url") or (spec.base_url if spec else ""),
-                "local": endpoint_is_local(
-                    entry.get("base_url") or (spec.base_url if spec else "")
+                "local": provider_is_local(
+                    name, entry.get("base_url") or (spec.base_url if spec else "")
                 ),
                 "model": entry.get("model") or first_model,
                 "keys": len(keys),

@@ -170,3 +170,30 @@ def test_pull_status_reads_the_route_uhb_publishes() -> None:
     assert payload["state"] == "downloading"
     assert seen[0].method == "GET"
     assert seen[0].url.path == "/models/pull/abc"
+
+
+def test_the_scan_carries_the_window_when_it_is_known() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=SCAN)
+
+    with transport(handler) as client:
+        machine_client.scan(client=client, context_tokens=24_000)
+
+    assert json.loads(seen[0].content) == {"category": "chat", "context_tokens": 24000}
+
+
+def test_no_window_means_no_field_at_all() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=SCAN)
+
+    with transport(handler) as client:
+        machine_client.scan(client=client, context_tokens=None)
+        machine_client.scan(client=client, context_tokens=0)
+
+    assert all("context_tokens" not in json.loads(s.content) for s in seen)

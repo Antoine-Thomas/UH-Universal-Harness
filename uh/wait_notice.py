@@ -23,6 +23,9 @@ STEPS: tuple[float, ...] = (10.0, 30.0, 60.0, 120.0, 300.0)
 #: Ce qu'on ajoute quand le fournisseur a signalé qu'il réfléchissait.
 REASONING_NOTE = ", et sa réflexion n'est pas affichée"
 
+#: En dessous, la carte est trop pleine pour charger un modèle : à dire dans l'attente.
+CARD_TIGHT_GB = 1.5
+
 
 @dataclass
 class WaitNotice:
@@ -36,6 +39,9 @@ class WaitNotice:
     steps: tuple[float, ...] = STEPS
     emitted: List[float] = field(default_factory=list)
     reasoning_chars: int = 0
+    #: VRAM lue au démarrage du tour, quand elle est mesurée : elle explique l'attente.
+    vram_free_gb: Optional[float] = None
+    vram_total_gb: Optional[float] = None
 
     def token(self, now: float) -> None:
         """Un token est arrivé : le silence repart de zéro."""
@@ -66,5 +72,22 @@ class WaitNotice:
         thinking = REASONING_NOTE if self.reasoning_chars else ""
         return (
             f"{who} n'a rien renvoyé depuis {int(since)} s : {where} charge ou réfléchit"
-            f"{window}{thinking}. Ce n'est pas une erreur — le tour continue."
+            f"{window}{thinking}{self.card_note()}. Ce n'est pas une erreur — le tour continue."
+        )
+
+    def card_note(self) -> str:
+        """La carte, quand elle explique l'attente : pleine, elle empêche de charger.
+
+        Mesuré le 12/12 : un tour local a tourné 120 s sans un mot alors que la
+        carte affichait 0,6 Go libres sur 8 — Ollama ne pouvait pas allouer, et
+        l'écran disait seulement « le modèle local charge ou réfléchit ». La phrase
+        nomme la mesure et l'action qui débloque, une fois par tour.
+        """
+        if self.kind != "ollama" or self.vram_free_gb is None or self.vram_total_gb is None:
+            return ""
+        if self.vram_free_gb >= CARD_TIGHT_GB:
+            return ""
+        return (
+            f" — la carte affiche {self.vram_free_gb:g} Go libres sur "
+            f"{self.vram_total_gb:g} : « Libérer la VRAM » décharge Ollama et débloque le chargement"
         )

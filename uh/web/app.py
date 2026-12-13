@@ -411,6 +411,29 @@ def _turn_window_or_zero(kind: str, model: str, images: list[str]) -> int:
         return 0
 
 
+def _card_reading(kind: str) -> dict:
+    """La VRAM au démarrage d'un tour local, quand elle est mesurée.
+
+    Un tour Ollama qui n'avance pas est souvent une carte pleine : mesuré le
+    12/12, 0,6 Go libres sur 8 et 120 s sans un mot, alors qu'il suffisait de
+    libérer la VRAM. Lu une fois au départ du tour, pas à chaque palier.
+    """
+    if str(kind or "") != "ollama":
+        return {}
+    from .. import engine as uh_engine
+
+    try:
+        read = uh_engine.vram()
+    except Exception:  # noqa: BLE001 - une mesure qui échoue ne bloque pas le tour
+        return {}
+    if not read.get("measured"):
+        return {}
+    return {
+        "vram_free_gb": round(float(read["free_mb"]) / 1024, 1),
+        "vram_total_gb": round(float(read["total_mb"]) / 1024, 1),
+    }
+
+
 def _toolsets(
     app: FastAPI,
     *,
@@ -581,6 +604,47 @@ def _uh_version_on(host: str, port: int, timeout: float = 1.5) -> Optional[str]:
     return str(payload.get("version") or "?")
 
 
+def app_window_geometry(screen_w: int, screen_h: int) -> tuple[int, int, int, int]:
+    """Taille et position d'une fenêtre d'application, centrée sur l'écran.
+
+    Mesuré le 12/12 : `msedge --app=…` sans géométrie s'ouvre là où Windows décide
+    (souvent en haut à gauche, à la taille de la dernière fenêtre), ce qui ne
+    ressemble pas à une application mais à un onglet détaché. 90 % de l'écran,
+    plafonné à 1600×1000 pour rester lisible sur un 4K, et centré.
+    """
+    width = max(720, min(1600, int(screen_w * 0.90)))
+    height = max(560, min(1000, int(screen_h * 0.90)))
+    return width, height, (screen_w - width) // 2, (screen_h - height) // 2
+
+
+def _primary_screen() -> tuple[int, int]:
+    """Taille utile de l'écran principal (zone de travail, sans la barre des tâches).
+
+    ``None``-safe : hors Windows, ou si l'appel échoue, on retombe sur 1920×1080,
+    qui reste une fenêtre correcte sur n'importe quel écran.
+    """
+    default = (1920, 1080)
+    if os.name != "nt":
+        return default
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        spi_getworkarea = 0x0030
+        # `getattr` plutôt que `ctypes.windll` : le second n'existe pas dans les
+        # stubs Linux, et cette fonction est importée partout.
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return default
+        ok = windll.user32.SystemParametersInfoW(spi_getworkarea, 0, ctypes.byref(rect), 0)
+        if ok and rect.right > rect.left and rect.bottom > rect.top:
+            return int(rect.right - rect.left), int(rect.bottom - rect.top)
+    except Exception:  # noqa: BLE001 - une mesure d'ecran ne casse jamais un demarrage
+        pass
+    return default
+
+
 def _open_url(url: str, *, app_window: bool = False) -> None:
     """Open the cockpit in a browser window, best effort."""
     import webbrowser
@@ -589,10 +653,15 @@ def _open_url(url: str, *, app_window: bool = False) -> None:
         if app_window:
             import subprocess as _subprocess
 
+            width, height, left, top = app_window_geometry(*_primary_screen())
+            flags = [
+                f"--window-size={width},{height}",
+                f"--window-position={left},{top}",
+            ]
             for candidate in ("msedge", "chrome"):
                 try:
                     _subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-                        [candidate, f"--app={url}"],
+                        [candidate, f"--app={url}", *flags],
                         stdout=_subprocess.DEVNULL,
                         stderr=_subprocess.DEVNULL,
                     )
@@ -1022,8 +1091,27 @@ def create_app(
         except ValueError:
             payload = {}
         category = payload.get("category") if isinstance(payload, dict) else None
+        asked = payload.get("context_tokens") if isinstance(payload, dict) else None
+        # La fenêtre du tour en cours quand elle est connue, sinon celle du modèle
+        # sélectionné : UHB doit estimer le cache sur ce chiffre-là, pas sur un défaut.
+        context_tokens = 0
         try:
-            return await asyncio.to_thread(machine_client.scan, str(category or "chat"))
+            context_tokens = int(asked or 0)
+        except (TypeError, ValueError):
+            context_tokens = 0
+        if context_tokens <= 0:
+            context_tokens = _turn_window_or_zero(
+                str(getattr(app.state, "provider", "") or ""),
+                str(getattr(app.state, "model", "") or ""),
+                [],
+            )
+        try:
+            return await asyncio.to_thread(
+                machine_client.scan,
+                str(category or "chat"),
+                None,
+                context_tokens,
+            )
         except machine_client.MachineRefused as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         except machine_client.MachineUnavailable as exc:
@@ -2541,6 +2629,7 @@ def create_app(
             kind=str(kind or ""),
             window=_turn_window_or_zero(kind, model, turn_images),
             started=turn_started,
+            **_card_reading(kind),
         )
         _reasoning_sink["watcher"] = watcher
         stop_watch = threading.Event()
@@ -2549,7 +2638,9 @@ def create_app(
             while not stop_watch.wait(1.0):
                 message = watcher.due(time.perf_counter())
                 if message:
-                    emit({"type": "notice", "message": message})
+                    # Le même `id` à chaque palier : l'interface met à jour UN
+                    # indicateur au lieu d'empiler quatre bulles système.
+                    emit({"type": "notice", "id": f"wait-{turn_id}", "message": message})
 
         def work() -> None:
             # Le tour courant, dans CE fil : les lignes de journal écrites au fond
@@ -3194,8 +3285,30 @@ def create_app(
         from .. import engine as uh_engine
 
         _engine_loopback("démarrer le moteur local")
-        confirm = bool((payload or {}).get("confirm"))
+        body = payload or {}
+        confirm = bool(body.get("confirm"))
+        chosen = str(body.get("model") or "").strip()
+        provider = str(body.get("provider") or "")
+        if not chosen:
+            # La session d'abord. Le sélecteur écrit le choix sur la session
+            # (`app.state.session_models`), pas sur le global : mesuré le 13/12 au
+            # soir sur l'app réelle, `qwen2.5:7b` choisi puis « Démarrer » a lancé
+            # `qwen3:8b`, l'ancien modèle global. Le panneau Machine ne connaît pas
+            # la session : c'est au serveur de la résoudre.
+            wanted = str(body.get("session_id") or "").strip()
+            pair = app.state.session_models.get(wanted) if wanted else None
+            if pair:
+                provider, chosen = str(pair[0]), str(pair[1])
+            else:
+                chosen = str(getattr(app.state, "model", "") or "").strip()
+                provider = str(getattr(app.state, "kind", "") or "")
         try:
+            # Le bouton suit le modèle choisi : Ollama pour un tag, llama-server
+            # pour un .gguf (mesuré le 12/12 : il lançait Qwen4 quoi qu'on choisisse).
+            if chosen:
+                return await asyncio.to_thread(
+                    lambda: uh_engine.start_for(chosen, provider=provider, confirm=confirm)
+                )
             return await asyncio.to_thread(lambda: uh_engine.start(confirm))
         except uh_engine.EngineError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
@@ -4485,7 +4598,7 @@ def create_app(
         from ..keys import read_providers as read_custom
         from ..providers import all_provider_kinds
         from ..providers_admin import catalog as provider_catalog
-        from ..providers_admin import endpoint_is_local, read_providers
+        from ..providers_admin import provider_is_local, read_providers
 
         def _local_menu() -> list[dict]:
             """Discovery and capability probes, off the event loop.
@@ -4538,7 +4651,7 @@ def create_app(
                     {
                         "id": model_spec.id,
                         "provider": spec_name,
-                        "local": endpoint_is_local(base_url),
+                        "local": provider_is_local(spec_name, base_url),
                         "note": "outils" if model_spec.tools else "",
                         "tools_ok": bool(model_spec.tools),
                     }
@@ -4556,7 +4669,7 @@ def create_app(
                         # Mesuré le 12/12 : qwen4 tournait sur 127.0.0.1:8000 et
                         # s'affichait « ☁️ API », à côté de DeepSeek. L'adresse dit
                         # qui sert le modèle ; le nom ne le dit pas.
-                        "local": endpoint_is_local(entry.get("base_url")),
+                        "local": provider_is_local(name, entry.get("base_url")),
                         "note": "",
                         # A hand-written provider entry says nothing about tools.
                         "tools_ok": None,
@@ -4571,7 +4684,7 @@ def create_app(
             "provider": app.state.kind,
             # Le modèle actif suit la même règle que la liste : une adresse de
             # boucle locale est locale, quel que soit le nom du fournisseur.
-            "local": app.state.kind == "ollama" or endpoint_is_local(current_base),
+            "local": provider_is_local(app.state.kind, current_base),
             "note": "actif",
             "tools_ok": (
                 _local_tools_ok(str(app.state.model)) if app.state.kind == "ollama" else None

@@ -212,3 +212,19 @@ def test_the_status_route_follows_uhb(tmp_path, monkeypatch) -> None:
 
     assert response.status_code == 503
     assert "injoignable" in response.json()["detail"]
+
+
+def test_the_route_forwards_the_session_window_to_uhb(uhb, tmp_path, monkeypatch) -> None:
+    """UHB estime le cache sur la fenêtre réelle : sans elle, 8 000 par défaut.
+
+    Mesuré le 2026-12-13 : `qwen2.5:7b` tient à 8 000 tokens (5,95 Go pour 6,5
+    libres) et déborde à 24 000 (6,84 Go). Le chiffre doit donc circuler.
+    """
+    app = make_app(tmp_path, monkeypatch)
+
+    response = post(app, "/api/machine/scan", {"category": "chat", "context_tokens": 24000})
+
+    assert response.status_code == 200
+    assert uhb.requests == [
+        ("POST", "/machine/scan", {"category": "chat", "context_tokens": 24000})
+    ]

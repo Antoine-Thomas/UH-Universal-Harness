@@ -3689,3 +3689,85 @@ faux, c'est 3.10.11 ; piège `pytest`/`tomli`).
 | « Aucun test de timeout » | **vrai, mais** il manque le **mécanisme** |
 | « Nom d'outil inconnu » | **inatteignable** (l'empreinte couvre l'outil) : il manque le test qui l'affirme |
 | Hash de diff / branche distante | **vrai manque**, dépendant de D-4 |
+
+
+## Lot U6e — Showcase Qwen4 (inscrit le 2026-12-12, **après** la stabilisation UX)
+
+Demandé par l'opérateur après un retour communautaire (r/LocalLLaMA). **Aucun code
+avant** que les trois chantiers de stabilisation soient livrés : bandeau des outils
+retirés (fait : `fb6ed4b`), catalogue filtré aux modèles qui tiennent, et
+`approval_expired` (une autorisation expirée ne doit plus se lire « le sandbox
+refuse »).
+
+Règle de ce lot : un chiffre de la communauté n'est pas une mesure. Chaque
+affirmation entre ici avec sa source et son statut, et ne devient une promesse
+d'interface qu'après une mesure sur cette machine (RTX 3070 Ti, 8 Go de VRAM,
+63,9 Go de RAM) ou une lecture du code du moteur concerné.
+
+### U6e-1 — Documenter la table n-gram (`--ple`) pour Qwen4
+
+**Statut : non vérifié.** Le retour cité (auteur anonyme, carte 16 Go, ~70 tok/s)
+nomme un moteur « RustingStrata » et un drapeau `--ple FICHIER` chargeant une table
+PLE BF16 depuis le disque. Ni le drapeau, ni le moteur ne sont documentés dans ce
+dépôt, et aucun des deux n'a été exécuté ici.
+
+À faire, dans cet ordre :
+1. Lire la documentation officielle du moteur et confirmer le nom exact du drapeau
+   et le format attendu de la table. Tant que ce n'est pas lu, la roadmap ne cite
+   pas le drapeau.
+2. Mesurer : sans la table, avec la table. Même modèle (`Qwen4-35B-A3B-GSQ-RCO`,
+   IQ2_S, 2 fragments, 32,7 Go), même prompt de 105 tokens, même machine. Relever
+   temps de chargement, tok/s de génération, tok/s de lecture de contexte (la mesure
+   de référence ici est 468 tok/s sur `qwen2.5:7b` pour 20 829 tokens), RAM et VRAM
+   au pic.
+3. N'écrire dans l'interface qu'un chiffre mesuré ici. « 70 tok/s » est une
+   affirmation d'un tiers sur un autre matériel : elle ne doit apparaître ni dans le
+   panneau, ni dans un message de vente.
+
+### U6e-2 — Évaluer un moteur de streaming d'experts, ou rester sur llama.cpp
+
+**Statut : ouvert.** Les projets cités (Strata, Colibri, BigMoeOnEdge, Qwen-tin)
+streament les experts MoE depuis le NVMe et annoncent des modèles plus gros que la
+VRAM. C'est une famille de moteurs, pas une ligne de code.
+
+Critères de décision, dans cet ordre :
+1. **Licence** compatible avec une redistribution dans un installeur commercial.
+2. **Interface** : OpenAI-compatible sur la boucle locale, sinon UH doit écrire un
+   adaptateur (coût réel : un provider de plus, avec ses tests).
+3. **Gain mesuré** sur Qwen4 : un moteur qui n'apporte pas au moins ×2 sur le temps
+   jusqu'au premier token, sur cette machine, ne justifie pas un second chemin de
+   démarrage à maintenir.
+4. **Windows** : binaire signé ou compilable, sans dépendance CUDA exotique.
+
+Tant que ces quatre points ne sont pas tranchés, `llama-server` reste le seul moteur
+du mode Showcase, et Qwen4 reste étiqueté « modèle de démonstration » (mesuré :
+32,7 Go pour 8 Go de VRAM, `oversized: true` dans `/api/engine/status`).
+
+### U6e-3 — Le message de confidentialité, sous condition de vérité
+
+Argument de vente demandé : « 100 % local, 100 % privé — vos données ne quittent
+jamais votre machine. »
+
+La phrase est vraie **seulement** quand aucun fournisseur distant n'est configuré et
+qu'aucune bascule cloud n'est autorisée. Aujourd'hui, ce n'est pas garanti : un
+`config.toml` peut contenir une clé DeepSeek, et `UH_ALLOW_REMOTE_FALLBACK` peut
+autoriser la bascule. Afficher la phrase dans cet état serait un mensonge — et c'est
+exactement le genre de promesse qu'un client vérifie.
+
+Règle d'implémentation, donc :
+- l'interface lit l'état réel (`/api/providers` : au moins un fournisseur distant
+  configuré ? `/api/router/settings` : bascule cloud autorisée ?) ;
+- état local pur → la phrase s'affiche, avec la preuve à côté : liste des
+  fournisseurs actifs, tous locaux ;
+- un fournisseur distant existe ou la bascule est ouverte → l'interface dit
+  l'inverse : « ce tour peut sortir de la machine », et nomme le fournisseur.
+
+Un test doit tenir les deux branches : la phrase n'apparaît jamais avec un
+fournisseur distant configuré.
+
+### Règles de ce lot
+
+- Rien n'est codé avant la fin de la stabilisation UX (voir plus haut).
+- Aucune affirmation de performance d'un tiers n'entre dans l'interface sans une
+  mesure locale tracée (SHA de l'arbre, commande, sortie).
+- Le message de confidentialité est une **promesse vérifiable**, pas un slogan.

@@ -387,6 +387,15 @@ body {
 .msg.user { align-self: flex-end; background: var(--accent-soft); }
 .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); }
 .msg.system { align-self: center; font-size: 12px; color: var(--muted); background: transparent; box-shadow: none; }
+/* L'attente est UNE ligne qui se met à jour, pas une pile de bulles : elle respire
+   (point pulsé) et disparaît au premier token. Mesuré le 12/12 : quatre bulles
+   « n'a rien renvoyé depuis 10/30/60/120 s » noyaient le fil pour un seul tour. */
+.msg.system.waiting { display: inline-flex; align-items: center; gap: 6px; font-style: italic; }
+.msg.system.waiting::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--highlight); animation: wait-pulse 1.4s ease-in-out infinite;
+}
+@keyframes wait-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 /* A failed turn keeps its place in the transcript: an answer that vanishes reads
    as "the app ate my question". */
 .msg.failed { background: var(--danger-soft, rgba(220, 38, 38, 0.12)); border: 1px solid var(--danger, #dc2626); }
@@ -953,6 +962,9 @@ body {
   gap: 8px; font-size: 11px;
 }
 .telem-gauge-label { color: var(--muted); }
+/* Un contexte long se paie à chaque tour (mesuré : 44,6 s pour 20 829 tokens).
+   La teinte le signale sans crier : c'est une information, pas une erreur. */
+.telem-gauge-label.gauge-long { color: var(--highlight); }
 .telem-gauge-track {
   width: 100%; height: 8px; appearance: none; -webkit-appearance: none;
   border: 0; border-radius: 4px; background: var(--border); overflow: hidden;
@@ -1976,20 +1988,22 @@ body.modal-open { overflow: hidden; }
 .mode-badge.readonly .mode-badge-dot { background: #b4453a; }
 .mode-badge.agent .mode-badge-dot { background: var(--accent); }
 
-/* Carte de refus liee au mode : dans le fil, la ou la demande a echoue. */
+/* Carte de refus liee au mode : dans le fil, la ou la demande a echoue.
+   Mesuree le 12/12 : en jaune plein avec dix-huit noms d'outils, elle ressemblait a
+   une alerte de panne. Bandeau fin, teinte discrète, un mot et un bouton. */
 .mode-card-inline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin: 6px 0 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--highlight);
-  border-left-width: 3px;
-  border-radius: 10px;
-  background: var(--panel);
+  margin: 4px 0 8px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--highlight) 35%, transparent);
+  border-left: 2px solid var(--highlight);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--highlight) 7%, transparent);
 }
-.mode-card-text { flex: 1 1 320px; font-size: 13px; color: var(--text); }
+.mode-card-text { flex: 1 1 320px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .mode-card-inline .mode-allow { background: var(--accent); color: #ffffff; border-color: var(--accent); }
 
 /* P3-16b : panneau Projets & Git, et la liste des runs UHB. Le statut Git est

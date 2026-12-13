@@ -13,6 +13,9 @@ const state = {
   sessionId: null,
   streaming: false,
   abort: null,
+  //: La dernière explication de retrait d'outils montrée : la même ne se répète pas
+  //: au tour suivant (mesuré le 12/12 : la carte revenait à chaque message).
+  lastWithheldSignature: "",
   commands: [],
   paletteIndex: 0,
   filtered: [],
@@ -1069,12 +1072,30 @@ function renderHistory(messages) {
   }
 }
 
+//: Mesuré le 12/12 sur qwen2.5:7b : lire 20 829 tokens de contexte prend 44,6 s
+//: avant le premier mot (468 tok/s), alors qu'un « salut » sur un modèle déjà chargé
+//: répond en 0,6 s. Un contexte long est donc la seule raison honnête d'une attente
+//: d'une minute — le compteur doit le dire, et dire quoi faire.
+const LONG_CONTEXT_TOKENS = 12000;
+
 function updateGauge(messages) {
   const characters = messages.reduce((sum, m) => sum + (m.content || "").length, 0);
   const tokens = Math.max(1, Math.round(characters / 4));
   const percent = Math.min(100, (tokens / 8000) * 100);
   $("gauge-fill").style.width = `${percent}%`;
-  $("gauge-label").textContent = `contexte ~${tokens} tok`;
+  const label = $("gauge-label");
+  label.textContent = `contexte ~${tokens} tok`;
+  if (tokens >= LONG_CONTEXT_TOKENS) {
+    const seconds = Math.round(tokens / 468);
+    label.textContent = `contexte ~${tokens} tok · ~${seconds} s avant le 1er mot`;
+    label.title =
+      `Un contexte de ${tokens} tokens se relit à chaque tour : environ ${seconds} s ` +
+      "avant le premier mot sur ce poste. Une nouvelle discussion repart de zéro.";
+    label.classList.add("gauge-long");
+  } else {
+    label.title = "";
+    label.classList.remove("gauge-long");
+  }
 }
 
 // ------------------------------------------------------------------ status --
@@ -2845,6 +2866,9 @@ async function sendMessage(text, options = {}) {
           guardedStep("token", () => {
             assistantText += data.text || "";
             assistantContent.textContent = assistantText;
+            // Le premier token rend l'indicateur d'attente inutile : il disparaît au
+            // lieu de rester dans le fil avec un « depuis 30 s » périmé.
+            for (const stale of document.querySelectorAll(".msg.waiting")) stale.remove();
             $("messages").scrollTop = $("messages").scrollHeight;
           });
         } else if (event === "tool_call") {
@@ -2886,11 +2910,31 @@ async function sendMessage(text, options = {}) {
           });
         } else if (event === "tools_withheld") {
           guardedStep("tools_withheld", () => {
+            // null = même explication que le tour précédent : rien à redire.
             withheldCard(data);
           });
         } else if (event === "notice") {
           guardedStep("notice", () => {
-            appendMessage("system", String(data.message || ""));
+            const text = String(data.message || "");
+            const noticeId = String(data.id || "");
+            if (!noticeId) {
+              appendMessage("system", text);
+              return;
+            }
+            // Un seul indicateur par tour : le serveur renvoie le même `id` à chaque
+            // palier d'attente (10 s, 30 s, 60 s). Avant, chaque palier empilait une
+            // bulle système de plus et noyait le fil (mesuré le 12/12 : quatre
+            // bulles « n'a rien renvoyé depuis … » pour un seul tour).
+            const previous = document.querySelector(
+              `[data-notice-id="${CSS.escape(noticeId)}"] .content`,
+            );
+            if (previous) {
+              previous.textContent = text;
+              return;
+            }
+            const box = appendMessage("system", text);
+            box.dataset.noticeId = noticeId;
+            box.classList.add("waiting");
           });
         } else if (event === "approval") {
           guardedStep("approval", () => {
@@ -4817,6 +4861,8 @@ async function toggleModeFromBadge() {
 // One call, used by the badge and by the refusal card: switch, then report.
 async function applyMode(mode) {
   const answer = await api("/api/uhb/mode", { method: "POST", body: JSON.stringify({ mode }) });
+  // Le mode change : l'explication redevient utile au prochain tour.
+  state.lastWithheldSignature = "";
   await refreshModeBadge();
   return answer;
 }
@@ -4856,18 +4902,33 @@ function modeRefusalCard(data) {
 // (« récupérez de la VRAM ») et l'utilisateur ne sait pas ce qui manque. Deux
 // causes, deux phrases : la lecture seule se règle en changeant de mode, une
 // demande de dessin sans moteur d'image non (le mode n'y change rien).
+//
+// Mesuré le 12/12 : la première version listait les noms bruts
+// (`mcp__atelier__list_directory`, `desktop_click`, … dix-huit lignes de code dans
+// un pavé orange). Un utilisateur lambda y lit une panne, pas une explication. La
+// carte dit maintenant ce que le retrait empêche, combien d'outils sont concernés,
+// et garde les noms en infobulle pour qui les cherche.
 function withheldCard(data) {
-  const tools = (data.tools || []).map((name) => `\`${name}\``).join(", ") || "des outils";
+  const names = Array.isArray(data.tools) ? data.tools.map(String) : [];
+  const count = names.length;
+  const plural = count > 1 ? "s" : "";
   const mode = String(data.mode || "chat");
   const causes = Array.isArray(data.causes) ? data.causes : [];
   const readable = causes.includes("mode");
   const card = el("div", "mode-card-inline");
+  if (names.length) card.title = names.join(", ");
+  // Une même explication ne se répète pas à chaque tour : mesuré le 12/12, la carte
+  // revenait à chaque message alors que rien n'avait changé. Elle réapparaît dès que
+  // la cause change (autre mode, autres outils).
+  const signature = `${mode}|${names.sort().join(",")}|${causes.slice().sort().join(",")}`;
+  if (signature === state.lastWithheldSignature) return null;
+  state.lastWithheldSignature = signature;
   const text = readable
-    ? `UH a retiré ${tools} de ce tour : le mode « ${mode} » est en lecture seule. ` +
-      "Pour dessiner ou exécuter du code, passez en mode dev (Atelier)."
-    : `UH a retiré ${tools} de ce tour : la demande est une fabrication d'image et aucun ` +
-      "moteur d'image n'est installé. Ce n'est pas une question de mode — une recherche de " +
-      "photo ou un graphique, eux, fonctionnent.";
+    ? `Écriture et exécution sont désactivées ce tour (${count} outil${plural}). ` +
+      `Le mode « ${mode} » est en lecture seule : passer en mode dev (Atelier) les rétablit.`
+    : `Les outils qui produiraient une image sont désactivés ce tour (${count} outil${plural}) : ` +
+      "aucun moteur d'image n'est installé. Ce n'est pas une question de mode — une recherche " +
+      "de photo ou un graphique par code, eux, fonctionnent.";
   card.appendChild(el("div", "mode-card-text", text));
   if (readable) {
     const button = artifactButton(
