@@ -3771,3 +3771,34 @@ fournisseur distant configuré.
 - Aucune affirmation de performance d'un tiers n'entre dans l'interface sans une
   mesure locale tracée (SHA de l'arbre, commande, sortie).
 - Le message de confidentialité est une **promesse vérifiable**, pas un slogan.
+
+## Lot U6f — Bouton « Charger <tag> » (parqué le 2026-12-13)
+
+**Statut : code écrit, preuve Playwright NON verte, branche `feat/charge-button` non poussée.**
+
+Ce qui existe (`uh/web/static/machine.js`, 45 lignes) : un bouton `Charger <tag>` qui
+n'apparaît que si Ollama répond, qu'aucun `.gguf` n'est configuré et qu'un tag local
+est sélectionné ; il envoie `{"model": tag, "provider": "ollama", "confirm": true}` à
+`/api/engine/start`, affiche « Chargement… » puis la durée mesurée côté interface.
+`start.disabled = !llama.configured` n'est pas touché : « Démarrer le moteur local »
+reste réservé à llama-server.
+
+**Ce qui bloque, mesuré :**
+
+1. `open_app` fait le `goto` lui-même : toute `page.route` posée après coup arrive
+   **après** l'appel de démarrage à `/api/models`. Toute route de fixture doit donc
+   être enregistrée avant la navigation (voir `open_with_engine` dans
+   `tests/e2e/test_engine_charge_button.py`).
+2. Le faux serveur e2e tourne avec un fournisseur `stub` : `#model-select` ne
+   contient **aucun** `ollama/<tag>`, donc le bouton ne peut pas exister. Fabriquer
+   une réponse `/api/models` à la main casse le panneau : il reste figé sur
+   « Lecture de la machine par UHB… » (le scan ne se résout plus).
+
+**La sortie, décidée :** ajouter au harnais `tests/e2e/` un fournisseur factice local
+(`kind="ollama"` avec une liste de tags fixe, ex. `lfm3`), sur le modèle de
+`make_server`. Ensuite `tests/e2e/test_engine_charge_button.py` doit prouver les trois
+assertions : bouton visible sans `.gguf` ; clic → POST portant le tag sélectionné et
+durée affichée ; « Démarrer le moteur local » inactif pendant toute l'opération.
+
+**Pourquoi on ne pousse pas maintenant :** `scripts/push_gate.py` n'exécute pas
+Playwright. Un gate vert sur cette branche ne dirait rien du bouton.
