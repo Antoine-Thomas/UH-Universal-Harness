@@ -3802,3 +3802,20 @@ durée affichée ; « Démarrer le moteur local » inactif pendant toute l'opér
 
 **Pourquoi on ne pousse pas maintenant :** `scripts/push_gate.py` n'exécute pas
 Playwright. Un gate vert sur cette branche ne dirait rien du bouton.
+
+### U6f — état au commit `7b2bc0f` (branche `feat/charge-button`, parquée en local)
+
+- **Déjà en place** : `028458f` (bouton `Charger <tag>`, +45 lignes dans
+  `uh/web/static/machine.js`) et `7b2bc0f` (`FakeOllama` dans
+  `tests/e2e/conftest.py` : port libre, `/api/tags` → `lfm3`, `/api/ps`, `/api/show`,
+  `/api/generate`, `/api/chat`, branché par `UH_OLLAMA_URL`).
+- **Mesuré en une requête, sans Playwright** — `GET /api/models` sur un serveur de
+  test avec `FakeOllama` répond :
+  `choices: [('stub:1b','stub',False), ('lfm3','ollama',True)]`, `ollama: ['lfm3']`.
+  **Le serveur expose donc bien le tag** : le manque est côté client.
+- **Cause probable, à confirmer** : `renderModels` ne rend que le modèle courant quand
+  « Avancé » est replié (`advanced || choice.id === current.id && provider === ...`).
+  Déplier `#model-advanced` dans le test n'a pas suffi ; la prochaine mesure est le
+  `innerHTML` du sélecteur et l'état de `modelsAdvanced()` après le clic.
+- **Ordre de travail imposé** : une requête HTTP directe avant chaque exécution
+  Playwright (50 s par essai, contre moins d'une seconde pour la mesure).

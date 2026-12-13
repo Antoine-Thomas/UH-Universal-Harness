@@ -28,8 +28,16 @@ def open_panel(page) -> None:
 
 
 def select_tag(page) -> None:
-    """Choisit le tag local : l'option doit exister, la sélection par défaut est le
-    modèle du `config.toml` (souvent un modèle d'API), pas celui qu'on teste."""
+    """Choisit le tag local — après avoir déplié la liste.
+
+    Mesuré en une requête (`GET /api/models` -> `('lfm3','ollama',True)`) : le modèle
+    est bien exposé par le serveur. S'il n'apparaît pas dans le sélecteur, c'est
+    `renderModels` qui masque tout sauf le modèle courant tant que « Avancé » est
+    replié (`advanced || choice.id === current.id`). On déplie donc, comme le ferait
+    un utilisateur qui cherche un autre modèle.
+    """
+    page.click("#model-advanced")
+    page.wait_for_timeout(300)
     page.wait_for_function(
         "() => Array.from(document.querySelectorAll('#model-select option'))"
         ".some(o => o.value.startsWith('ollama/'))",
