@@ -28,16 +28,14 @@ def open_panel(page) -> None:
 
 
 def select_tag(page) -> None:
-    """Choisit le tag local — après avoir déplié la liste.
+    """Choisit le tag local dans la liste.
 
-    Mesuré en une requête (`GET /api/models` -> `('lfm3','ollama',True)`) : le modèle
-    est bien exposé par le serveur. S'il n'apparaît pas dans le sélecteur, c'est
-    `renderModels` qui masque tout sauf le modèle courant tant que « Avancé » est
-    replié (`advanced || choice.id === current.id`). On déplie donc, comme le ferait
-    un utilisateur qui cherche un autre modèle.
+    Mesuré sur la page réelle (une seule exécution) : `#model-select` contient dès le
+    démarrage `ollama/lfm3`, et `#model-advanced` affiche « ▾ » — la liste est donc
+    **déjà dépliée** (`modelsAdvanced()` renvoie true quand rien n'est mémorisé).
+    Cliquer dessus la repliait et masquait le tag : c'était l'erreur du test, pas du
+    produit.
     """
-    page.click("#model-advanced")
-    page.wait_for_timeout(300)
     page.wait_for_function(
         "() => Array.from(document.querySelectorAll('#model-select option'))"
         ".some(o => o.value.startsWith('ollama/'))",
