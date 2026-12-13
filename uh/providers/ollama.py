@@ -272,6 +272,26 @@ class OllamaProvider(Provider):
         self.on_reasoning: Optional[Callable[[int], None]] = None
 
     # -- chat -------------------------------------------------------------- #
+    def _think_setting(self) -> Optional[bool]:
+        """Faut-il demander à Ollama de réfléchir avant de répondre ?
+
+        Défaut : **non**, pour un modèle qui annonce la capacité `thinking`. Mesuré
+        le 12/12 au soir : un qwen3 local passait la minute à produire des tokens
+        internes invisibles avant le premier mot affiché, et l'écran ne montrait
+        qu'un « n'a rien renvoyé depuis 60 s ». La réflexion reste disponible, mais
+        elle se demande : `think: true` dans les paramètres du tour.
+
+        ``None`` (rien dans le corps) quand la capacité n'est pas connue : on
+        n'envoie pas un champ qu'Ollama d'un autre âge pourrait refuser.
+        """
+        asked = (getattr(self, "request_params", {}) or {}).get("think")
+        if asked is not None:
+            return bool(asked)
+        caps = model_capabilities(str(self.model or ""))
+        if caps and "thinking" in caps:
+            return False
+        return None
+
     def chat(
         self,
         messages: List[dict],
@@ -286,6 +306,9 @@ class OllamaProvider(Provider):
         }
         if tools:
             payload["tools"] = tools
+        think = self._think_setting()
+        if think is not None:
+            payload["think"] = think
         options = chat_options(
             getattr(self, "request_params", {}) or {},
             model=str(self.model or ""),

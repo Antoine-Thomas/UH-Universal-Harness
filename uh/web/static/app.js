@@ -2863,6 +2863,9 @@ async function sendMessage(text, options = {}) {
           guardedStep("token", () => {
             assistantText += data.text || "";
             assistantContent.textContent = assistantText;
+            // Le premier token rend l'indicateur d'attente inutile : il disparaît au
+            // lieu de rester dans le fil avec un « depuis 30 s » périmé.
+            for (const stale of document.querySelectorAll(".msg.waiting")) stale.remove();
             $("messages").scrollTop = $("messages").scrollHeight;
           });
         } else if (event === "tool_call") {
@@ -2908,7 +2911,26 @@ async function sendMessage(text, options = {}) {
           });
         } else if (event === "notice") {
           guardedStep("notice", () => {
-            appendMessage("system", String(data.message || ""));
+            const text = String(data.message || "");
+            const noticeId = String(data.id || "");
+            if (!noticeId) {
+              appendMessage("system", text);
+              return;
+            }
+            // Un seul indicateur par tour : le serveur renvoie le même `id` à chaque
+            // palier d'attente (10 s, 30 s, 60 s). Avant, chaque palier empilait une
+            // bulle système de plus et noyait le fil (mesuré le 12/12 : quatre
+            // bulles « n'a rien renvoyé depuis … » pour un seul tour).
+            const previous = document.querySelector(
+              `[data-notice-id="${CSS.escape(noticeId)}"] .content`,
+            );
+            if (previous) {
+              previous.textContent = text;
+              return;
+            }
+            const box = appendMessage("system", text);
+            box.dataset.noticeId = noticeId;
+            box.classList.add("waiting");
           });
         } else if (event === "approval") {
           guardedStep("approval", () => {

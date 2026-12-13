@@ -387,6 +387,15 @@ body {
 .msg.user { align-self: flex-end; background: var(--accent-soft); }
 .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); }
 .msg.system { align-self: center; font-size: 12px; color: var(--muted); background: transparent; box-shadow: none; }
+/* L'attente est UNE ligne qui se met à jour, pas une pile de bulles : elle respire
+   (point pulsé) et disparaît au premier token. Mesuré le 12/12 : quatre bulles
+   « n'a rien renvoyé depuis 10/30/60/120 s » noyaient le fil pour un seul tour. */
+.msg.system.waiting { display: inline-flex; align-items: center; gap: 6px; font-style: italic; }
+.msg.system.waiting::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--highlight); animation: wait-pulse 1.4s ease-in-out infinite;
+}
+@keyframes wait-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 /* A failed turn keeps its place in the transcript: an answer that vanishes reads
    as "the app ate my question". */
 .msg.failed { background: var(--danger-soft, rgba(220, 38, 38, 0.12)); border: 1px solid var(--danger, #dc2626); }

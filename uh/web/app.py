@@ -2619,7 +2619,9 @@ def create_app(
             while not stop_watch.wait(1.0):
                 message = watcher.due(time.perf_counter())
                 if message:
-                    emit({"type": "notice", "message": message})
+                    # Le même `id` à chaque palier : l'interface met à jour UN
+                    # indicateur au lieu d'empiler quatre bulles système.
+                    emit({"type": "notice", "id": f"wait-{turn_id}", "message": message})
 
         def work() -> None:
             # Le tour courant, dans CE fil : les lignes de journal écrites au fond
