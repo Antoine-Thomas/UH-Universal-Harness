@@ -11,6 +11,7 @@ it still runs the rest of the suite.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -374,5 +375,96 @@ def fake_provider(make_server):
             extra_env={"OLLAMA_URL": "http://127.0.0.1:9"},
         )
         yield server, fake
+    finally:
+        fake.stop()
+
+
+class FakeOllama:
+    """Un Ollama factice qui répond vraiment, sur son propre port.
+
+    Pourquoi un serveur et pas une route Playwright : le sélecteur de modèles est
+    peuplé par `GET /api/tags` côté **serveur**, avant que la page n'existe. Une
+    `page.route` posée après coup ne peut pas le rattraper, et fabriquer la réponse
+    de `/api/models` figeait le panneau Machine (mesuré le 13/12). `UH_OLLAMA_URL`
+    est le seul levier propre : UH croit parler à Ollama, et il parle à ceci.
+
+    Les tags sont fixes : le harnais n'a pas à imiter un Ollama complet, seulement à
+    exposer un modèle local pour que le parcours réel soit exerçable.
+    """
+
+    TAGS = ("lfm3",)
+
+    def __init__(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.loads: list[dict] = []
+        self.chats: list[dict] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args) -> None:  # noqa: A003 - silence
+                return
+
+            def _answer(self, payload: dict, status: int = 200) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:  # noqa: N802 - nom imposé par http.server
+                if self.path.startswith("/api/tags"):
+                    self._answer(
+                        {
+                            "models": [
+                                {"name": tag, "size": 1_100_000_000, "digest": "x"}
+                                for tag in outer.TAGS
+                            ]
+                        }
+                    )
+                elif self.path.startswith("/api/ps"):
+                    self._answer({"models": []})
+                else:
+                    self._answer({"error": "not found"}, 404)
+
+            def do_POST(self) -> None:  # noqa: N802 - nom imposé par http.server
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) or b"{}"
+                try:
+                    payload = json.loads(raw)
+                except ValueError:
+                    payload = {}
+                if self.path.startswith("/api/show"):
+                    self._answer({"capabilities": ["completion", "tools"]})
+                elif self.path.startswith("/api/generate"):
+                    outer.loads.append(payload)
+                    self._answer({"done": True, "done_reason": "load", "load_duration": 1})
+                elif self.path.startswith("/api/chat"):
+                    outer.chats.append(payload)
+                    self._answer({"message": {"content": "ok"}, "done": True})
+                else:
+                    self._answer({"error": "not found"}, 404)
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = int(self._httpd.server_address[1])
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def stop(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+
+@pytest.fixture()
+def fake_ollama():
+    """Un Ollama local factice ; le serveur UH démarre avec `UH_OLLAMA_URL` dessus."""
+    fake = FakeOllama()
+    try:
+        yield fake
     finally:
         fake.stop()
