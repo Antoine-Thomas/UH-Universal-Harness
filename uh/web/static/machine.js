@@ -111,6 +111,51 @@ export function createEnginePanel({ apiResult }) {
         call("/api/engine/free-vram", container, event.currentTarget),
       ),
     );
+    // « Charger le modèle choisi » : un tag Ollama n'a pas besoin de llama-server,
+    // mais il a besoin d'une place en VRAM *avant* le premier message. Ce bouton
+    // n'existe que dans ce cas précis (Ollama répond, aucun .gguf configuré, un tag
+    // local sélectionné) pour ne pas concurrencer « Démarrer le moteur local », qui
+    // reste réservé à llama-server.
+    const picker = document.getElementById("model-select");
+    const chosenValue = (picker && picker.value) || "";
+    const slash = chosenValue.indexOf("/");
+    const chosenProvider = slash > 0 ? chosenValue.slice(0, slash) : "";
+    if (ollama.running && !llama.configured && chosenProvider === "ollama") {
+      const tag = chosenValue.slice(slash + 1);
+      const load = action(`Charger ${tag}`, "ghost", async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        const label = button.textContent;
+        button.textContent = "Chargement…";
+        const started = performance.now();
+        try {
+          const answer = await apiResult("/api/engine/start", {
+            method: "POST",
+            body: JSON.stringify({ model: tag, provider: "ollama", confirm: true }),
+          });
+          const seconds = ((performance.now() - started) / 1000).toFixed(1);
+          if (answer.ok) {
+            // Durée mesurée côté interface : la route ne rend pas encore le
+            // `load_duration` d'Ollama, et annoncer un chiffre venu d'ailleurs
+            // serait pire que de nommer celui qu'on a.
+            button.textContent = `chargé en ${seconds} s`;
+            button.title = "Temps mesuré dans l'interface, du clic au retour du moteur.";
+          } else {
+            button.textContent = label;
+            button.disabled = false;
+          }
+        } finally {
+          setTimeout(() => {
+            button.textContent = label;
+            button.disabled = false;
+          }, 6000);
+        }
+        await render(container);
+      });
+      load.classList.add("engine-load");
+      load.title = `Précharge ${tag} en VRAM (aucun .gguf n'est configuré)`;
+      actions.appendChild(load);
+    }
     box.appendChild(actions);
     if (llama.configured) {
       box.appendChild(line(`Binaire : ${short(llama.binary)}`, "machine-entry-meta"));
