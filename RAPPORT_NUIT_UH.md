@@ -164,3 +164,42 @@ c'est ce qui faisait croire que le bouton ne marchait pas.
 l'estimation de VRAM *avec le cache de contexte* sont calculés par **UHB** (dépôt
 `UHB-Universal-Harness-Backend`). Un 8B Q4 sur 8 Go doit être annoncé « ~2 tok/s »
 avant le clic. C'est le prochain chantier, avec sa propre branche et son gate.
+
+---
+
+## 8. Ce que le chantier UHB a livré (même jour)
+
+`feat/vram-aware-routing` @ `d77599d`, `pytest uhb/tests -q` → **590 passed, 9 skipped**.
+
+`uhb/core/memory_envelope.py` :
+
+- `detect_free_vram_mb()` — `shutil.which("nvidia-smi")`, sans shell, borné à 1,5 s,
+  `None` si absent (macOS, CI, poste sans NVIDIA) ;
+- `estimate_required_vram_mb(poids, contexte=24 000, kv=65 536 o/token)` ;
+- `envelope()`/`verdict()`/`audit()` — trois issues nommées (`gpu`, `offload`,
+  `unknown`) avec un **débit mesuré** au lieu d'un adjectif ;
+- `offload_annotation()` publie `vram_status` et `estimated_tps` sur chaque entrée
+  rendue par `machine._public()`, donc avant tout appel au modèle.
+
+Le catalogue ne contenait **pas** `qwen3:8b` : installé sur la machine, il échappait
+de ce fait à tout filtrage. Ajouté avec `needs.vram_gb = 11.6`
+(10,32 Go de poids + 0,44 Go de cache à 8 000 tokens + marge). La première valeur
+essayée (6,7 Go) venait des 5,89 Go *entrés* en VRAM — c'est-à-dire de la trace d'un
+débordement, pas d'un besoin ; trois tests préexistants l'ont refusée en le
+re-désignant comme « le plus gros qui tient » sur une carte de 8 Go.
+
+**Limite nommée** : UHB mesure la VRAM libre au moment du scan ; la fenêtre de
+contexte réellement demandée par le tour ne lui est pas encore transmise. Un 7B à
+24 000 tokens est donc annoncé en débordement alors qu'à 8 000 il tient.
+
+## 9. Qwen4 : déplacé, vérifié
+
+```
+C:\Models\qwen4\*.gguf  ->  F:\Models\qwen4-archive\
+  00001 : 13 386 391 840 octets  sha256 d7d93422…  identique
+  00002 : 21 760 487 616 octets                    identique
+  diff des deux listes sha256 : aucune différence
+```
+
+33,0 Go de modèles hors du disque système, `llama-server.exe` reste en place.
+Les fichiers d'origine sont supprimés après vérification des empreintes.
