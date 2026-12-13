@@ -1091,8 +1091,27 @@ def create_app(
         except ValueError:
             payload = {}
         category = payload.get("category") if isinstance(payload, dict) else None
+        asked = payload.get("context_tokens") if isinstance(payload, dict) else None
+        # La fenêtre du tour en cours quand elle est connue, sinon celle du modèle
+        # sélectionné : UHB doit estimer le cache sur ce chiffre-là, pas sur un défaut.
+        context_tokens = 0
         try:
-            return await asyncio.to_thread(machine_client.scan, str(category or "chat"))
+            context_tokens = int(asked or 0)
+        except (TypeError, ValueError):
+            context_tokens = 0
+        if context_tokens <= 0:
+            context_tokens = _turn_window_or_zero(
+                str(getattr(app.state, "provider", "") or ""),
+                str(getattr(app.state, "model", "") or ""),
+                [],
+            )
+        try:
+            return await asyncio.to_thread(
+                machine_client.scan,
+                str(category or "chat"),
+                None,
+                context_tokens,
+            )
         except machine_client.MachineRefused as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         except machine_client.MachineUnavailable as exc:

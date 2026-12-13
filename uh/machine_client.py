@@ -100,9 +100,22 @@ def _detail(response: httpx.Response) -> str:
     return f"UHB a répondu {response.status_code}"
 
 
-def scan(category: str = "chat", client: Optional[httpx.Client] = None) -> dict[str, Any]:
-    """Profile + catalogue + recommendation, as UHB computed them."""
-    return _post(SCAN_PATH, {"category": category}, client=client)
+def scan(
+    category: str = "chat",
+    client: Optional[httpx.Client] = None,
+    context_tokens: Optional[int] = None,
+) -> dict[str, Any]:
+    """Profile + catalogue + recommendation, as UHB computed them.
+
+    `context_tokens` est la fenêtre que ce poste demandera réellement : UHB en a
+    besoin pour estimer le cache, et sans elle il retombe sur son défaut. Mesuré le
+    13/12 : un 7B « déborde » à 24 000 tokens et tient à 8 000 — la même carte, le
+    même modèle, deux phrases contradictoires selon le chiffre transmis.
+    """
+    body: dict[str, Any] = {"category": category}
+    if context_tokens is not None and int(context_tokens) > 0:
+        body["context_tokens"] = int(context_tokens)
+    return _post(SCAN_PATH, body, client=client)
 
 
 def start_pull(
