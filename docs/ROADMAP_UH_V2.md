@@ -3819,3 +3819,26 @@ Playwright. Un gate vert sur cette branche ne dirait rien du bouton.
   `innerHTML` du sélecteur et l'état de `modelsAdvanced()` après le clic.
 - **Ordre de travail imposé** : une requête HTTP directe avant chaque exécution
   Playwright (50 s par essai, contre moins d'une seconde pour la mesure).
+
+### U6f — état au commit `8a0b9a2` (branche `feat/charge-button`, parquée en local)
+
+- **Acquis et mesurés** :
+  - `FakeOllama` (`7b2bc0f`) sert bien `lfm3` ; `GET /api/models` retourne
+    `('lfm3', 'ollama', True)`.
+  - `#model-select` est **déjà déplié par défaut** (`modelsAdvanced()` renvoie `true`
+    quand rien n'est mémorisé, `#model-advanced` affiche `▾`) : cliquer dessus replie
+    la liste et masque le tag — c'était l'erreur du test, corrigée. `select_option`
+    sur `ollama/lfm3` réussit.
+  - `GET /api/engine/status` répond `200` en ~3,9 s (mesuré en httpx, sans navigateur).
+- **Blocage exact, observé côté client** (`uh/web/static/machine.js`) : à l'ouverture de
+  l'onglet Machine, `<div class="engine-section"></div>` est créée mais reste **vide**
+  après 25 s — ni « Démarrer le moteur local », ni « Charger lfm3 ». Les deux appels
+  partent (`/api/machine/scan`, `/api/engine/status`), aucune erreur JS, aucun
+  `unhandledrejection`.
+- **Deux causes possibles, à trancher par une mesure** : course entre deux rendus
+  concurrents (`previous.remove()` puis `if (!section.isConnected) return;` pendant les
+  ~4 s d'attente), ou re-rendu périodique du panneau qui remplace la section en vol.
+- **Prochaine étape, une exécution** : `MutationObserver` sur `#machine-panel` pendant
+  15 s pour horodater ajout/suppression de `.engine-section` et ses boutons, puis
+  corriger `machine.js` selon la cause mesurée, rejouer les deux e2e, `ruff`, `mypy`,
+  `push_gate.py`.
