@@ -619,6 +619,24 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
         who = _occupant_sentence(processes, memory)
         if who:
             sentence = f"{sentence} {who}"
+    # Qui tient vraiment la carte ? WDDM ne le dit pas par processus (mesuré le
+    # 13/12 : `explorer.exe`, `NVIDIA Overlay.exe`… pour 7,3 Go pris), mais Ollama
+    # sait exactement ce qu'il garde en VRAM. On le lui demande.
+    from . import ollama_spawn
+
+    resident = ollama_spawn.loaded() if ollama else []
+    holder_note = ""
+    if resident and not running:
+        named = ", ".join(
+            f"`{entry['name']}` ({entry['vram_gb']:.1f} Go)"
+            if entry.get("vram_gb")
+            else f"`{entry['name']}`"
+            for entry in resident
+        )
+        holder_note = (
+            f"Sur la carte : {named}, tenu(s) par Ollama. "
+            "« Libérer la VRAM » le décharge sans arrêter le service."
+        )
     return {
         "llama": {
             "url": base,
@@ -634,7 +652,8 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
             "oversized": oversized,
             "oversized_note": oversized_note,
         },
-        "ollama": {"url": ollama_url(), "running": ollama},
+        "ollama": {"url": ollama_url(), "running": ollama, "loaded": resident},
+        "holder_note": holder_note,
         "vram": memory,
         "gpu_processes": processes,
         "ghost": ghost,

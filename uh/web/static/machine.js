@@ -72,6 +72,10 @@ export function createEnginePanel({ apiResult }) {
         ),
       );
     }
+    // Qui tient la carte, quand Ollama le sait : la liste des processus du bureau
+    // (explorer.exe, NVIDIA Overlay…) ne dit rien de la VRAM sous WDDM et faisait
+    // chercher au mauvais endroit (mesuré le 13/12 : 7,3 Go pris, occupant muet).
+    if (data.holder_note) box.appendChild(line(data.holder_note, "machine-reason"));
     if (ollama.running) {
       // Un tag Ollama n'a pas besoin de llama-server : le panneau le dit, sinon
       // « moteur local » laisse croire que le binaire configuré tourne.
@@ -106,7 +110,11 @@ export function createEnginePanel({ apiResult }) {
     box.appendChild(actions);
     if (llama.configured) {
       box.appendChild(line(`Binaire : ${short(llama.binary)}`, "machine-entry-meta"));
-      box.appendChild(line(`Modèle : ${short(llama.model)}`, "machine-entry-meta"));
+      // « Configuration » et non « ce qui tourne » : le 13/12, l'opérateur a lu
+      // « Modèle : Qwen4…gguf » et en a conclu que Qwen4 occupait la carte, alors
+      // que `llama-server` ne tournait pas — c'était `qwen3:8b` via Ollama.
+      const state = llama.running ? "chargé" : "configuré, non chargé";
+      box.appendChild(line(`Modèle : ${short(llama.model)} (${state})`, "machine-entry-meta"));
       if (llama.oversized && llama.oversized_note) {
         // Un 35B sur 8 Go n'est pas un bug : c'est une démonstration. Le dire avant
         // que l'utilisateur croie que son application est cassée.
