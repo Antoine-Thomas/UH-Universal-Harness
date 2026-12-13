@@ -125,3 +125,42 @@ et c'est la seule façon dont ce dépôt accepte un push.
 3. Installation d'un modèle en un clic (`ollama pull` en tâche de fond, progression
    dans l'interface) — le seul chemin qui évite un PowerShell à un débutant.
 4. Empaquetage `UH-Setup.exe` (PyInstaller + Inno Setup) embarquant UH + UHB.
+
+---
+
+## 7. 13 décembre, midi — qui tenait vraiment la carte
+
+Constat de l'opérateur : « Qwen4 bloque toute la VRAM ». Vérifié, et c'était faux.
+
+| ce qui était cru | ce qui était mesuré |
+| --- | --- |
+| Qwen4-35B occupe la carte | `llama-server` ne tourne pas ; Qwen4 n'était qu'une ligne de `~/.uh/engine.json` |
+| la carte est pleine à cause de Qwen4 | `/api/ps` : `qwen3:8b` résident, 5,9 Go (6 328 376 360 octets) |
+| « les IA locales sont poussives » | `server.log` d'Ollama : `tg = 2.34 t/s` sur `qwen3:8b` — il déborde sur la RAM |
+| | `qwen2.5:7b` sur la même carte : chargement 3,99 s, **56,3 tok/s** (13 tokens / 0,231 s) |
+
+Déchargement mesuré, une fois la génération terminée :
+
+```
+POST /api/engine/free-vram {"confirm": true}
+  unloaded: ["qwen3:8b"]   errors: []
+  avant 7.2 Go utilisés  ->  après 1.4 Go
+  nvidia-smi: 1374 MiB   /api/ps: []      (~6,8 Go libres)
+```
+
+Tant qu'une génération est en vol, Ollama répond `unloaded` **et garde le modèle** :
+c'est ce qui faisait croire que le bouton ne marchait pas.
+
+**Corrections livrées** (`fix/vram-holder`, `a824c94`, gate 3 024 passed) :
+
+- `ollama_spawn.loaded()` lit `/api/ps` ; `engine.status()` expose `holder_note` :
+  « Sur la carte : `qwen3:8b` (5,9 Go), tenu(s) par Ollama » ;
+- la ligne `Modèle :` dit « (configuré, non chargé) » quand `llama-server` ne tourne
+  pas — c'est elle qui a fait croire que Qwen4 occupait la carte ;
+- `~/.uh/engine.json` ne déclare plus Qwen4 (sauvegarde `engine.json.bak-20261213`),
+  le binaire reste.
+
+**Reste à faire pour que ça ne se reproduise pas** : le filtrage du catalogue et
+l'estimation de VRAM *avec le cache de contexte* sont calculés par **UHB** (dépôt
+`UHB-Universal-Harness-Backend`). Un 8B Q4 sur 8 Go doit être annoncé « ~2 tok/s »
+avant le clic. C'est le prochain chantier, avec sa propre branche et son gate.
