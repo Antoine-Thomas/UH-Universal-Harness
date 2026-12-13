@@ -91,9 +91,13 @@ export function createEnginePanel({ apiResult }) {
       const start = action("Démarrer le moteur local", "primary", (event) =>
         call("/api/engine/start", container, event.currentTarget),
       );
-      // Le bouton suit le modèle choisi (U6c) : un tag Ollama démarre Ollama, un
-      // .gguf démarre llama-server. Il n'est donc plus verrouillé sur le binaire.
-      start.disabled = !llama.configured && !ollama.running;
+      // Le bouton démarre **llama-server**, donc il exige les deux fichiers — c'est
+      // l'invariant que ce panneau protège depuis le lot U6b, et le test e2e le
+      // vérifie. U6c ne le contredit pas : quand un `.gguf` est configuré, le bouton
+      // suit le modèle choisi dans le sélecteur (un tag Ollama démarre Ollama). Sans
+      // configuration, un tag n'a pas besoin de ce bouton : Ollama le charge au
+      // premier message, et la phrase au-dessus le dit déjà.
+      start.disabled = !llama.configured;
       if (start.disabled) {
         // Plus de renvoi vers UH_LLAMA_BINARY : le choix se fait ici (U6b).
         start.title = "Choisis d'abord le binaire et le modèle ci-dessous.";

@@ -561,7 +561,7 @@ def test_the_process_name_is_split_on_the_driver_separator_whatever_the_host() -
     `os.path.basename` ne coupe que le séparateur de l'hôte : sur Linux, un
     chemin Windows revenait entier (CI Ubuntu de la PR #149, mesuré le 12/12).
     """
-    assert engine._process_name("F:\SteamLibrary\bin\x64\Cyberpunk2077.exe") == (
+    assert engine._process_name(r"F:\SteamLibrary\bin\x64\Cyberpunk2077.exe") == (
         "Cyberpunk2077.exe"
     )
     assert engine._process_name("/usr/lib/llama-server") == "llama-server"
@@ -576,6 +576,6 @@ def test_gpu_processes_never_calls_the_host_basename(monkeypatch) -> None:
         raise AssertionError("basename de l'hôte appelé : le nom dépendrait de la plateforme")
 
     monkeypatch.setattr(engine.os.path, "basename", boom)
-    monkeypatch.setattr(engine, "_run", lambda *a, **k: "42, F:\bin\llama-server.exe, [N/A]")
+    monkeypatch.setattr(engine, "_run", lambda *a, **k: r"42, F:\bin\llama-server.exe, [N/A]")
 
     assert engine.gpu_processes() == [{"pid": 42, "name": "llama-server.exe", "used_mb": None}]
