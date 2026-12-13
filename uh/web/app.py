@@ -3290,10 +3290,18 @@ def create_app(
         chosen = str(body.get("model") or "").strip()
         provider = str(body.get("provider") or "")
         if not chosen:
-            # Le sélecteur ne dit rien au panneau Machine : le serveur sait quel
-            # modèle est choisi (`POST /api/models`), et c'est lui la cible.
-            chosen = str(getattr(app.state, "model", "") or "").strip()
-            provider = str(getattr(app.state, "kind", "") or "")
+            # La session d'abord. Le sélecteur écrit le choix sur la session
+            # (`app.state.session_models`), pas sur le global : mesuré le 13/12 au
+            # soir sur l'app réelle, `qwen2.5:7b` choisi puis « Démarrer » a lancé
+            # `qwen3:8b`, l'ancien modèle global. Le panneau Machine ne connaît pas
+            # la session : c'est au serveur de la résoudre.
+            wanted = str(body.get("session_id") or "").strip()
+            pair = app.state.session_models.get(wanted) if wanted else None
+            if pair:
+                provider, chosen = str(pair[0]), str(pair[1])
+            else:
+                chosen = str(getattr(app.state, "model", "") or "").strip()
+                provider = str(getattr(app.state, "kind", "") or "")
         try:
             # Le bouton suit le modèle choisi : Ollama pour un tag, llama-server
             # pour un .gguf (mesuré le 12/12 : il lançait Qwen4 quoi qu'on choisisse).
