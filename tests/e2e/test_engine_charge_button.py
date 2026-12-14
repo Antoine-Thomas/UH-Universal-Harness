@@ -45,7 +45,9 @@ def select_tag(page) -> None:
     page.wait_for_timeout(600)
 
 
-def test_without_a_gguf_the_panel_offers_to_load_the_chosen_tag(browser, make_server, fake_ollama) -> None:
+def test_without_a_gguf_the_panel_offers_to_load_the_chosen_tag(
+    browser, make_server, fake_ollama
+) -> None:
     server = make_server(extra_env={"UH_OLLAMA_URL": fake_ollama.url})
     context, page = open_app(browser, server)
     try:
