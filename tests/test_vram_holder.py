@@ -106,3 +106,54 @@ def test_the_configured_model_is_not_presented_as_loaded() -> None:
     client = (STATIC / "machine.js").read_text(encoding="utf-8")
 
     assert 'llama.running ? "chargé" : "configuré, non chargé"' in client
+
+
+def test_an_oversized_ollama_model_is_flagged_in_status(monkeypatch) -> None:
+    """T5 — ``oversized`` est exposé pour les modèles Ollama résidents (`/api/ps`)."""
+    from uh import engine
+
+    monkeypatch.setattr(engine, "llama_answers", lambda base: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda: True)
+    monkeypatch.setattr(engine, "record", lambda: None)
+    monkeypatch.setattr(engine, "find_binary", lambda: None)
+    monkeypatch.setattr(engine, "find_model", lambda: None)
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
+    monkeypatch.setattr(
+        ollama_spawn,
+        "loaded",
+        lambda: [
+            {"name": "qwen3:8b", "vram_gb": 5.89, "size_gb": 20.3},
+            {"name": "lfm3:latest", "vram_gb": 1.0, "size_gb": 1.1},
+        ],
+    )
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 7442,
+            "free_mb": 576,
+            "total_gb": 8.0,
+            "used_gb": 7.3,
+            "free_gb": 0.6,
+        },
+    )
+
+    answer = engine.status()
+
+    loaded = answer["ollama"]["loaded"]
+    assert loaded[0]["oversized"] is True
+    assert loaded[1]["oversized"] is False
+    note = answer["oversized_loaded_note"]
+    assert "trop gros pour la carte" in note and "débordement RAM inévitable" in note, note
+    assert "qwen3:8b" in note and "20.3 Go" in note, note
+    assert answer["holder_note"], "la phrase « qui tient la carte » reste là"
+
+
+def test_the_panel_names_the_oversized_ollama_model() -> None:
+    client = (STATIC / "machine.js").read_text(encoding="utf-8")
+
+    assert "engine-oversized" in client
+    assert "trop gros pour la carte" in client
+    assert "débordement RAM inévitable" in client

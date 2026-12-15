@@ -3656,8 +3656,9 @@ format, mypy verts ; suite complète et mutations consignées dans le rapport de
 
 ### 8. Lot 3 — documentation
 
-B-2 (`CHANGELOG.md` : bloc 1.10.1, 1.10.0 daté, `[Unreleased]` vidé) et B-3 (statuts E1/E1b/E2
-réconciliés avec SHA) sont écrits dans la branche `docs/1.10.2-utilisateur`, non commités.
+B-2 (`CHANGELOG.md` : bloc 1.10.1, 1.10.0 daté) et B-3 (statuts E1/E1b/E2 réconciliés avec SHA)
+sont fusionnés sur `main` (`1.10.1` daté, #137) ; la branche `docs/1.10.2-utilisateur` est
+obsolète. Le bloc 1.10.2 reste à écrire dans `CHANGELOG.md` (`[Unreleased]` vide).
 
 ### 9. Lot 4 — sécurité UHB (après les lots 1 et 2, release 0.4.1 à décider)
 
@@ -3771,6 +3772,17 @@ fournisseur distant configuré.
 - Aucune affirmation de performance d'un tiers n'entre dans l'interface sans une
   mesure locale tracée (SHA de l'arbre, commande, sortie).
 - Le message de confidentialité est une **promesse vérifiable**, pas un slogan.
+
+### U6e-4 — Mesure du 15/12 : le Qwen4 local n'est pas chargeable en l'état
+
+**Statut : mesure tracée, chargement impossible ; `SECONDS_PER_GB` inchangé.**
+
+- Commande (identique à `engine.start`) : `C:\Models\llama\llama-server.exe -m C:\Models\qwen4\ngram\Qwen4-35B-A3B-ngram-Q8_0.gguf --host 127.0.0.1 --port 8000` — build `1.1.1-dev` (commit `ade310008`).
+- Fichier : 21 760 487 616 octets (20,27 Gio), sha256 `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e`.
+- Résultat mesuré le 2026-12-15 vers 00:43 : **échec de chargement en 0,24 s**, code de sortie non nul ; journal : `llama_model_load: error loading model: illegal split file idx: 1 ... model must be loaded with the first split`. Le fichier est un fragment de modèle scindé ; le premier fragment n'est pas sur le disque.
+- Conséquence : aucune durée de chargement ni débit tok/s n'est mesurable ici. Aucun chiffre de performance n'entre dans l'interface ; le « budget 203 s » du panneau est le budget **calculé** par `start_budget()` (10 s/Go, plancher 120 s, plafond 900 s), pas une durée mesurée.
+- Garde-fou livré avec cette mesure : `engine.start()` distingue un enfant mort avant d'être prêt (`reason="start_exited"`, code de sortie + durée réelle + dernière ligne du journal) d'un vrai dépassement de budget (`start_timeout`, 504).
+- Pour clore T12 : récupérer le premier fragment (`*-00001-of-0000N.gguf`), relancer la même commande, relever durée démarrage→`/health`, tok/s (`/completion`), RAM et VRAM au pic ; ajuster `SECONDS_PER_GB` seulement si la mesure dépasse le budget.
 
 ## Lot U6f — Bouton « Charger <tag> » (parqué le 2026-12-13)
 

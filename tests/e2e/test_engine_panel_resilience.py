@@ -16,6 +16,8 @@ Quatre garanties mesurées ici, chacune échoue sans son correctif :
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytestmark = pytest.mark.e2e
@@ -63,6 +65,7 @@ def status(configured: bool, binary: str = "", model: str = "") -> dict:
             "model": model,
             "log": "C:/Users/x/.uh/engine.log",
             "size_gb": None,
+            "budget_s": None,
             "oversized": False,
             "oversized_note": "",
         },
@@ -151,9 +154,11 @@ JS_HARNESS_PRELUDE = r"""
     llama: {
       url: 'http://127.0.0.1:8000', port: 8000, running: false, managed: false, pid: null,
       configured: Boolean(opts.configured), binary: opts.binary || '', model: opts.model || '',
-      log: 'C:/x/engine.log', size_gb: null, oversized: false, oversized_note: '',
+      log: opts.log || 'C:/x/engine.log', size_gb: opts.size_gb ?? null,
+      budget_s: opts.budget_s ?? null,
+      oversized: Boolean(opts.oversized), oversized_note: opts.oversized_note || '',
     },
-    ollama: { url: 'http://127.0.0.1:11434', running: opts.ollama !== false, loaded: [] },
+    ollama: { url: 'http://127.0.0.1:11434', running: opts.ollama !== false, loaded: opts.loaded || [] },
     holder_note: '',
     vram: { measured: true, total_gb: 8.0, used_gb: 2.1, free_gb: 5.7 },
     gpu_processes: [],
@@ -359,5 +364,152 @@ def test_t4_load_tag_locks_other_actions_keeps_duration_and_shows_errors(browser
         assert result["suggestionInError"] is True, (
             "un 409 carte pleine doit proposer « Libérer la VRAM »"
         )
+    finally:
+        context.close()
+
+
+HEAVY_NOTE = (
+    "Modèle de démonstration : 20.3 Go pour 8.0 Go de VRAM — il tournera en "
+    "débordant sur la RAM, lentement."
+)
+
+
+def test_t3_start_shows_budget_chrono_wait_step_log_and_stop(browser, server) -> None:
+    """T3 — avant le clic : budget 203 s ; pendant : chrono, palier 10 s, journal, Arrêter."""
+    context, page = open_app(browser, server)
+    try:
+        result = page.evaluate(
+            """async () => {
+  %s
+  const pending = [];
+  const apiResult = (path) => new Promise((resolve) => pending.push({ path, resolve }));
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const panel = mod.createEnginePanel({ apiResult });
+  const out = {};
+  try {
+    const heavyOptions = {
+      configured: true, binary: 'C:/llama/llama-server.exe',
+      model: 'C:/models/Qwen4-35B-A3B-ngram-Q8_0.gguf',
+      budget_s: 203, size_gb: 20.3, oversized: true,
+      oversized_note: %s,
+    };
+    const rendering = panel.render(container);
+    pending.shift().resolve({ ok: true, status: 200, body: status(heavyOptions) });
+    await rendering;
+    await tick();
+    out.beforeClick = container.innerText;
+
+    const start = button(container, 'Démarrer le moteur local');
+    start.click();
+    await tick();
+    const startReq = pending.shift();
+    out.startPath = startReq.path;
+    out.duringStart = container.innerText;
+    const stop = button(container, 'Arrêter');
+    out.stopDuringStart = Boolean(stop && !stop.disabled);
+
+    await new Promise((resolve) => setTimeout(resolve, 10600));
+    out.afterTenSeconds = container.innerText;
+    const clock = container.querySelector('.engine-clock');
+    out.clockAfter = clock ? clock.textContent : '';
+
+    stop.click();
+    await tick();
+    const stopReq = pending.shift();
+    out.stopPath = stopReq ? stopReq.path : null;
+    stopReq.resolve({ ok: true, status: 200, body: {} });
+    await tick();
+    const clockAtStop = container.querySelector('.engine-clock');
+    out.clockAtStop = clockAtStop ? clockAtStop.textContent : '';
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const clockAfterWait = container.querySelector('.engine-clock');
+    out.clockAfterWait = clockAfterWait ? clockAfterWait.textContent : '';
+    // Le 504 qui suit l'arrêt demandé ne doit pas s'afficher comme une panne.
+    startReq.resolve({
+      ok: false, status: 504,
+      body: { detail: "llama-server n'a pas répondu sur http://127.0.0.1:8000 en 203 s" },
+    });
+    await tick();
+    pending.shift().resolve({ ok: true, status: 200, body: status(heavyOptions) });
+    await tick();
+    await tick();
+    out.afterStop = container.innerText;
+  } finally {
+    container.remove();
+  }
+  return out;
+}"""
+            % (JS_HARNESS_PRELUDE, json.dumps(HEAVY_NOTE))
+        )
+        assert "budget 203 s" in result["beforeClick"]
+        assert "20.3 Go" in result["beforeClick"]
+        assert "20.3 Go pour 8.0 Go de VRAM" in result["beforeClick"]
+        assert result["startPath"] == "/api/engine/start"
+        assert "Démarrage du moteur local" in result["duringStart"]
+        assert "budget 203 s" in result["duringStart"]
+        assert "C:/x/engine.log" in result["duringStart"]
+        assert "débordement RAM inévitable" in result["duringStart"]
+        assert result["stopDuringStart"] is True, (
+            "« Arrêter » doit rester cliquable pendant le démarrage"
+        )
+        assert "Aucun signe depuis 10 s" in result["afterTenSeconds"], result["afterTenSeconds"]
+        assert "écoulées" in result["clockAfter"]
+        assert result["stopPath"] == "/api/engine/stop"
+        assert result["clockAtStop"], "le chrono reste affiché après le clic sur Arrêter"
+        assert result["clockAfterWait"] != result["clockAtStop"], (
+            "le chrono continue d'avancer tant que le démarrage n'a pas rendu la main"
+        )
+        assert "Démarrage interrompu" in result["afterStop"]
+        assert "n'a pas répondu" not in result["afterStop"]
+    finally:
+        context.close()
+
+
+def test_t3_the_panel_announces_the_budget_before_the_click(browser, server) -> None:
+    context, page = open_app(browser, server)
+    try:
+        heavy = status(True, "C:/llama/llama-server.exe", "C:/models/Qwen4-35B-A3B-ngram-Q8_0.gguf")
+        heavy["llama"].update(
+            {"budget_s": 203, "size_gb": 20.3, "oversized": True, "oversized_note": HEAVY_NOTE}
+        )
+        mock(page, heavy)
+        open_panel(page)
+        budget = page.locator("#machine-panel .engine-budget")
+        budget.wait_for(state="visible", timeout=20000)
+        text = budget.inner_text()
+        assert "budget 203 s" in text, text
+        assert "20.3 Go" in text, text
+        assert "UH_LLAMA_START_TIMEOUT" in text, text
+        assert "20.3 Go pour 8.0 Go de VRAM" in page.locator("#machine-panel").inner_text()
+    finally:
+        context.close()
+
+
+def test_t5_an_oversized_ollama_model_is_named_in_the_panel(browser, server) -> None:
+    context, page = open_app(browser, server)
+    try:
+        payload = status(False)
+        payload["ollama"]["loaded"] = [
+            {
+                "name": "qwen3:8b",
+                "vram_gb": 5.9,
+                "size_gb": 20.3,
+                "oversized": True,
+                "expires_at": "",
+            }
+        ]
+        payload["oversized_loaded_note"] = (
+            "Modèle trop gros pour la carte — débordement RAM inévitable : "
+            "`qwen3:8b` (20.3 Go pour 8.0 Go de VRAM)."
+        )
+        mock(page, payload)
+        open_panel(page)
+        warning = page.locator("#machine-panel .engine-oversized")
+        warning.wait_for(state="visible", timeout=20000)
+        text = warning.inner_text()
+        assert "trop gros pour la carte" in text, text
+        assert "débordement RAM inévitable" in text, text
+        assert "qwen3:8b" in text, text
     finally:
         context.close()

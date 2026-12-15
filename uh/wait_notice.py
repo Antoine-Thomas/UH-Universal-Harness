@@ -42,6 +42,9 @@ class WaitNotice:
     #: VRAM lue au démarrage du tour, quand elle est mesurée : elle explique l'attente.
     vram_free_gb: Optional[float] = None
     vram_total_gb: Optional[float] = None
+    #: Poids du modèle Ollama quand il est connu (``/api/tags``) : un modèle plus
+    #: gros que la carte ne tiendra jamais, libérer la VRAM n'y changerait rien.
+    model_gb: Optional[float] = None
 
     def token(self, now: float) -> None:
         """Un token est arrivé : le silence repart de zéro."""
@@ -85,6 +88,14 @@ class WaitNotice:
         """
         if self.kind != "ollama" or self.vram_free_gb is None or self.vram_total_gb is None:
             return ""
+        # Un modèle plus gros que toute la carte ne tiendra jamais : la phrase
+        # ne doit pas promettre que « Libérer la VRAM » débloque quoi que ce soit.
+        if self.model_gb is not None and self.model_gb > self.vram_total_gb:
+            return (
+                f" — la carte affiche {self.vram_free_gb:g} Go libres sur "
+                f"{self.vram_total_gb:g} : le modèle ({self.model_gb:g} Go) est trop gros "
+                "pour la carte — débordement RAM inévitable, « Libérer la VRAM » n'y changera rien"
+            )
         if self.vram_free_gb >= CARD_TIGHT_GB:
             return ""
         return (

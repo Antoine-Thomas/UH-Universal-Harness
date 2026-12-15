@@ -24,6 +24,93 @@ export function createEnginePanel({ apiResult }) {
   let lastError = null;
   //: Dernier succès mesuré (« lfm3 » chargé en 0,1 s), lisible jusqu'à l'action suivante.
   let lastNote = "";
+  //: Dernier état lu par `render` : le budget, le journal et « trop gros » du
+  //: démarrage en vol (T3) viennent de là, pas d'une seconde requête.
+  let lastStatus = null;
+  //: Un « Arrêter » cliqué pendant un démarrage en vol : le 504 qui suit n'est
+  //: pas une panne, c'est l'arrêt demandé.
+  let stopRequested = false;
+
+  //: Mêmes paliers que `STEPS` dans `uh/wait_notice.py` : le silence d'un
+  //: démarrage est nommé aux mêmes seuils que le silence d'un tour.
+  const WAIT_STEPS = [10, 30, 60, 120, 300];
+  const LOG_FALLBACK = "~/.uh/engine.log";
+
+  function elapsedLabel(seconds) {
+    const whole = Math.max(0, Math.floor(seconds));
+    if (whole < 60) return `${whole} s`;
+    return `${Math.floor(whole / 60)} min ${String(whole % 60).padStart(2, "0")} s`;
+  }
+
+  // T3 — pendant `POST /api/engine/start` (llama-server peut mettre plusieurs
+  // minutes pour 20 Go), un chrono, les paliers d'attente, le chemin du journal,
+  // l'avertissement de débordement et un « Arrêter » cliquable à tout moment.
+  function progressNode(container) {
+    const llama = (lastStatus && lastStatus.llama) || {};
+    const vram = (lastStatus && lastStatus.vram) || {};
+    const budget = Number(llama.budget_s);
+    const hasBudget = Number.isFinite(budget) && budget > 0;
+    const started = performance.now();
+    const row = document.createElement("div");
+    row.className = "engine-progress";
+    row.setAttribute("role", "status");
+    row.setAttribute("aria-live", "polite");
+    const clock = line(
+      "Démarrage du moteur local — 0 s écoulées",
+      "machine-entry-meta engine-clock",
+    );
+    row.appendChild(clock);
+    const stage = line("", "machine-reason engine-stage");
+    stage.hidden = true;
+    row.appendChild(stage);
+    row.appendChild(
+      line(`Journal du moteur : ${llama.log || LOG_FALLBACK}`, "machine-entry-meta engine-log-path"),
+    );
+    if (llama.oversized) {
+      const size = llama.size_gb ? `${llama.size_gb} Go` : "le modèle";
+      row.appendChild(
+        line(
+          `Modèle de ${size} pour ${vram.total_gb || "?"} Go de VRAM — débordement RAM ` +
+            "inévitable : le démarrage peut être lent, ce n'est pas une panne.",
+          "machine-warning engine-start-oversized",
+        ),
+      );
+    }
+    const stop = action("Arrêter", "ghost engine-start-stop", (event) => {
+      stopRequested = true;
+      call("/api/engine/stop", container, event.currentTarget);
+    });
+    stop.dataset.keepEnabled = "1";
+    stop.title = "Arrêter le moteur pendant son démarrage";
+    row.appendChild(stop);
+    const section = sectionOf(container);
+    if (section) section.appendChild(row);
+
+    const update = () => {
+      if (!row.isConnected) return;
+      const seconds = (performance.now() - started) / 1000;
+      const budgetText = hasBudget ? ` (budget ${Math.round(budget)} s)` : "";
+      clock.textContent =
+        `Démarrage du moteur local — ${elapsedLabel(seconds)} écoulées` +
+        (hasBudget ? ` / budget ${Math.round(budget)} s` : "");
+      let step = 0;
+      for (const candidate of WAIT_STEPS) if (seconds >= candidate) step = candidate;
+      if (step) {
+        stage.hidden = false;
+        stage.textContent =
+          `Aucun signe depuis ${step} s : le moteur charge le modèle${budgetText}. ` +
+          "Ce n'est pas une erreur — le démarrage continue.";
+      }
+    };
+    update();
+    const timer = setInterval(update, 250);
+    return {
+      row,
+      dispose() {
+        clearInterval(timer);
+      },
+    };
+  }
 
   function line(text, className) {
     const node = document.createElement("div");
@@ -109,6 +196,7 @@ export function createEnginePanel({ apiResult }) {
 
   async function call(path, container, button) {
     const isStop = path === "/api/engine/stop";
+    const isStart = path === "/api/engine/start";
     if (isStop) {
       if (stopping) return;
       stopping = true;
@@ -118,30 +206,55 @@ export function createEnginePanel({ apiResult }) {
       clearOutcome();
       setLock(container, true);
     }
+    let progress = null;
+    const startedAt = performance.now();
     if (button) {
       button.dataset.label = button.textContent;
       button.disabled = true;
-      button.textContent = "…";
+      button.textContent = isStart ? "Démarrage…" : "…";
     }
+    if (isStart) {
+      stopRequested = false;
+      progress = progressNode(container);
+    }
+    let interrupted = false;
     try {
       const result = await apiResult(path, {
         method: "POST",
         body: JSON.stringify({ confirm: true }),
       });
-      if (!result.ok) lastError = outcomeFor(result);
+      interrupted = isStart && stopRequested;
+      if (!result.ok) {
+        if (interrupted) {
+          // Le 504 est la conséquence de l'arrêt demandé, pas une panne à afficher.
+          lastNote = "Démarrage interrompu — le moteur a été arrêté.";
+        } else {
+          lastError = outcomeFor(result);
+        }
+      } else if (isStart) {
+        const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
+        lastNote = `Moteur local démarré en ${seconds} s (temps mesuré dans l'interface).`;
+      }
     } finally {
+      if (progress) {
+        progress.dispose();
+        if (progress.row.isConnected) progress.row.remove();
+      }
       if (isStop) {
         stopping = false;
       } else {
         busy = false;
       }
+      if (isStart) stopRequested = false;
       if (button) {
         button.textContent = button.dataset.label || button.textContent;
         delete button.dataset.label;
         button.disabled = false;
       }
       if (!isStop) setLock(container, false);
-      await render(container);
+      // Pendant qu'un autre appel est encore en vol (démarrage long), ne pas
+      // reconstruire le panneau : ce serait effacer son chrono.
+      if (!isStop || !busy) await render(container);
     }
   }
 
@@ -205,6 +318,24 @@ export function createEnginePanel({ apiResult }) {
       // Un tag Ollama n'a pas besoin de llama-server : le panneau le dit, sinon
       // « moteur local » laisse croire que le binaire configuré tourne.
       box.appendChild(line(`Ollama répond sur ${ollama.url || "127.0.0.1:11434"}`, "machine-entry-meta"));
+    }
+    // T5 — un modèle Ollama résident plus gros que la carte déborde sur la RAM :
+    // le panneau le nomme avec sa taille réelle (`/api/ps` `size`), pas seulement
+    // avec sa part de VRAM.
+    for (const entry of Array.isArray(ollama.loaded) ? ollama.loaded : []) {
+      if (entry && entry.oversized) {
+        box.appendChild(
+          line(
+            `Modèle Ollama « ${entry.name} » trop gros pour la carte ` +
+              `(${entry.size_gb || "?"} Go pour ${vram.total_gb || "?"} Go de VRAM) — ` +
+              "débordement RAM inévitable.",
+            "machine-warning engine-oversized",
+          ),
+        );
+      }
+    }
+    if (data.oversized_loaded_note) {
+      box.appendChild(line(data.oversized_loaded_note, "machine-warning engine-oversized-note"));
     }
     const actions = document.createElement("div");
     actions.className = "machine-actions";
@@ -276,6 +407,19 @@ export function createEnginePanel({ apiResult }) {
       // que `llama-server` ne tournait pas — c'était `qwen3:8b` via Ollama.
       const state = llama.running ? "chargé" : "configuré, non chargé";
       box.appendChild(line(`Modèle : ${short(llama.model)} (${state})`, "machine-entry-meta"));
+      // T3 — le budget que `start()` appliquera, affiché AVANT le clic : un
+      // chargement de 20 Go ne doit surprendre personne.
+      const budget = Number(llama.budget_s);
+      if (Number.isFinite(budget) && budget > 0) {
+        const sizeText = llama.size_gb ? ` pour ${llama.size_gb} Go de modèle` : "";
+        box.appendChild(
+          line(
+            `Démarrage : budget ${Math.round(budget)} s${sizeText} avant de déclarer un échec ` +
+              "— UH_LLAMA_START_TIMEOUT pour forcer.",
+            "machine-entry-meta engine-budget",
+          ),
+        );
+      }
       if (llama.oversized && llama.oversized_note) {
         // Un 35B sur 8 Go n'est pas un bug : c'est une démonstration. Le dire avant
         // que l'utilisateur croie que son application est cassée.
@@ -393,6 +537,7 @@ export function createEnginePanel({ apiResult }) {
     if (!result.ok) {
       section.appendChild(line("Moteur local : état indisponible.", "machine-warning"));
     } else {
+      lastStatus = result.body || {};
       try {
         section.appendChild(block(result.body || {}, container));
       } catch (error) {
