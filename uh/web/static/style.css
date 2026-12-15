@@ -263,6 +263,17 @@ body {
 .model-note.ok { color: var(--accent); border-color: var(--accent); }
 .model-note.warn { color: var(--highlight); border-color: var(--highlight); }
 .model-note[hidden] { display: none; }
+/* Le bandeau de confidentialité : une phrase vraie lue sur les deux réponses API
+   (/api/providers et /api/router/settings). La promesse locale n'apparaît que si
+   aucun fournisseur distant n'est actif et qu'aucune bascule cloud n'est ouverte. */
+.privacy-badge {
+  font-size: 11px; line-height: 1.25; padding: 3px 8px; border-radius: 6px;
+  max-width: 360px; white-space: normal; text-align: left;
+  border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+}
+.privacy-badge.local { color: var(--accent); border-color: var(--accent); }
+.privacy-badge.remote { color: var(--highlight); border-color: var(--highlight); }
+.privacy-badge[hidden] { display: none; }
 /* Character & role (P3-14): a session-level choice, compact enough for a header
    that has no room left. The label is what the operator reads; the posture never
    reaches the browser. */

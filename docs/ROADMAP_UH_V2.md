@@ -3816,3 +3816,14 @@ Ce qui est livré :
 
 Reste ouvert hors de ce lot : **T12** — mesurer le vrai chargement du Qwen4 quand le
 premier fragment GGUF scindé sera récupéré (`U6e-4`).
+
+---
+
+## Architecture v2 et gouvernance de performance (retours r/LLMDevs, 2026-12)
+
+Quatre règles d'architecture tirées des retours techniques de la communauté, à appliquer **avant** toute décision de migration de langage :
+
+1. **Déporter le travail synchrone hors de la boucle `asyncio` avant de juger Python.** Les ralentissements perçus viennent des appels synchrones et du parsing de grosses sorties d'outils sur la boucle d'événements, non du GIL pendant l'attente LLM. Tout parsing lourd, diffing ou sonde matérielle passe par `asyncio.to_thread` (cf. `_card_reading_off_loop`).
+2. **Benchmark comparatif 10 sessions (outil trivial vs sortie multi-Mo).** Mesurer la latence p95 de l'appel à l'exécution sur 10 sessions parallèles avec un outil léger (`echo`) puis avec une sortie de plusieurs Mo, afin de séparer objectivement le coût de création de sous-processus du travail CPU sur la boucle.
+3. **Plafonds de sortie et timeouts inscrits dans le contrat filaire `uh-uhb`.** Le répertoire de travail explicite, le délai maximal d'exécution et la troncature stricte de `stdout`/`stderr` sont appliqués dans le protocole serveur UHB, jamais délégués à l'interface.
+4. **Migration Rust derrière la frontière de processus, sans PyO3.** Le futur cœur Rust remplacera uniquement le démon **UHB** derrière le contrat filaire versionné `uh-uhb` (HTTP loopback / stdio) pour livrer un binaire statique unique sans embarquer de runtime Python.
