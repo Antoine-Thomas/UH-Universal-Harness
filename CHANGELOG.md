@@ -15,6 +15,37 @@ Conventions worth knowing:
 
 ## [Unreleased]
 
+### Added
+
+- **Panneau Machine : bouton « Charger <tag> » et démarrage local lisible** (#153) :
+  quand Ollama répond, qu'aucun `.gguf` n'est configuré et qu'un tag local est
+  sélectionné, `Charger <tag>` envoie le modèle explicite à `/api/engine/start` et
+  affiche « Chargement… » puis la durée mesurée côté interface ; `Démarrer le moteur
+  local` reste réservé à `llama-server`. Le budget de démarrage est annoncé avant le
+  clic (`start_budget()` : 10 s/Go, plancher 120 s, plafond 900 s) ; pendant l'attente,
+  chrono, paliers, chemin du journal et bouton « Arrêter » restent visibles, le timer
+  appartenant à l'appel de démarrage. `engine.start()` distingue un enfant mort avant
+  d'être prêt (`start_exited`, 503 : code, durée réelle et dernière ligne du journal)
+  d'un dépassement de budget (`start_timeout`, 504).
+- **Modèle Ollama trop gros pour la carte nommé** (#153) : `/api/ps` expose la taille
+  complète (`size_gb`) et un drapeau `oversized` ; le panneau et la phrase d'attente
+  disent « trop gros pour la carte — débordement RAM inévitable » au lieu de promettre
+  que libérer la VRAM débloquera le chargement.
+- **Panneau Machine stabilisé** (#153) : un rendu ou un scan périmé n'écrase plus le
+  contenu courant, les erreurs d'action survivent au re-rendu jusqu'à fermeture, et
+  les actions concurrentes sur les modèles sont verrouillées pendant le chargement.
+- **Preuves Playwright et unitaires** (#153) : fixture `FakeOllama`
+  (`tests/e2e/conftest.py`) branchée par `UH_OLLAMA_URL`, scénarios
+  `test_engine_charge_button.py` et `test_engine_panel_resilience.py`, plus les tests
+  unitaires de lecture de carte, de budget et de sortie précoce du moteur.
+
+### Fixed
+
+- **La lecture de carte ne fige plus la boucle asyncio** (#153) : la sonde
+  `/api/tags` (jusqu'à 2 s) et la mesure VRAM passent par
+  `_card_reading_off_loop` → `asyncio.to_thread` ; le cockpit `127.0.0.1` reste
+  réactif pendant ce calcul.
+
 ## [1.10.1] — 2026-12-09 (*PyPI*)
 
 Version de contenu : les six lots entrés depuis `v1.10.0` n'avaient pas touché
