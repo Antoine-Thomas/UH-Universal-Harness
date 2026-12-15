@@ -22,6 +22,10 @@ const state = {
   attachments: [],
   activeTab: "keys",
   keyEntryAllowed: false,
+  //: Dernières réponses des deux routes qui décident de la notice de confidentialité.
+  //: Tant que l'une des deux manque, aucune promesse locale n'est affichée.
+  privacyProviders: null,
+  privacySettings: null,
   //: In-flight providers request, shared by the ⚙ button, the keys tab and
   //: `?panel=keys`: the three entry points used to render the same list three
   //: times, last answer winning.
@@ -3265,8 +3269,81 @@ function wirePalette() {
 // is in flight, and the loading state is observable (`aria-busy`) instead of
 // implied by a text hint. A *new* call after a settled load does refetch,
 // because every mutation below (add/delete a key, change a provider) awaits it.
+// BEGIN privacyNotice — testé sous node par tests/test_web_privacy.py
+// Deux états seulement, et le doute penche toujours du côté prudent : sans les
+// deux réponses complètes, rien n'est affiché ; un fournisseur distant actif
+// (clé stockée ou présent dans la chaîne) ou une bascule distante ouverte
+// interdit la promesse « 100 % local ».
+function privacyNotice(providersPayload, settingsPayload) {
+  if (!providersPayload || typeof providersPayload !== "object") return null;
+  if (!settingsPayload || typeof settingsPayload !== "object") return null;
+  const rows = Array.isArray(providersPayload.providers) ? providersPayload.providers : [];
+  const keys =
+    providersPayload.keys && typeof providersPayload.keys === "object" ? providersPayload.keys : {};
+  const remote = new Set();
+  const local = new Set();
+  const nameOf = (value) => String(value || "").trim();
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const name = nameOf(row.name);
+    if (!name) continue;
+    const active = Number(row.keys || 0) > 0 || row.in_chain === true;
+    if (!active) continue;
+    // Seul local === true prouve que l'appel ne sort pas de la machine ; un
+    // drapeau absent ou faux est traité comme distant (fail-closed).
+    if (row.local === true) local.add(name);
+    else remote.add(name);
+  }
+  if (keys.deepseek && keys.deepseek.configured) remote.add("deepseek");
+  if (keys.cloudflare && keys.cloudflare.configured) remote.add("cloudflare");
+  if (keys.omniroute && keys.omniroute.detected && keys.omniroute.has_key) remote.add("omniroute");
+  const remoteNames = Array.from(remote);
+  const localNames = Array.from(local);
+  const remoteSwitch =
+    Boolean(settingsPayload.allow_remote) || Boolean(settingsPayload.allow_remote_fallback);
+  if (remoteNames.length || remoteSwitch) {
+    const detail = remoteNames.length ? remoteNames.join(", ") : "bascule cloud autorisée";
+    return {
+      remote: true,
+      providers: remoteNames,
+      local: localNames,
+      text: `Attention : ce tour peut sortir de la machine — ${detail}.`,
+    };
+  }
+  const proof = localNames.length
+    ? `actifs locaux : ${localNames.join(", ")}`
+    : "aucun fournisseur distant actif";
+  return {
+    remote: false,
+    providers: [],
+    local: localNames,
+    text: `100 % local, 100 % privé — vos données ne quittent jamais votre machine · ${proof}`,
+  };
+}
+// END privacyNotice
+
+function renderPrivacyBadge() {
+  const badge = $("privacy-badge");
+  if (!badge) return;
+  const notice = privacyNotice(state.privacyProviders, state.privacySettings);
+  if (!notice) {
+    badge.hidden = true;
+    badge.textContent = "";
+    badge.classList.remove("local", "remote");
+    delete badge.dataset.state;
+    return;
+  }
+  badge.textContent = notice.text;
+  badge.classList.toggle("local", !notice.remote);
+  badge.classList.toggle("remote", notice.remote);
+  badge.dataset.state = notice.remote ? "remote" : "local";
+  badge.hidden = false;
+}
+
 async function fetchProviders() {
   const data = await api("/api/providers");
+  state.privacyProviders = data;
+  renderPrivacyBadge();
   state.keyEntryAllowed = Boolean(data.key_entry_allowed);
   // The banner depends on the answer, so it is set after it, not when opening.
   // L'en-tête garde le canal d'état (chargement, erreur) : une phrase y était
@@ -3293,6 +3370,8 @@ async function loadRouterSettings() {
   try {
     renderRouterSettings(await api("/api/router/settings"));
   } catch (error) {
+    state.privacySettings = null;
+    renderPrivacyBadge();
     box.textContent = "";
     box.appendChild(
       el("div", "panel-hint", `réglages du routeur indisponibles : ${error.message}`)
@@ -3316,6 +3395,11 @@ function loadProviders() {
       if (panel && panel.clientWidth === 0) {
         $("layout").classList.remove("right-collapsed");
       }
+    } catch (error) {
+      // Une lecture en échec ne laisse pas une ancienne promesse locale à l'écran.
+      state.privacyProviders = null;
+      renderPrivacyBadge();
+      throw error;
     } finally {
       if (panel) panel.setAttribute("aria-busy", "false");
     }
@@ -3334,6 +3418,8 @@ function loadProviders() {
 // once the user actually asks for it, and the server refuses to enable it
 // without consent: true in the same request.
 function renderRouterSettings(settings) {
+  state.privacySettings = settings;
+  renderPrivacyBadge();
   const box = $("router-settings");
   box.textContent = "";
 
@@ -7769,6 +7855,9 @@ async function boot() {
   // Every entry point (⚙, tab click, ?panel=, #providers) now ends in the same
   // coalesced loader, so this costs one request on arrival.
   if (providersAreOpen() && state.activeTab === "keys") openProviders();
+  // Même colonne repliée (écran étroit), la notice de confidentialité a besoin
+  // des deux réponses : elle se charge sans ouvrir le panneau.
+  else loadProviders().catch(() => {});
   // The mode is a state of the second brain, not of a tab: it is read on arrival.
   refreshModeBadge().catch(() => {});
   // Permanent means current: a second brain that dies mid-session must show up.
