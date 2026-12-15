@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.11.0 — 2026-12-15
+
+### Added
+- **Cockpit privacy notice (`U6e-3`, #155):** conditional privacy badge in the topbar backed by `/api/providers` and `/api/router/settings`, distinguishing strictly local turns from remote/cloud routing.
+- **Machine panel charge action (`U6f`, #153, #154):** explicit "Charger" button and improved resilience when inspecting local hardware profiles.
+- **Local engine picker & adaptive context (`#138`, `#148`, `#149`):** local engine selection in the cockpit, adaptive context window sizing, wait notice, and explicit paid-failover offer.
+
+### Fixed
+- **Provider locality & chat URLs (`#147`, `#151`):** treat loopback endpoints as local rather than cloud providers, and fix provider chat URL resolution.
+- **Config write refusals (`#150`):** return a readable `409` instead of an unhandled `500` when configuration writes are refused.
+- **Agent tool accounting & turn transparency (`#145`, `#146`):** count unavailable tools by tool name rather than arguments, and surface which tools a turn withheld and why (`U7 bis`).
+- **Shell safety & CI gates (`#140`, `#142`, `#144`):** refuse irreversible shell commands honestly without an approval promise, and enforce project `.venv` usage in the push gate.
+
 All notable changes to UH (Universal Harness). Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
