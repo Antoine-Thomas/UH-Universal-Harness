@@ -352,9 +352,11 @@ def test_the_choice_is_written_even_when_the_config_holds_tables(
 def test_a_provider_on_the_loopback_is_offered_as_local(monkeypatch, calls, tmp_path) -> None:
     """Mesuré le 12/12 : qwen4 sur 127.0.0.1:8000 s'affichait « ☁️ API · qwen4 ».
 
-    Le nom ne dit pas qui sert le modèle ; l'adresse si.
+    Le nom ne dit pas qui sert le modèle ; l'adresse si. Ici le serveur local
+    répond (sonde simulée) : l'entrée reste proposée et marquée locale.
     """
     import uh.keys as keys
+    import uh.providers_admin as admin
 
     monkeypatch.setattr(
         keys,
@@ -367,11 +369,131 @@ def test_a_provider_on_the_loopback_is_offered_as_local(monkeypatch, calls, tmp_
             }
         },
     )
+    monkeypatch.setattr(admin, "local_provider_answers", lambda url, timeout=0.5: True)
 
     payload = call(monkeypatch, calls, tmp_path, "GET", "/api/models").json()
     row = next(c for c in payload["choices"] if c["provider"] == "qwen4")
 
     assert row["local"] is True, row
+
+
+def test_an_unreachable_loopback_provider_is_hidden_from_the_menu(
+    monkeypatch, calls, tmp_path
+) -> None:
+    """Un qwen4/vLLM déclaré mais arrêté ne doit pas être proposé (WinError 10061)."""
+    import uh.keys as keys
+    import uh.providers_admin as admin
+
+    monkeypatch.setattr(
+        keys,
+        "read_providers",
+        lambda: {
+            "qwen4": {
+                "keys": ["x"],
+                "model": "qwen4",
+                "base_url": "http://127.0.0.1:8000",
+            }
+        },
+    )
+    monkeypatch.setattr(admin, "local_provider_answers", lambda url, timeout=0.5: False)
+
+    payload = call(monkeypatch, calls, tmp_path, "GET", "/api/models").json()
+
+    assert not [c for c in payload["choices"] if c["provider"] == "qwen4"]
+
+
+def test_switching_to_an_unreachable_loopback_provider_is_refused(
+    monkeypatch, calls, tmp_path
+) -> None:
+    """Même un choix forcé (localStorage, ancien onglet) ne doit pas activer qwen4 mort."""
+    import uh.keys as keys
+    import uh.providers_admin as admin
+
+    monkeypatch.setattr(
+        keys,
+        "read_providers",
+        lambda: {
+            "qwen4": {
+                "keys": ["x"],
+                "model": "qwen4",
+                "base_url": "http://127.0.0.1:8000",
+            }
+        },
+    )
+    monkeypatch.setattr(admin, "local_provider_answers", lambda url, timeout=0.5: False)
+    response = call(
+        monkeypatch,
+        calls,
+        tmp_path,
+        "POST",
+        "/api/model",
+        body={"provider": "qwen4", "model": "qwen4"},
+    )
+
+    assert response.status_code == 400
+    assert "ne répond pas" in response.json()["detail"]
+
+
+def test_a_fresh_home_starts_on_an_installed_ollama_model(monkeypatch, calls, tmp_path) -> None:
+    """Sans config.toml, une installation neuve démarre sur Ollama, jamais sur vLLM."""
+    import uh.cli as cli_mod
+    import uh.keys as keys_mod
+    import uh.providers.ollama as ollama
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("UH_HOME", str(home))
+    models = [{"name": "qwen3:8b", "size": 5_200_000_000}]
+    monkeypatch.setattr(ollama, "list_models", lambda timeout=1.5: models)
+    monkeypatch.setattr(cli_mod, "list_models", lambda *args, **kwargs: models)
+    monkeypatch.setattr(keys_mod, "read_providers", lambda: {})
+
+    def no_provider(kind: str, model: str) -> Any:
+        return None
+
+    fresh = create_app(
+        token=TOKEN,
+        port=PORT,
+        host="127.0.0.1",
+        workspace=tmp_path,
+        provider_factory=no_provider,
+    )
+
+    assert (fresh.state.kind, fresh.state.model) == ("ollama", "qwen3:8b")
+
+
+def test_a_stale_qwen4_default_falls_back_to_an_installed_ollama_model(
+    monkeypatch, calls, tmp_path
+) -> None:
+    """Un ancien config.toml avec default_provider = qwen4 ne doit pas bloquer UH."""
+    import uh.cli as cli_mod
+    import uh.keys as keys_mod
+    import uh.providers.ollama as ollama
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("UH_HOME", str(home))
+    (home / "config.toml").write_text(
+        'default_provider = "qwen4"\ndefault_model = "qwen3:8b"\n', encoding="utf-8"
+    )
+    models = [{"name": "qwen3:8b", "size": 5_200_000_000}]
+    monkeypatch.setattr(ollama, "list_models", lambda timeout=1.5: models)
+    monkeypatch.setattr(cli_mod, "list_models", lambda *args, **kwargs: models)
+    monkeypatch.setattr(keys_mod, "read_providers", lambda: {})
+
+    def no_provider(kind: str, model: str) -> Any:
+        return None
+
+    fresh = create_app(
+        token=TOKEN,
+        port=PORT,
+        host="127.0.0.1",
+        workspace=tmp_path,
+        provider_factory=no_provider,
+    )
+
+    assert fresh.state.kind == "ollama"
+    assert fresh.state.model == "qwen3:8b"
 
 
 def test_a_remote_provider_stays_in_the_cloud_group(monkeypatch, calls, tmp_path) -> None:

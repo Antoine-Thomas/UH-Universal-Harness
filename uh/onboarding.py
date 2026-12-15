@@ -119,12 +119,24 @@ def choose_provider(
             "omnirouter", OMNIROUTER_DEFAULT_MODEL, "omnirouter", "using local OmniRouter"
         )
 
-    # d. a provider the user already configured
+    # d. a provider the user already configured, but only if a local endpoint
+    # actually answers (a qwen4/vLLM entry on a stopped port caused WinError 10061).
     configured = keys_reader()
     if configured:
-        kind = sorted(configured)[0]
-        model = configured[kind].get("model") or ""
-        return Choice(kind, model, "user-provider", f"using configured provider {kind}")
+        from .providers_admin import local_provider_answers, provider_is_local
+
+        usable = {
+            kind: entry
+            for kind, entry in configured.items()
+            if not (
+                provider_is_local(kind, (entry or {}).get("base_url"))
+                and not local_provider_answers((entry or {}).get("base_url"))
+            )
+        }
+        if usable:
+            kind = sorted(usable)[0]
+            model = usable[kind].get("model") or ""
+            return Choice(kind, model, "user-provider", f"using configured provider {kind}")
 
     # e. guided setup
     return _guided(stream=err, input_fn=input_fn)

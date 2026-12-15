@@ -587,10 +587,46 @@ export function createMachinePanel({ apiResult, $ }) {
     return badge;
   }
 
+  const HEAVY_VRAM_GB = 24;
+  const HEAVY_FILE_GB = 32;
+  const HEAVY_BADGE =
+    "≥ 24 Go VRAM / ≥ 40 Go disque (FP8) · Moteur externe requis";
+
+  function isHeavyEntry(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    const id = String(entry.id || "").toLowerCase();
+    const vram = Number((entry.needs && entry.needs.vram_gb) || 0);
+    const file = Number(entry.file_gb || 0);
+    return (
+      entry.external_engine === true ||
+      /qwen4|qwen-4/.test(id) ||
+      vram >= HEAVY_VRAM_GB ||
+      file >= HEAVY_FILE_GB
+    );
+  }
+
+  function measuredVramGb(payload) {
+    const gpu = (payload && payload.profile && payload.profile.gpu) || null;
+    const total = Number(gpu && gpu.vram_total_gb);
+    return Number.isFinite(total) && total > 0 ? total : null;
+  }
+
+  function hasEnoughVram(payload) {
+    const total = measuredVramGb(payload);
+    return total !== null && total >= HEAVY_VRAM_GB;
+  }
+
   function machineEntryCard(entry, options = {}) {
     const card = document.createElement("div");
     card.className = options.alternative ? "machine-entry machine-entry-alt" : "machine-entry";
     card.dataset.entryId = entry.id;
+    const heavy = isHeavyEntry(entry);
+    const rawVram = options.vramTotal === undefined ? measuredVramGb(machineScan) : options.vramTotal;
+    const vramTotal =
+      rawVram === null || rawVram === undefined || !Number.isFinite(Number(rawVram)) || Number(rawVram) <= 0
+        ? null
+        : Number(rawVram);
+    const insufficient = heavy && (vramTotal === null || vramTotal < HEAVY_VRAM_GB);
 
     const title = document.createElement("div");
     title.className = "machine-entry-title";
@@ -599,6 +635,7 @@ export function createMachinePanel({ apiResult, $ }) {
     title.appendChild(name);
     if (entry.verified === false) title.appendChild(machineBadge("à vérifier", "badge badge-warn"));
     if (entry.mode === "offload") title.appendChild(machineBadge("experts en RAM", "badge"));
+    if (heavy) title.appendChild(machineBadge(HEAVY_BADGE, "badge badge-warn machine-heavy-badge"));
     card.appendChild(title);
 
     card.appendChild(
@@ -609,6 +646,17 @@ export function createMachinePanel({ apiResult, $ }) {
       ),
     );
     if (entry.warning) card.appendChild(machineLine(entry.warning, "machine-warning"));
+    if (heavy) {
+      const measured = vramTotal === null ? "VRAM non mesurée" : `${vramTotal} Go mesurés`;
+      card.appendChild(
+        machineLine(
+          insufficient
+            ? `VRAM insuffisante sur cette machine (${measured}, ≥ ${HEAVY_VRAM_GB} Go requis) — téléchargement bloqué.`
+            : `Moteur externe requis : vLLM / llama-server doit être lancé séparément (≥ ${HEAVY_VRAM_GB} Go VRAM).`,
+          "machine-warning machine-heavy-warning",
+        ),
+      );
+    }
 
     if (options.alternative) {
       const consent = document.createElement("label");
@@ -616,6 +664,7 @@ export function createMachinePanel({ apiResult, $ }) {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.checked = false; // jamais coché d'avance : le warning veut un geste
+      box.disabled = insufficient;
       box.dataset.machineConsent = entry.id;
       consent.appendChild(box);
       consent.appendChild(document.createTextNode(" je comprends l'avertissement"));
@@ -627,8 +676,9 @@ export function createMachinePanel({ apiResult, $ }) {
       button.dataset.machineDownload = entry.id;
       button.textContent = `Télécharger (${entry.file_gb} Go)`;
       button.disabled = true; // activé par la case, pas par un défaut
+      if (insufficient) button.dataset.machineDownloadBlocked = "vram";
       box.addEventListener("change", () => {
-        button.disabled = !box.checked;
+        button.disabled = insufficient || !box.checked;
       });
       button.addEventListener("click", () => machineDownload(entry, button));
       card.appendChild(button);
@@ -638,6 +688,8 @@ export function createMachinePanel({ apiResult, $ }) {
       button.className = "primary";
       button.dataset.machineDownload = entry.id;
       button.textContent = `Télécharger (${entry.file_gb} Go)`;
+      button.disabled = insufficient;
+      if (insufficient) button.dataset.machineDownloadBlocked = "vram";
       button.addEventListener("click", () => machineDownload(entry, button));
       card.appendChild(button);
     }
@@ -695,9 +747,10 @@ export function createMachinePanel({ apiResult, $ }) {
 
     const reasons = payload.reasons || [];
     const recommended = payload.entry;
+    const vramTotal = measuredVramGb(payload);
     host.appendChild(machineLine("Modèle recommandé", "machine-title"));
     if (recommended) {
-      host.appendChild(machineEntryCard(recommended));
+      host.appendChild(machineEntryCard(recommended, { vramTotal }));
     } else {
       // « Aucun modèle ne tient sur cette machine » était faux dès qu'une
       // projection suivait (« carte libérée : qwen2.5:7b tiendrait »). Mesuré le
@@ -713,7 +766,7 @@ export function createMachinePanel({ apiResult, $ }) {
     if (alternatives.length) {
       host.appendChild(machineLine("Autres possibilités, avec leur prix", "machine-title"));
       for (const entry of alternatives) {
-        host.appendChild(machineEntryCard(entry, { alternative: true }));
+        host.appendChild(machineEntryCard(entry, { alternative: true, vramTotal }));
       }
     }
     if (keptEngine) host.appendChild(keptEngine);
@@ -840,6 +893,20 @@ export function createMachinePanel({ apiResult, $ }) {
   async function machineDownload(entry, button) {
     // Le clic EST le consentement : le corps porte `accept: true`, et le serveur
     // refuse sans lui. Rien ne part d'un chargement de page.
+    if (isHeavyEntry(entry) && !hasEnoughVram(machineScan)) {
+      const host = $("machine-panel");
+      const total = measuredVramGb(machineScan);
+      if (host) {
+        host.appendChild(
+          machineLine(
+            `VRAM insuffisante sur cette machine (${total === null ? "non mesurée" : `${total} Go mesurés`}, ≥ ${HEAVY_VRAM_GB} Go requis) — téléchargement bloqué.`,
+            "machine-warning machine-heavy-warning",
+          ),
+        );
+      }
+      button.disabled = true;
+      return;
+    }
     stopPullPolling();
     button.disabled = true;
     const previous = button.textContent;

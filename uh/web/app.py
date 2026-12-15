@@ -4617,7 +4617,7 @@ def create_app(
         from ..keys import read_providers as read_custom
         from ..providers import all_provider_kinds
         from ..providers_admin import catalog as provider_catalog
-        from ..providers_admin import provider_is_local, read_providers
+        from ..providers_admin import local_provider_answers, provider_is_local, read_providers
 
         def _local_menu() -> list[dict]:
             """Discovery and capability probes, off the event loop.
@@ -4680,20 +4680,28 @@ def create_app(
             # keys.toml too): the catalogue loop above already offered it.
             if name in provider_catalog():
                 continue
-            if entry.get("model"):
-                choices.append(
-                    {
-                        "id": str(entry["model"]),
-                        "provider": name,
-                        # Mesuré le 12/12 : qwen4 tournait sur 127.0.0.1:8000 et
-                        # s'affichait « ☁️ API », à côté de DeepSeek. L'adresse dit
-                        # qui sert le modèle ; le nom ne le dit pas.
-                        "local": provider_is_local(name, entry.get("base_url")),
-                        "note": "",
-                        # A hand-written provider entry says nothing about tools.
-                        "tools_ok": None,
-                    }
-                )
+            if not entry.get("model"):
+                continue
+            base_url = entry.get("base_url")
+            is_local = provider_is_local(name, base_url)
+            if is_local and not await asyncio.to_thread(local_provider_answers, base_url):
+                # Un moteur local déclaré mais arrêté (qwen4/vLLM sur 127.0.0.1:8000)
+                # ne doit pas apparaître dans le sélecteur : le choisir donnerait
+                # WinError 10061 au premier message. Il revient dès que /health répond.
+                continue
+            choices.append(
+                {
+                    "id": str(entry["model"]),
+                    "provider": name,
+                    # Mesuré le 12/12 : qwen4 tournait sur 127.0.0.1:8000 et
+                    # s'affichait « ☁️ API », à côté de DeepSeek. L'adresse dit
+                    # qui sert le modèle ; le nom ne le dit pas.
+                    "local": is_local,
+                    "note": "",
+                    # A hand-written provider entry says nothing about tools.
+                    "tools_ok": None,
+                }
+            )
 
         current_base = (configured.get(app.state.kind) or {}).get("base_url") or (
             read_custom().get(app.state.kind) or {}
@@ -4797,6 +4805,20 @@ def create_app(
                     f"d'abord depuis l'onglet IA locale."
                 ),
             )
+        from ..keys import read_providers as read_provider_entries
+        from ..providers_admin import local_provider_answers, provider_is_local
+
+        entry = read_provider_entries().get(kind) or {}
+        base_url = entry.get("base_url")
+        if kind != "ollama" and provider_is_local(kind, base_url):
+            if not await asyncio.to_thread(local_provider_answers, base_url):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"« {kind} » est déclaré sur {base_url}, mais ce serveur local ne répond "
+                        "pas (il doit être lancé séparément ; UH ne le démarre pas)."
+                    ),
+                )
         try:
             app.state.provider_factory(kind, model)
         except ProviderError as exc:
