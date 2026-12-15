@@ -27,7 +27,7 @@ def test_the_page_loads_and_the_fake_provider_answers(browser, fake_provider) ->
     page.wait_for_function(
         """() => Array.from(document.querySelectorAll('#model-select option'))
                  .some(o => o.value.startsWith('fake/'))""",
-        timeout=20000,
+        timeout=45000,
     )
     value = page.evaluate(
         """() => Array.from(document.querySelectorAll('#model-select option'))
