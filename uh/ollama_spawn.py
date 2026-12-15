@@ -129,14 +129,46 @@ def loaded(target: Optional[str] = None, timeout: float = PROBE_TIMEOUT) -> list
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
         vram = entry.get("size_vram") or 0
+        size = entry.get("size") or 0
         answer.append(
             {
                 "name": str(entry["name"]),
                 "vram_gb": round(float(vram) / 1024**3, 2) if vram else 0.0,
+                # Empreinte totale du modèle (poids complets, RAM comprise) : c'est
+                # elle qui dit s'il tient sur la carte, pas sa part en VRAM.
+                "size_gb": round(float(size) / 1024**3, 2) if size else 0.0,
                 "expires_at": str(entry.get("expires_at") or ""),
             }
         )
     return answer
+
+
+def tag_size_gb(
+    name: str, target: Optional[str] = None, timeout: float = PROBE_TIMEOUT
+) -> Optional[float]:
+    """Poids d'un tag Ollama d'après ``/api/tags``, ou ``None`` si rien ne se lit.
+
+    Sert à dire si un modèle tient sur la carte avant de promettre que « Libérer
+    la VRAM débloque le chargement » : un 35B de 20 Go sur 8 Go déborde de la RAM
+    quoi qu'on libère. Ne lève jamais : une sonde muette n'est pas une mesure.
+    """
+    text = str(name or "").strip()
+    if not text:
+        return None
+    try:
+        with httpx.Client(timeout=timeout) as http:
+            payload = http.get(f"{(target or url())}/api/tags").json()
+    except Exception:  # noqa: BLE001 - une sonde muette n'est pas une erreur
+        return None
+    entries = payload.get("models") if isinstance(payload, dict) else None
+    for entry in entries or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        entry_name = str(entry["name"])
+        if entry_name == text or (":" not in text and entry_name.split(":")[0] == text):
+            size = entry.get("size") or 0
+            return round(float(size) / 1024**3, 2) if size else None
+    return None
 
 
 def models(target: Optional[str] = None, timeout: float = PROBE_TIMEOUT) -> list:

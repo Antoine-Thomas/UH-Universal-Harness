@@ -606,6 +606,12 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
     size_gb = _model_size_gb(model) if model is not None else None
     total_gb = float(memory.get("total_mb") or 0) / 1024 if memory.get("measured") else 0.0
     oversized = bool(size_gb is not None and total_gb and size_gb > total_gb)
+    # Le budget que `start()` appliquera : l'afficher AVANT le clic (U6/T3) évite
+    # de laisser croire à une panne pendant un chargement long.
+    try:
+        budget_s: Optional[int] = round(start_budget(model)) if model is not None else None
+    except EngineError:
+        budget_s = None
     oversized_note = ""
     if size_gb is not None and oversized:
         oversized_note = (
@@ -625,6 +631,26 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
     from . import ollama_spawn
 
     resident = ollama_spawn.loaded() if ollama else []
+    # Un modèle Ollama plus gros que la carte déborde sur la RAM : le dire avec sa
+    # taille réelle (/api/ps `size`), pas seulement avec sa part de VRAM (T5).
+    for item in resident:
+        try:
+            item["oversized"] = bool(
+                total_gb and item.get("size_gb") and float(item["size_gb"]) > total_gb
+            )
+        except (TypeError, ValueError):
+            item["oversized"] = False
+    loaded_oversized = [item for item in resident if item.get("oversized")]
+    oversized_loaded_note = ""
+    if loaded_oversized and total_gb:
+        described = ", ".join(
+            f"`{item['name']}` ({float(item.get('size_gb') or 0):.1f} Go pour "
+            f"{round(total_gb, 1)} Go de VRAM)"
+            for item in loaded_oversized
+        )
+        oversized_loaded_note = (
+            f"Modèle trop gros pour la carte — débordement RAM inévitable : {described}."
+        )
     holder_note = ""
     if resident and not running:
         named = ", ".join(
@@ -649,11 +675,13 @@ def status(url: Optional[str] = None) -> Dict[str, Any]:
             "model": str(model) if model else "",
             "log": str(log_path()),
             "size_gb": round(float(size_gb), 1) if size_gb else None,
+            "budget_s": budget_s,
             "oversized": oversized,
             "oversized_note": oversized_note,
         },
         "ollama": {"url": ollama_url(), "running": ollama, "loaded": resident},
         "holder_note": holder_note,
+        "oversized_loaded_note": oversized_loaded_note,
         "vram": memory,
         "gpu_processes": processes,
         "ghost": ghost,
@@ -778,13 +806,18 @@ def start(
     child = _CHILD
     _record_pid(int(child.pid), str(binary), base)
     budget = timeout if timeout is not None else start_budget(model)
-    deadline = time.monotonic() + max(1.0, budget)
+    started = time.monotonic()
+    deadline = started + max(1.0, budget)
+    exit_code: Optional[int] = None
     while time.monotonic() < deadline:
         if check():
             return {"state": "started", **status()}
         poll = getattr(child, "poll", None)
-        if callable(poll) and poll() is not None:
-            break
+        if callable(poll):
+            code = poll()
+            if code is not None:
+                exit_code = int(code)
+                break
         time.sleep(POLL_INTERVAL)
 
     # Il n'a pas répondu : on ne laisse pas traîner ce qu'on vient de lancer.
@@ -793,6 +826,22 @@ def start(
         size_label = f"{model.stat().st_size / GIB:.0f} Go"
     except OSError:  # pragma: no cover - le fichier a disparu entre-temps
         size_label = "taille inconnue"
+    if exit_code is not None:
+        # Mesuré le 15/12 sur un GGUF fragmenté sans son premier fragment :
+        # llama-server meurt en 0,24 s (« illegal split file idx: 1 »), et
+        # annoncer « n'a pas répondu en 203 s » ferait accuser le budget au lieu
+        # du fichier. Dire le code, la durée réelle et la dernière ligne du journal.
+        elapsed = time.monotonic() - started
+        excerpt = _log_tail(log)
+        detail = f" — journal : {log}"
+        if excerpt:
+            detail = f" — dernière ligne du journal : {excerpt} — journal : {log}"
+        raise EngineError(
+            f"llama-server s'est arrêté en {elapsed:.1f} s avec le code {exit_code}, "
+            f"avant d'être prêt{detail}",
+            status=503,
+            reason="start_exited",
+        )
     raise EngineError(
         f"llama-server n'a pas répondu sur {base} en {int(budget)} s "
         f"(budget calculé sur {size_label} de modèle ; {START_TIMEOUT_ENV} pour forcer) "
@@ -800,6 +849,28 @@ def start(
         status=504,
         reason="start_timeout",
     )
+
+
+def _log_tail(log: Path, limit: int = 2000) -> str:
+    """Dernière ligne utile du journal du moteur, courte, jamais une exception.
+
+    Sert au message d'un enfant mort trop vite (T12, mesuré le 15/12) : sans
+    lui, l'utilisateur lit un échec sans la raison que llama-server a écrite.
+    """
+    try:
+        with log.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - limit))
+            text = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in reversed(lines):
+        lowered = line.lower()
+        if " error " in lowered or "error" in lowered or "failed" in lowered:
+            return line[:300]
+    return lines[-1][:300] if lines else ""
 
 
 def _looks_like_a_file(model: str) -> bool:

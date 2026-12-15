@@ -3656,8 +3656,9 @@ format, mypy verts ; suite complète et mutations consignées dans le rapport de
 
 ### 8. Lot 3 — documentation
 
-B-2 (`CHANGELOG.md` : bloc 1.10.1, 1.10.0 daté, `[Unreleased]` vidé) et B-3 (statuts E1/E1b/E2
-réconciliés avec SHA) sont écrits dans la branche `docs/1.10.2-utilisateur`, non commités.
+B-2 (`CHANGELOG.md` : bloc 1.10.1, 1.10.0 daté) et B-3 (statuts E1/E1b/E2 réconciliés avec SHA)
+sont fusionnés sur `main` (`1.10.1` daté, #137) ; la branche `docs/1.10.2-utilisateur` est
+obsolète. Le bloc 1.10.2 reste à écrire dans `CHANGELOG.md` (`[Unreleased]` vide).
 
 ### 9. Lot 4 — sécurité UHB (après les lots 1 et 2, release 0.4.1 à décider)
 
@@ -3771,3 +3772,85 @@ fournisseur distant configuré.
 - Aucune affirmation de performance d'un tiers n'entre dans l'interface sans une
   mesure locale tracée (SHA de l'arbre, commande, sortie).
 - Le message de confidentialité est une **promesse vérifiable**, pas un slogan.
+
+### U6e-4 — Mesure du 15/12 : le Qwen4 local n'est pas chargeable en l'état
+
+**Statut : mesure tracée, chargement impossible ; `SECONDS_PER_GB` inchangé.**
+
+- Commande (identique à `engine.start`) : `C:\Models\llama\llama-server.exe -m C:\Models\qwen4\ngram\Qwen4-35B-A3B-ngram-Q8_0.gguf --host 127.0.0.1 --port 8000` — build `1.1.1-dev` (commit `ade310008`).
+- Fichier : 21 760 487 616 octets (20,27 Gio), sha256 `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e`.
+- Résultat mesuré le 2026-12-15 vers 00:43 : **échec de chargement en 0,24 s**, code de sortie non nul ; journal : `llama_model_load: error loading model: illegal split file idx: 1 ... model must be loaded with the first split`. Le fichier est un fragment de modèle scindé ; le premier fragment n'est pas sur le disque.
+- Conséquence : aucune durée de chargement ni débit tok/s n'est mesurable ici. Aucun chiffre de performance n'entre dans l'interface ; le « budget 203 s » du panneau est le budget **calculé** par `start_budget()` (10 s/Go, plancher 120 s, plafond 900 s), pas une durée mesurée.
+- Garde-fou livré avec cette mesure : `engine.start()` distingue un enfant mort avant d'être prêt (`reason="start_exited"`, code de sortie + durée réelle + dernière ligne du journal) d'un vrai dépassement de budget (`start_timeout`, 504).
+- Pour clore T12 : récupérer le premier fragment (`*-00001-of-0000N.gguf`), relancer la même commande, relever durée démarrage→`/health`, tok/s (`/completion`), RAM et VRAM au pic ; ajuster `SECONDS_PER_GB` seulement si la mesure dépasse le budget.
+
+## Lot U6f — Bouton « Charger <tag> » (parqué le 2026-12-13)
+
+**Statut : code écrit, preuve Playwright NON verte, branche `feat/charge-button` non poussée.**
+
+Ce qui existe (`uh/web/static/machine.js`, 45 lignes) : un bouton `Charger <tag>` qui
+n'apparaît que si Ollama répond, qu'aucun `.gguf` n'est configuré et qu'un tag local
+est sélectionné ; il envoie `{"model": tag, "provider": "ollama", "confirm": true}` à
+`/api/engine/start`, affiche « Chargement… » puis la durée mesurée côté interface.
+`start.disabled = !llama.configured` n'est pas touché : « Démarrer le moteur local »
+reste réservé à llama-server.
+
+**Ce qui bloque, mesuré :**
+
+1. `open_app` fait le `goto` lui-même : toute `page.route` posée après coup arrive
+   **après** l'appel de démarrage à `/api/models`. Toute route de fixture doit donc
+   être enregistrée avant la navigation (voir `open_with_engine` dans
+   `tests/e2e/test_engine_charge_button.py`).
+2. Le faux serveur e2e tourne avec un fournisseur `stub` : `#model-select` ne
+   contient **aucun** `ollama/<tag>`, donc le bouton ne peut pas exister. Fabriquer
+   une réponse `/api/models` à la main casse le panneau : il reste figé sur
+   « Lecture de la machine par UHB… » (le scan ne se résout plus).
+
+**La sortie, décidée :** ajouter au harnais `tests/e2e/` un fournisseur factice local
+(`kind="ollama"` avec une liste de tags fixe, ex. `lfm3`), sur le modèle de
+`make_server`. Ensuite `tests/e2e/test_engine_charge_button.py` doit prouver les trois
+assertions : bouton visible sans `.gguf` ; clic → POST portant le tag sélectionné et
+durée affichée ; « Démarrer le moteur local » inactif pendant toute l'opération.
+
+**Pourquoi on ne pousse pas maintenant :** `scripts/push_gate.py` n'exécute pas
+Playwright. Un gate vert sur cette branche ne dirait rien du bouton.
+
+### U6f — état au commit `7b2bc0f` (branche `feat/charge-button`, parquée en local)
+
+- **Déjà en place** : `028458f` (bouton `Charger <tag>`, +45 lignes dans
+  `uh/web/static/machine.js`) et `7b2bc0f` (`FakeOllama` dans
+  `tests/e2e/conftest.py` : port libre, `/api/tags` → `lfm3`, `/api/ps`, `/api/show`,
+  `/api/generate`, `/api/chat`, branché par `UH_OLLAMA_URL`).
+- **Mesuré en une requête, sans Playwright** — `GET /api/models` sur un serveur de
+  test avec `FakeOllama` répond :
+  `choices: [('stub:1b','stub',False), ('lfm3','ollama',True)]`, `ollama: ['lfm3']`.
+  **Le serveur expose donc bien le tag** : le manque est côté client.
+- **Cause probable, à confirmer** : `renderModels` ne rend que le modèle courant quand
+  « Avancé » est replié (`advanced || choice.id === current.id && provider === ...`).
+  Déplier `#model-advanced` dans le test n'a pas suffi ; la prochaine mesure est le
+  `innerHTML` du sélecteur et l'état de `modelsAdvanced()` après le clic.
+- **Ordre de travail imposé** : une requête HTTP directe avant chaque exécution
+  Playwright (50 s par essai, contre moins d'une seconde pour la mesure).
+
+### U6f — état au commit `8a0b9a2` (branche `feat/charge-button`, parquée en local)
+
+- **Acquis et mesurés** :
+  - `FakeOllama` (`7b2bc0f`) sert bien `lfm3` ; `GET /api/models` retourne
+    `('lfm3', 'ollama', True)`.
+  - `#model-select` est **déjà déplié par défaut** (`modelsAdvanced()` renvoie `true`
+    quand rien n'est mémorisé, `#model-advanced` affiche `▾`) : cliquer dessus replie
+    la liste et masque le tag — c'était l'erreur du test, corrigée. `select_option`
+    sur `ollama/lfm3` réussit.
+  - `GET /api/engine/status` répond `200` en ~3,9 s (mesuré en httpx, sans navigateur).
+- **Blocage exact, observé côté client** (`uh/web/static/machine.js`) : à l'ouverture de
+  l'onglet Machine, `<div class="engine-section"></div>` est créée mais reste **vide**
+  après 25 s — ni « Démarrer le moteur local », ni « Charger lfm3 ». Les deux appels
+  partent (`/api/machine/scan`, `/api/engine/status`), aucune erreur JS, aucun
+  `unhandledrejection`.
+- **Deux causes possibles, à trancher par une mesure** : course entre deux rendus
+  concurrents (`previous.remove()` puis `if (!section.isConnected) return;` pendant les
+  ~4 s d'attente), ou re-rendu périodique du panneau qui remplace la section en vol.
+- **Prochaine étape, une exécution** : `MutationObserver` sur `#machine-panel` pendant
+  15 s pour horodater ajout/suppression de `.engine-section` et ses boutons, puis
+  corriger `machine.js` selon la cause mesurée, rejouer les deux e2e, `ruff`, `mypy`,
+  `push_gate.py`.

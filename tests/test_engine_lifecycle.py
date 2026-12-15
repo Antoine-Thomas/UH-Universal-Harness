@@ -579,3 +579,74 @@ def test_gpu_processes_never_calls_the_host_basename(monkeypatch) -> None:
     monkeypatch.setattr(engine, "_run", lambda *a, **k: r"42, F:\bin\llama-server.exe, [N/A]")
 
     assert engine.gpu_processes() == [{"pid": 42, "name": "llama-server.exe", "used_mb": None}]
+
+
+# --------------------------------------------------------------------------- #
+# T12 / T3 — budget de démarrage exposé avant le clic, et mort précoce nommée
+# --------------------------------------------------------------------------- #
+def test_the_start_budget_covers_the_edge_sizes(monkeypatch) -> None:
+    monkeypatch.delenv(engine.START_TIMEOUT_ENV, raising=False)
+
+    assert engine.start_budget(None) == engine.START_TIMEOUT
+    assert engine.start_budget(None, size_gb=0) == engine.START_TIMEOUT
+    assert engine.start_budget(None, size_gb=8.0) == engine.START_TIMEOUT, "plancher 120 s"
+    assert engine.start_budget(None, size_gb=20.3) == pytest.approx(203.0)
+    assert engine.start_budget(None, size_gb=32.7) == pytest.approx(327.0)
+    assert engine.start_budget(None, size_gb=100.0) == engine.START_TIMEOUT_MAX, "plafond 900 s"
+
+
+def test_the_status_announces_the_budget_before_the_click(tmp_path, monkeypatch) -> None:
+    """20,3 Go de modèle ⇒ budget calculé 203 s, exposé par `/api/engine/status`."""
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.delenv(engine.START_TIMEOUT_ENV, raising=False)
+    monkeypatch.setattr(engine, "llama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "ollama_answers", lambda url=None: False)
+    monkeypatch.setattr(engine, "record", lambda: None)
+    monkeypatch.setattr(engine, "gpu_processes", lambda: [])
+    monkeypatch.setattr(engine, "_model_size_gb", lambda model: 20.3)
+    monkeypatch.setattr(
+        engine,
+        "vram",
+        lambda: {
+            "measured": True,
+            "total_mb": 8192,
+            "used_mb": 2048,
+            "free_mb": 6144,
+            "total_gb": 8.0,
+            "used_gb": 2.0,
+            "free_gb": 6.0,
+        },
+    )
+
+    state = engine.status()
+
+    assert state["llama"]["size_gb"] == 20.3
+    assert state["llama"]["budget_s"] == 203
+    assert state["llama"]["oversized"] is True
+
+
+def test_an_engine_that_dies_before_being_ready_is_not_a_timeout(tmp_path, monkeypatch) -> None:
+    """Mesuré le 15/12 : GGUF fragmenté sans son premier fragment ⇒ mort en 0,24 s.
+
+    Le message doit dire le code, la durée réelle et la dernière ligne du journal,
+    pas accuser le budget (« n'a pas répondu en 203 s »).
+    """
+    _configure(monkeypatch, tmp_path)
+    log = engine.log_path()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(
+        "0.00.232 E llama_model_load: error loading model: illegal split file idx: 1 (file: x.gguf)\n",
+        encoding="utf-8",
+    )
+    child = FakeChild(exit_after=0)
+
+    with pytest.raises(engine.EngineError) as caught:
+        engine.start(True, popen=lambda *a, **k: child, probe=lambda: False, timeout=5)
+
+    assert caught.value.reason == "start_exited"
+    assert caught.value.status == 503
+    assert "s'est arrêté en" in str(caught.value)
+    assert "code 1" in str(caught.value)
+    assert "illegal split file idx: 1" in str(caught.value)
+    assert str(log) in str(caught.value)
+    assert "n'a pas répondu" not in str(caught.value)

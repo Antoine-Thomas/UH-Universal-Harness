@@ -155,3 +155,50 @@ def test_without_the_flag_no_ollama_is_started(
     )
 
     assert cli.main(["dream", "--now", "--no-write"]) == 0
+
+
+class _Answer:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+def test_loaded_reports_the_full_size_and_keeps_the_vram_share(monkeypatch) -> None:
+    payload = {
+        "models": [
+            {
+                "name": "qwen3:8b",
+                "size_vram": 6328376360,
+                "size": 21760487616,
+                "expires_at": "",
+            }
+        ]
+    }
+    monkeypatch.setattr(httpx.Client, "get", lambda self, url: _Answer(payload))
+
+    entries = ollama_spawn.loaded()
+
+    assert entries[0]["vram_gb"] == pytest.approx(5.89, abs=0.01)
+    assert entries[0]["size_gb"] == pytest.approx(20.27, abs=0.05)
+
+
+def test_tag_size_gb_reads_the_tag_list_and_never_raises(monkeypatch) -> None:
+    tags = {
+        "models": [
+            {"name": "lfm3:latest", "size": 1_100_000_000},
+            {"name": "qwen3:8b", "size": 5_600_000_000},
+        ]
+    }
+    monkeypatch.setattr(httpx.Client, "get", lambda self, url: _Answer(tags))
+
+    assert ollama_spawn.tag_size_gb("lfm3") == pytest.approx(1.02, abs=0.02)
+    assert ollama_spawn.tag_size_gb("qwen3:8b") == pytest.approx(5.22, abs=0.02)
+    assert ollama_spawn.tag_size_gb("absent:7b") is None
+
+    def boom(self, url):
+        raise httpx.ConnectError("refusé")
+
+    monkeypatch.setattr(httpx.Client, "get", boom)
+    assert ollama_spawn.tag_size_gb("qwen3:8b") is None

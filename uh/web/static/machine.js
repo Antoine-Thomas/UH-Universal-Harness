@@ -15,6 +15,102 @@
 // d'environnement.
 export function createEnginePanel({ apiResult }) {
   let busy = false;
+  let stopping = false;
+  //: Jeton de génération monotone : un seul rendu en vol, le dernier gagne (U6f).
+  let renderToken = 0;
+  let hintSeq = 0;
+  //: Erreur d'action persistante (409 carte pleine, 504…) : elle survit au
+  //: re-rendu et ne s'efface qu'à l'action suivante ou par « Fermer ».
+  let lastError = null;
+  //: Dernier succès mesuré (« lfm3 » chargé en 0,1 s), lisible jusqu'à l'action suivante.
+  let lastNote = "";
+  //: Dernier état lu par `render` : le budget, le journal et « trop gros » du
+  //: démarrage en vol (T3) viennent de là, pas d'une seconde requête.
+  let lastStatus = null;
+  //: Un « Arrêter » cliqué pendant un démarrage en vol : le 504 qui suit n'est
+  //: pas une panne, c'est l'arrêt demandé.
+  let stopRequested = false;
+
+  //: Mêmes paliers que `STEPS` dans `uh/wait_notice.py` : le silence d'un
+  //: démarrage est nommé aux mêmes seuils que le silence d'un tour.
+  const WAIT_STEPS = [10, 30, 60, 120, 300];
+  const LOG_FALLBACK = "~/.uh/engine.log";
+
+  function elapsedLabel(seconds) {
+    const whole = Math.max(0, Math.floor(seconds));
+    if (whole < 60) return `${whole} s`;
+    return `${Math.floor(whole / 60)} min ${String(whole % 60).padStart(2, "0")} s`;
+  }
+
+  // T3 — pendant `POST /api/engine/start` (llama-server peut mettre plusieurs
+  // minutes pour 20 Go), un chrono, les paliers d'attente, le chemin du journal,
+  // l'avertissement de débordement et un « Arrêter » cliquable à tout moment.
+  function progressNode(container) {
+    const llama = (lastStatus && lastStatus.llama) || {};
+    const vram = (lastStatus && lastStatus.vram) || {};
+    const budget = Number(llama.budget_s);
+    const hasBudget = Number.isFinite(budget) && budget > 0;
+    const started = performance.now();
+    const row = document.createElement("div");
+    row.className = "engine-progress";
+    row.setAttribute("role", "status");
+    row.setAttribute("aria-live", "polite");
+    const clock = line(
+      "Démarrage du moteur local — 0 s écoulées",
+      "machine-entry-meta engine-clock",
+    );
+    row.appendChild(clock);
+    const stage = line("", "machine-reason engine-stage");
+    stage.hidden = true;
+    row.appendChild(stage);
+    row.appendChild(
+      line(`Journal du moteur : ${llama.log || LOG_FALLBACK}`, "machine-entry-meta engine-log-path"),
+    );
+    if (llama.oversized) {
+      const size = llama.size_gb ? `${llama.size_gb} Go` : "le modèle";
+      row.appendChild(
+        line(
+          `Modèle de ${size} pour ${vram.total_gb || "?"} Go de VRAM — débordement RAM ` +
+            "inévitable : le démarrage peut être lent, ce n'est pas une panne.",
+          "machine-warning engine-start-oversized",
+        ),
+      );
+    }
+    const stop = action("Arrêter", "ghost engine-start-stop", (event) => {
+      stopRequested = true;
+      call("/api/engine/stop", container, event.currentTarget);
+    });
+    stop.dataset.keepEnabled = "1";
+    stop.title = "Arrêter le moteur pendant son démarrage";
+    row.appendChild(stop);
+    const section = sectionOf(container);
+    if (section) section.appendChild(row);
+
+    const update = () => {
+      if (!row.isConnected) return;
+      const seconds = (performance.now() - started) / 1000;
+      const budgetText = hasBudget ? ` (budget ${Math.round(budget)} s)` : "";
+      clock.textContent =
+        `Démarrage du moteur local — ${elapsedLabel(seconds)} écoulées` +
+        (hasBudget ? ` / budget ${Math.round(budget)} s` : "");
+      let step = 0;
+      for (const candidate of WAIT_STEPS) if (seconds >= candidate) step = candidate;
+      if (step) {
+        stage.hidden = false;
+        stage.textContent =
+          `Aucun signe depuis ${step} s : le moteur charge le modèle${budgetText}. ` +
+          "Ce n'est pas une erreur — le démarrage continue.";
+      }
+    };
+    update();
+    const timer = setInterval(update, 250);
+    return {
+      row,
+      dispose() {
+        clearInterval(timer);
+      },
+    };
+  }
 
   function line(text, className) {
     const node = document.createElement("div");
@@ -32,28 +128,170 @@ export function createEnginePanel({ apiResult }) {
     return button;
   }
 
+  function detailOf(result, fallback = "action refusée") {
+    const body = (result && result.body) || {};
+    return typeof body.detail === "string" && body.detail.trim() ? body.detail : fallback;
+  }
+
+  function sectionOf(container) {
+    return container ? container.querySelector(".engine-section") : null;
+  }
+
+  // Verrou global : pendant une action, tous les boutons du panneau sont grisés
+  // sauf ceux marqués `data-keep-enabled` (« Arrêter »). Les boutons déjà
+  // désactivés par l'état (Démarrer sans .gguf) le restent après déverrouillage.
+  function setLock(container, locked) {
+    const section = sectionOf(container);
+    if (!section) return;
+    for (const button of section.querySelectorAll("button")) {
+      if (button.dataset.keepEnabled === "1") continue;
+      if (locked) {
+        if (!button.disabled) button.dataset.unlockOnRelease = "1";
+        button.disabled = true;
+      } else if (button.dataset.unlockOnRelease === "1") {
+        button.disabled = false;
+        delete button.dataset.unlockOnRelease;
+      }
+    }
+    section.classList.toggle("engine-busy", Boolean(locked));
+    section.setAttribute("aria-busy", locked ? "true" : "false");
+  }
+
+  function clearOutcome() {
+    lastError = null;
+    lastNote = "";
+  }
+
+  function outcomeFor(result) {
+    const text = detailOf(result);
+    return {
+      text,
+      suggestFreeVram:
+        Number(result && result.status) === 409 && /carte est pleine/i.test(text),
+    };
+  }
+
+  function errorNode(container) {
+    const row = document.createElement("div");
+    row.className = "machine-warning engine-error";
+    row.setAttribute("role", "alert");
+    const text = document.createElement("span");
+    text.textContent = lastError.text;
+    row.appendChild(text);
+    const close = action("Fermer", "ghost engine-error-close", () => {
+      lastError = null;
+      row.remove();
+    });
+    close.title = "Effacer ce message";
+    row.appendChild(close);
+    if (lastError.suggestFreeVram) {
+      const free = action("Libérer la VRAM", "ghost engine-error-free", (event) =>
+        call("/api/engine/free-vram", container, event.currentTarget),
+      );
+      free.title = "Décharge Ollama par son API (keep_alive: 0), sans arrêter le service";
+      row.appendChild(free);
+    }
+    return row;
+  }
+
   async function call(path, container, button) {
-    if (busy) return;
-    busy = true;
-    button.disabled = true;
-    const previous = button.textContent;
-    button.textContent = "…";
+    const isStop = path === "/api/engine/stop";
+    const isStart = path === "/api/engine/start";
+    if (isStop) {
+      if (stopping) return;
+      stopping = true;
+    } else {
+      if (busy) return;
+      busy = true;
+      clearOutcome();
+      setLock(container, true);
+    }
+    let progress = null;
+    const startedAt = performance.now();
+    if (button) {
+      button.dataset.label = button.textContent;
+      button.disabled = true;
+      button.textContent = isStart ? "Démarrage…" : "…";
+    }
+    if (isStart) {
+      stopRequested = false;
+      progress = progressNode(container);
+    }
+    let interrupted = false;
     try {
       const result = await apiResult(path, {
         method: "POST",
         body: JSON.stringify({ confirm: true }),
       });
+      interrupted = isStart && stopRequested;
       if (!result.ok) {
-        const body = result.body || {};
-        const detail = typeof body.detail === "string" ? body.detail : "action refusée";
-        const current = container.querySelector(".engine-section");
-        if (current) current.appendChild(line(detail, "machine-warning"));
+        if (interrupted) {
+          // Le 504 est la conséquence de l'arrêt demandé, pas une panne à afficher.
+          lastNote = "Démarrage interrompu — le moteur a été arrêté.";
+        } else {
+          lastError = outcomeFor(result);
+        }
+      } else if (isStart) {
+        const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
+        lastNote = `Moteur local démarré en ${seconds} s (temps mesuré dans l'interface).`;
+      }
+    } finally {
+      if (progress) {
+        progress.dispose();
+        if (progress.row.isConnected) progress.row.remove();
+      }
+      if (isStop) {
+        stopping = false;
+      } else {
+        busy = false;
+      }
+      if (isStart) stopRequested = false;
+      if (button) {
+        button.textContent = button.dataset.label || button.textContent;
+        delete button.dataset.label;
+        button.disabled = false;
+      }
+      if (!isStop) setLock(container, false);
+      // Pendant qu'un autre appel est encore en vol (démarrage long), ne pas
+      // reconstruire le panneau : ce serait effacer son chrono.
+      if (!isStop || !busy) await render(container);
+    }
+  }
+
+  // « Charger <tag> » (U6f) : le même verrou et les mêmes messages qu'une action
+  // de moteur, avec la durée mesurée côté interface.
+  async function loadTag(tag, container, button) {
+    if (busy) return;
+    busy = true;
+    clearOutcome();
+    setLock(container, true);
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Chargement…";
+    const started = performance.now();
+    try {
+      const answer = await apiResult("/api/engine/start", {
+        method: "POST",
+        body: JSON.stringify({ model: tag, provider: "ollama", confirm: true }),
+      });
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      if (answer.ok) {
+        // Durée mesurée côté interface : la route ne rend pas encore le
+        // `load_duration` d'Ollama, et annoncer un chiffre venu d'ailleurs
+        // serait pire que de nommer celui qu'on a.
+        lastNote =
+          `« ${tag} » chargé en ${seconds} s — temps mesuré dans l'interface, ` +
+          "du clic au retour du moteur.";
+      } else {
+        lastError = outcomeFor(answer);
       }
     } finally {
       busy = false;
-      button.textContent = previous;
-      await render(container);
+      button.textContent = label;
+      button.disabled = false;
+      setLock(container, false);
     }
+    await render(container);
   }
 
   function block(data, container) {
@@ -81,12 +319,34 @@ export function createEnginePanel({ apiResult }) {
       // « moteur local » laisse croire que le binaire configuré tourne.
       box.appendChild(line(`Ollama répond sur ${ollama.url || "127.0.0.1:11434"}`, "machine-entry-meta"));
     }
+    // T5 — un modèle Ollama résident plus gros que la carte déborde sur la RAM :
+    // le panneau le nomme avec sa taille réelle (`/api/ps` `size`), pas seulement
+    // avec sa part de VRAM.
+    for (const entry of Array.isArray(ollama.loaded) ? ollama.loaded : []) {
+      if (entry && entry.oversized) {
+        box.appendChild(
+          line(
+            `Modèle Ollama « ${entry.name} » trop gros pour la carte ` +
+              `(${entry.size_gb || "?"} Go pour ${vram.total_gb || "?"} Go de VRAM) — ` +
+              "débordement RAM inévitable.",
+            "machine-warning engine-oversized",
+          ),
+        );
+      }
+    }
+    if (data.oversized_loaded_note) {
+      box.appendChild(line(data.oversized_loaded_note, "machine-warning engine-oversized-note"));
+    }
     const actions = document.createElement("div");
     actions.className = "machine-actions";
+    let startHint = null;
     if (llama.running) {
-      actions.appendChild(
-        action("Arrêter", "ghost", (event) => call("/api/engine/stop", container, event.currentTarget)),
+      const stop = action("Arrêter", "ghost", (event) =>
+        call("/api/engine/stop", container, event.currentTarget),
       );
+      // « Arrêter » reste cliquable pendant qu'une autre action est en vol.
+      stop.dataset.keepEnabled = "1";
+      actions.appendChild(stop);
     } else {
       const start = action("Démarrer le moteur local", "primary", (event) =>
         call("/api/engine/start", container, event.currentTarget),
@@ -100,7 +360,15 @@ export function createEnginePanel({ apiResult }) {
       start.disabled = !llama.configured;
       if (start.disabled) {
         // Plus de renvoi vers UH_LLAMA_BINARY : le choix se fait ici (U6b).
+        // La raison est AUSSI écrite à l'écran : une infobulle seule est
+        // invisible au clavier, au tactile et au lecteur d'écran.
         start.title = "Choisis d'abord le binaire et le modèle ci-dessous.";
+        startHint = line(
+          "Choisis d'abord le binaire et le modèle ci-dessous.",
+          "machine-entry-meta engine-hint",
+        );
+        startHint.id = `engine-start-hint-${++hintSeq}`;
+        start.setAttribute("aria-describedby", startHint.id);
       } else {
         start.title = "Démarre le moteur qui sert le modèle choisi dans le sélecteur.";
       }
@@ -111,7 +379,27 @@ export function createEnginePanel({ apiResult }) {
         call("/api/engine/free-vram", container, event.currentTarget),
       ),
     );
+    // « Charger le modèle choisi » : un tag Ollama n'a pas besoin de llama-server,
+    // mais il a besoin d'une place en VRAM *avant* le premier message. Ce bouton
+    // n'existe que dans ce cas précis (Ollama répond, aucun .gguf configuré, un tag
+    // local sélectionné) pour ne pas concurrencer « Démarrer le moteur local », qui
+    // reste réservé à llama-server.
+    const select = document.getElementById("model-select");
+    const chosenValue = (select && select.value) || "";
+    const slash = chosenValue.indexOf("/");
+    const chosenProvider = slash > 0 ? chosenValue.slice(0, slash) : "";
+    if (ollama.running && !llama.configured && chosenProvider === "ollama") {
+      const tag = chosenValue.slice(slash + 1);
+      const load = action(`Charger ${tag}`, "ghost", (event) =>
+        loadTag(tag, container, event.currentTarget),
+      );
+      load.classList.add("engine-load");
+      load.dataset.engineLoad = tag;
+      load.title = `Précharge ${tag} en VRAM (aucun .gguf n'est configuré)`;
+      actions.appendChild(load);
+    }
     box.appendChild(actions);
+    if (startHint) box.appendChild(startHint);
     if (llama.configured) {
       box.appendChild(line(`Binaire : ${short(llama.binary)}`, "machine-entry-meta"));
       // « Configuration » et non « ce qui tourne » : le 13/12, l'opérateur a lu
@@ -119,6 +407,19 @@ export function createEnginePanel({ apiResult }) {
       // que `llama-server` ne tournait pas — c'était `qwen3:8b` via Ollama.
       const state = llama.running ? "chargé" : "configuré, non chargé";
       box.appendChild(line(`Modèle : ${short(llama.model)} (${state})`, "machine-entry-meta"));
+      // T3 — le budget que `start()` appliquera, affiché AVANT le clic : un
+      // chargement de 20 Go ne doit surprendre personne.
+      const budget = Number(llama.budget_s);
+      if (Number.isFinite(budget) && budget > 0) {
+        const sizeText = llama.size_gb ? ` pour ${llama.size_gb} Go de modèle` : "";
+        box.appendChild(
+          line(
+            `Démarrage : budget ${Math.round(budget)} s${sizeText} avant de déclarer un échec ` +
+              "— UH_LLAMA_START_TIMEOUT pour forcer.",
+            "machine-entry-meta engine-budget",
+          ),
+        );
+      }
       if (llama.oversized && llama.oversized_note) {
         // Un 35B sur 8 Go n'est pas un bug : c'est une démonstration. Le dire avant
         // que l'utilisateur croie que son application est cassée.
@@ -141,20 +442,21 @@ export function createEnginePanel({ apiResult }) {
   function post(path, body, container, button) {
     if (busy) return Promise.resolve(null);
     busy = true;
+    clearOutcome();
+    setLock(container, true);
     if (button) button.disabled = true;
     return apiResult(path, { method: "POST", body: JSON.stringify(body) })
-      .then((result) => {
+      .then(async (result) => {
         if (!result.ok) {
-          const payload = result.body || {};
-          const detail = typeof payload.detail === "string" ? payload.detail : "action refusée";
-          const current = container.querySelector(".engine-section");
-          if (current) current.appendChild(line(detail, "machine-warning"));
+          lastError = outcomeFor(result);
+          await render(container);
         }
         return result;
       })
       .finally(() => {
         busy = false;
         if (button) button.disabled = false;
+        setLock(container, false);
       });
   }
 
@@ -218,18 +520,35 @@ export function createEnginePanel({ apiResult }) {
 
   async function render(container) {
     if (!container) return;
-    const previous = container.querySelector(".engine-section");
-    if (previous) previous.remove();
-    const section = document.createElement("div");
-    section.className = "engine-section";
-    container.appendChild(section);
+    const token = ++renderToken;
+    // Ne jamais retirer la section avant la réponse de `/api/engine/status` :
+    // son contenu précédent reste lisible pendant la relecture. Une section vide
+    // se lisait « cassé » (U6f, mesuré le 13/12 : vide 20 s de suite).
+    let section = sectionOf(container);
+    if (!section) {
+      section = document.createElement("div");
+      section.className = "engine-section";
+      container.appendChild(section);
+    }
     const result = await apiResult("/api/engine/status");
+    if (token !== renderToken) return; // réponse dépassée par un rendu plus récent
     if (!section.isConnected) return; // le panneau a été reconstruit entre-temps
+    section.textContent = "";
     if (!result.ok) {
       section.appendChild(line("Moteur local : état indisponible.", "machine-warning"));
-      return;
+    } else {
+      lastStatus = result.body || {};
+      try {
+        section.appendChild(block(result.body || {}, container));
+      } catch (error) {
+        // Un défaut d'affichage ne doit jamais laisser une section vide et muette.
+        section.appendChild(
+          line(`Moteur local : ${(error && error.message) || error}`, "machine-warning"),
+        );
+      }
     }
-    section.appendChild(block(result.body || {}, container));
+    if (lastError) section.appendChild(errorNode(container));
+    if (lastNote) section.appendChild(line(lastNote, "machine-reason engine-note"));
   }
 
   return { render };
@@ -242,6 +561,10 @@ export function createMachinePanel({ apiResult, $ }) {
   // bouton de consentement, qui affiche la taille ; une alternative qui ne tient
   // pas en VRAM demande une case cochée à la main, jamais pré-cochée.
   let machineScan = null;
+  //: Jeton de génération monotone pour `/api/machine/scan` : seul le dernier
+  //: scan lancé (Rescanner, changement d'onglet) a le droit de repeindre le
+  //: panneau ; une réponse plus ancienne est ignorée au lieu d'écraser l'écran.
+  let scanToken = 0;
   // Le moteur local ne dépend pas d'UHB : son bloc s'affiche même quand le scan
   // échoue, parce que c'est justement le moment où l'utilisateur en a besoin.
   const enginePanel = createEnginePanel({ apiResult });
@@ -324,6 +647,10 @@ export function createMachinePanel({ apiResult, $ }) {
   function renderMachinePanel(payload) {
     const host = $("machine-panel");
     if (!host) return;
+    // La section du moteur local survit au re-rendu du profil : elle est
+    // réattachée telle quelle, son contenu reste lisible pendant la relecture.
+    const keptEngine = host.querySelector(".engine-section");
+    if (keptEngine) keptEngine.remove();
     host.textContent = "";
     const profile = payload.profile || {};
 
@@ -389,18 +716,27 @@ export function createMachinePanel({ apiResult, $ }) {
         host.appendChild(machineEntryCard(entry, { alternative: true }));
       }
     }
+    if (keptEngine) host.appendChild(keptEngine);
     host.setAttribute("aria-busy", "false");
   }
 
   async function loadMachinePanel() {
     const host = $("machine-panel");
     if (!host) return;
+    const token = ++scanToken;
     stopPullPolling();
     host.setAttribute("aria-busy", "true");
+    // Le bloc « Moteur local » reste lisible pendant la lecture du profil.
+    const keptEngine = host.querySelector(".engine-section");
+    if (keptEngine) keptEngine.remove();
     host.textContent = "";
     host.appendChild(machineLine("Lecture de la machine par UHB…", "machine-reason"));
+    if (keptEngine) host.appendChild(keptEngine);
     const result = await apiResult("/api/machine/scan", { method: "POST", body: "{}" });
+    if (token !== scanToken) return; // un scan plus récent a pris la main
     if (!result.ok) {
+      const previousEngine = host.querySelector(".engine-section");
+      if (previousEngine) previousEngine.remove();
       host.textContent = "";
       const body = result.body || {};
       host.appendChild(
@@ -409,8 +745,9 @@ export function createMachinePanel({ apiResult, $ }) {
           "machine-warning",
         ),
       );
+      if (previousEngine) host.appendChild(previousEngine);
       await enginePanel.render(host);
-      host.setAttribute("aria-busy", "false");
+      if (token === scanToken) host.setAttribute("aria-busy", "false");
       return;
     }
     machineScan = result.body;

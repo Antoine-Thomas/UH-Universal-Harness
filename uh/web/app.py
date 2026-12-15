@@ -411,12 +411,16 @@ def _turn_window_or_zero(kind: str, model: str, images: list[str]) -> int:
         return 0
 
 
-def _card_reading(kind: str) -> dict:
+def _card_reading(kind: str, model: str = "") -> dict:
     """La VRAM au démarrage d'un tour local, quand elle est mesurée.
 
     Un tour Ollama qui n'avance pas est souvent une carte pleine : mesuré le
     12/12, 0,6 Go libres sur 8 et 120 s sans un mot, alors qu'il suffisait de
     libérer la VRAM. Lu une fois au départ du tour, pas à chaque palier.
+
+    Le poids du modèle (``/api/tags``) est joint quand il se lit : un modèle plus
+    gros que la carte ne tiendra jamais, et la phrase d'attente ne doit pas
+    promettre que libérer la VRAM y change quelque chose (T5).
     """
     if str(kind or "") != "ollama":
         return {}
@@ -428,10 +432,24 @@ def _card_reading(kind: str) -> dict:
         return {}
     if not read.get("measured"):
         return {}
-    return {
+    reading: dict = {
         "vram_free_gb": round(float(read["free_mb"]) / 1024, 1),
         "vram_total_gb": round(float(read["total_mb"]) / 1024, 1),
     }
+    try:
+        from .. import ollama_spawn
+
+        size = ollama_spawn.tag_size_gb(str(model or ""))
+    except Exception:  # noqa: BLE001 - une sonde muette n'est pas une mesure
+        size = None
+    if size is not None:
+        reading["model_gb"] = size
+    return reading
+
+
+async def _card_reading_off_loop(kind: str, model: str = "") -> dict:
+    """Lit la carte hors de la boucle asyncio : la sonde /api/tags peut mettre 2 s."""
+    return await asyncio.to_thread(_card_reading, kind, model)
 
 
 def _toolsets(
@@ -2624,12 +2642,13 @@ def create_app(
         #: Le silence d'un tour local, nommé au premier palier franchi (mesuré le
         #: 09/12 : qwen3:8b 89,8 s avant son premier mot, inkling 445 s). Sans cela
         #: la page ne reçoit que des `ping` et l'écran vide se lit « il ne répond pas ».
+        card_reading = await _card_reading_off_loop(kind, model)
         watcher = uh_wait_notice.WaitNotice(
             model=str(model or ""),
             kind=str(kind or ""),
             window=_turn_window_or_zero(kind, model, turn_images),
             started=turn_started,
-            **_card_reading(kind),
+            **card_reading,
         )
         _reasoning_sink["watcher"] = watcher
         stop_watch = threading.Event()

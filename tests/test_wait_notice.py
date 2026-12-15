@@ -42,3 +42,40 @@ def test_a_cloud_turn_never_talks_about_the_card() -> None:
     )
 
     assert "carte" not in watcher.sentence(30.0, 30.0)
+
+
+def test_an_oversized_ollama_model_does_not_promise_that_freeing_vram_helps() -> None:
+    """T5 — 20,3 Go sur une carte de 8 Go : libérer la VRAM ne débloque rien."""
+    from uh.wait_notice import WaitNotice
+
+    watcher = WaitNotice(
+        model="qwen4:35b",
+        kind="ollama",
+        started=0.0,
+        vram_free_gb=0.6,
+        vram_total_gb=8.0,
+        model_gb=20.3,
+    )
+
+    sentence = watcher.sentence(30.0, 30.0)
+    assert "trop gros pour la carte" in sentence, sentence
+    assert "débordement RAM inévitable" in sentence, sentence
+    assert "n'y changera rien" in sentence, sentence
+    assert "débloque le chargement" not in sentence, sentence
+
+
+def test_a_model_that_fits_still_points_to_freeing_vram() -> None:
+    from uh.wait_notice import WaitNotice
+
+    watcher = WaitNotice(
+        model="qwen2.5:7b",
+        kind="ollama",
+        started=0.0,
+        vram_free_gb=0.6,
+        vram_total_gb=8.0,
+        model_gb=4.7,
+    )
+
+    sentence = watcher.sentence(30.0, 30.0)
+    assert "débloque le chargement" in sentence, sentence
+    assert "trop gros" not in sentence, sentence
