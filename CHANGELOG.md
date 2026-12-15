@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.11.1 — 2026-12-15
+
+### Fixed
+- **Fournisseurs locaux personnalisés muets** : sonde active `/health` puis `/v1/models` (0,5 s) sur les fournisseurs locaux de la boucle locale ; un serveur arrêté est masqué du sélecteur et refusé (`400`) même via un ancien `config.toml` ou `localStorage`, supprimant le `WinError 10061` au premier tour.
+- **Repli au démarrage** : une installation neuve ou un ancien `config.toml` pointant vers un moteur local absent (`qwen4`) retombe automatiquement sur un modèle Ollama réellement installé ; la découverte ignore les endpoints locaux qui ne répondent pas.
+
+### Added
+- **Avertissement et blocage matériel dans le panneau Machine** : badge explicite « ≥ 24 Go VRAM / ≥ 40 Go disque (FP8) · Moteur externe requis » pour les modèles lourds (type Qwen4-35B-A3B) ; téléchargement bloqué avec message clair lorsque la VRAM mesurée est inférieure à 24 Go.
+
 ## 1.11.0 — 2026-12-15
 
 ### Added
