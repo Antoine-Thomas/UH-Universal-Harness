@@ -109,6 +109,25 @@ def test_branch_d_uses_an_already_configured_provider(
     assert (choice.kind, choice.model, choice.source) == ("groq", "m", "user-provider")
 
 
+def test_branch_d_skips_a_dead_loopback_provider(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un qwen4 local déclaré mais arrêté n'est pas choisi au premier lancement."""
+    import uh.providers_admin as admin
+
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: False)
+    monkeypatch.setattr(admin, "local_provider_answers", lambda url, timeout=0.5: False)
+    choice = onboarding.choose_provider(
+        stream=io.StringIO(),
+        ollama_probe=lambda: [],
+        router_probe=lambda: False,
+        keys_reader=lambda: {
+            "qwen4": {"base_url": "http://127.0.0.1:8000", "model": "qwen4"},
+        },
+    )
+    assert choice is None
+
+
 def test_branch_e_without_a_tty_returns_none_and_prints_hints(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

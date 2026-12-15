@@ -244,6 +244,31 @@ def provider_is_local(name: Any, url: Any) -> bool:
     return endpoint_is_local(url)
 
 
+def local_provider_answers(base_url: Any, timeout: float = 0.5) -> bool:
+    """Un fournisseur local n'est proposable que si son serveur répond vraiment.
+
+    Un qwen4/vLLM déclaré sur ``127.0.0.1:8000`` alors que rien n'écoute faisait
+    échouer le premier tour avec ``WinError 10061``. On sonde ``/health`` puis
+    ``/v1/models`` (les deux routes de llama-server / vLLM), avec un délai court :
+    une connexion refusée est un « non », jamais une exception qui casse le menu.
+    """
+    url = str(base_url or "").strip().rstrip("/")
+    if not url or not endpoint_is_local(url):
+        return False
+    root = url[:-3].rstrip("/") if url.endswith("/v1") else url
+    candidates = [f"{root}/health", f"{root}/v1/models"]
+    if url.endswith("/v1"):
+        candidates.append(f"{url}/models")
+    for candidate in dict.fromkeys(candidates):
+        try:
+            with httpx.Client(timeout=timeout) as http:
+                if http.get(candidate).status_code == 200:
+                    return True
+        except Exception:  # noqa: BLE001 - une connexion refusée est un « non »
+            continue
+    return False
+
+
 def provider_rows() -> list[dict[str, Any]]:
     """Every known provider with a **count** of keys - never a value."""
     specs = catalog()

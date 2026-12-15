@@ -3783,6 +3783,7 @@ fournisseur distant configuré.
 - Conséquence : aucune durée de chargement ni débit tok/s n'est mesurable ici. Aucun chiffre de performance n'entre dans l'interface ; le « budget 203 s » du panneau est le budget **calculé** par `start_budget()` (10 s/Go, plancher 120 s, plafond 900 s), pas une durée mesurée.
 - Garde-fou livré avec cette mesure : `engine.start()` distingue un enfant mort avant d'être prêt (`reason="start_exited"`, code de sortie + durée réelle + dernière ligne du journal) d'un vrai dépassement de budget (`start_timeout`, 504).
 - Pour clore T12 : récupérer le premier fragment (`*-00001-of-0000N.gguf`), relancer la même commande, relever durée démarrage→`/health`, tok/s (`/completion`), RAM et VRAM au pic ; ajuster `SECONDS_PER_GB` seulement si la mesure dépasse le budget.
+- Règle produit (15/12) : Qwen4 reste une **option avancée manuelle** — moteur vLLM/llama-server **externe**, non fourni ni démarré par UH, exigence ≥ 40 Go de poids FP8 + table N-gram, **jamais pré-sélectionné**. Il n'apparaît dans le sélecteur que si `/health` ou `/v1/models` répond réellement sur son port ; sinon il est masqué (plus de `WinError 10061` au premier tour).
 
 ## Lot U6f — Bouton « Charger <tag> » et panneau Machine (livré, PR #153)
 

@@ -181,6 +181,80 @@ def test_nothing_downloads_without_a_click_then_exactly_one_does(browser, server
         context.close()
 
 
+def test_a_heavy_model_shows_hardware_badge_and_blocks_download_on_8gb(browser, server) -> None:
+    """Qwen4-class : badge matériel explicite et téléchargement bloqué sous 24 Go."""
+    context, page = open_app(browser, server)
+    try:
+        scan = json.loads(json.dumps(SCAN))
+        scan["profile"]["gpu"]["vram_total_gb"] = 8.0
+        scan["profile"]["gpu"]["vram_free_gb"] = 6.0
+        scan["entry"] = {
+            "id": "Qwen4-35B-A3B",
+            "engine": "vllm",
+            "mode": "offload",
+            "warning": None,
+            "default_checked": False,
+            "verified": False,
+            "license": "Apache-2.0",
+            "file_gb": 39.7,
+            "needs": {"vram_gb": 24.0, "ram_gb": 64.0, "disk_gb": 40.0},
+        }
+        scan["alternatives"] = []
+        scan["reasons"] = []
+        mock_scan(page, scan)
+        open_panel(page)
+        page.wait_for_selector(
+            '#machine-panel .machine-entry[data-entry-id="Qwen4-35B-A3B"]', timeout=20000
+        )
+
+        entry = page.locator('.machine-entry[data-entry-id="Qwen4-35B-A3B"]')
+        text = entry.inner_text()
+        assert "≥ 24 Go VRAM / ≥ 40 Go disque (FP8) · Moteur externe requis" in text
+        assert "VRAM insuffisante sur cette machine" in text
+        assert "8 Go mesurés" in text
+
+        button = entry.locator("button[data-machine-download]")
+        assert button.is_disabled()
+        assert button.get_attribute("data-machine-download-blocked") == "vram"
+    finally:
+        context.close()
+
+
+def test_a_heavy_model_is_allowed_once_vram_reaches_24gb(browser, server) -> None:
+    context, page = open_app(browser, server)
+    try:
+        scan = json.loads(json.dumps(SCAN))
+        scan["profile"]["gpu"]["vram_total_gb"] = 24.0
+        scan["profile"]["gpu"]["vram_free_gb"] = 22.0
+        scan["entry"] = {
+            "id": "Qwen4-35B-A3B",
+            "engine": "vllm",
+            "mode": "vram",
+            "warning": None,
+            "default_checked": True,
+            "verified": False,
+            "license": "Apache-2.0",
+            "file_gb": 39.7,
+            "needs": {"vram_gb": 24.0, "ram_gb": 64.0, "disk_gb": 40.0},
+        }
+        scan["alternatives"] = []
+        scan["reasons"] = []
+        mock_scan(page, scan)
+        open_panel(page)
+        page.wait_for_selector(
+            '#machine-panel .machine-entry[data-entry-id="Qwen4-35B-A3B"]', timeout=20000
+        )
+
+        entry = page.locator('.machine-entry[data-entry-id="Qwen4-35B-A3B"]')
+        text = entry.inner_text()
+        assert "≥ 24 Go VRAM / ≥ 40 Go disque (FP8) · Moteur externe requis" in text
+        assert "VRAM insuffisante sur cette machine" not in text
+        assert "24 Go mesurés" not in text
+        assert entry.locator("button[data-machine-download]").is_enabled()
+    finally:
+        context.close()
+
+
 def test_an_absent_uhb_is_said_in_french(browser, server) -> None:
     context, page = open_app(browser, server)
     try:
