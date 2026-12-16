@@ -1,3 +1,25 @@
+
+Désinstaller et réinstaller proprement
+
+# 1. Arrêter tous les processus UH actifs (évite l'erreur WinError 32)
+Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'uh.exe' -or $_.CommandLine -like '*-m uh.cli*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+# 2. Vider le cache pip pour ne pas réinstaller une ancienne archive
+python -m pip cache purge
+
+# 3. Désinstaller l'ancienne version
+python -m pip uninstall uh-harness -y
+
+# 4. Réinstaller la dernière version avec l'interface web
+python -m pip install --force-reinstall --no-cache-dir "uh-harness[web]"
+
+# 5. Recréer le raccourci Bureau à jour
+uh install-shortcut
+
+# 6. Vérifier la version installée
+uh --version
+
+
 [![PyPI version](https://img.shields.io/pypi/v/uh-harness.svg)](https://pypi.org/project/uh-harness/)
 [![CI](https://github.com/Antoine-Thomas/UH-Universal-Harness/actions/workflows/ci.yml/badge.svg)](https://github.com/Antoine-Thomas/UH-Universal-Harness/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-284543.svg)](LICENSE)
