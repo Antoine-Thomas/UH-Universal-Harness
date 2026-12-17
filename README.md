@@ -86,13 +86,24 @@ a remote URL is refused, never contacted). `uh web` starts UHB itself when it fi
 if it fails, one warning line and the `uhb` tools are simply absent. `uh web --no-uhb` is the
 honest way to see UH alone.
 
-### Upgrading (Windows)
+### Upgrading or reinstalling (Windows)
 
 `uh upgrade` does the whole pass: it stops the other UH processes (they hold `uh.exe`, which is
 why `pip` answers `WinError 32`), purges the pip cache, reinstalls with `--force-reinstall
 --no-cache-dir`, refreshes the Desktop shortcut, and — when it *is* `uh.exe` — hands the install
-to a detached console and leaves first. When it cannot run, the manual sequence and the
-"if it is still wrong" cases are in [docs/INSTALL.md](docs/INSTALL.md#clean-manual-upgrade-windows).
+to a detached console and leaves first. It runs on the interpreter behind `uh`; check `uh doctor`
+first, because `python -m pip` installs for the `python` on `PATH` and the two can differ.
+
+```powershell
+uh doctor            # shows the interpreter that runs uh
+uh upgrade --dry-run # prints the exact pip command, changes nothing
+uh upgrade           # stops UH, purges the cache, reinstalls, refreshes the shortcut
+```
+
+When `uh upgrade` cannot run, the manual sequence and the "if it is still wrong" cases are in
+[docs/INSTALL.md](docs/INSTALL.md#clean-manual-upgrade-windows). To uninstall, remove `uh-harness`
+with that same interpreter ([docs/INSTALL.md](docs/INSTALL.md#uninstall)); your data in `~/.uh`
+is kept.
 
 ## First run
 
@@ -252,7 +263,7 @@ model.
 
 ## Status
 
-Version `1.10.0` in `pyproject.toml` and `uh/__init__.py`. A merge to `main` is **not** a release:
+Version `1.11.1` in `pyproject.toml` and `uh/__init__.py`. A merge to `main` is **not** a release:
 publishing needs a version bump, a finished changelog, a tag and a GitHub Release
 ([docs/RELEASING.md](docs/RELEASING.md)), so PyPI can lag `main` and the two are not
 interchangeable.
