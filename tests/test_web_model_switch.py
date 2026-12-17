@@ -516,3 +516,97 @@ def test_a_remote_provider_stays_in_the_cloud_group(monkeypatch, calls, tmp_path
     row = next(c for c in payload["choices"] if c["provider"] == "maison")
 
     assert row["local"] is False, row
+
+
+def test_a_restart_on_a_custom_provider_answers_the_first_turn(monkeypatch, tmp_path) -> None:
+    """`uh providers add` + default_provider = <nom> : au redémarrage, le premier
+    message doit partir chez ce fournisseur, pas répondre 503 « no usable provider »."""
+    import uh.cli as cli_mod
+    import uh.keys as keys_mod
+    import uh.providers.ollama as ollama
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("UH_HOME", str(home))
+    monkeypatch.setenv("UH_OMNIROUTER_CONFIG", str(home / "absent.env"))
+    for name in ("OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "UH_OMNIROUTER_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli_mod, "_cloudflare_entry", lambda: None)
+    monkeypatch.setattr(cli_mod, "_deepseek_entry", lambda: None)
+    monkeypatch.setattr(cli_mod, "_router_entry_if_configured", lambda: None)
+    monkeypatch.setattr(ollama, "list_models", lambda timeout=1.5: [])
+    monkeypatch.setattr(cli_mod, "list_models", lambda *args, **kwargs: [])
+    keys_mod.add_provider("maison", "http://127.0.0.1:9/v1", "modele-1b", "cle-factice")
+    (home / "config.toml").write_text(
+        'default_provider = "maison"\ndefault_model = "modele-1b"\n', encoding="utf-8"
+    )
+
+    def no_provider(kind: str, model: str) -> Any:
+        return None
+
+    fresh = create_app(
+        token=TOKEN,
+        port=PORT,
+        host="127.0.0.1",
+        workspace=tmp_path,
+        provider_factory=no_provider,
+    )
+
+    assert fresh.state.provider_error == ""
+    assert (fresh.state.kind, fresh.state.model) == ("maison", "modele-1b")
+    from uh.providers import is_local_provider
+
+    kind, provider = fresh.state.fallback_chain[0]
+    assert is_local_provider(kind, provider) is True, (
+        "127.0.0.1 doit rester local : la garde de bascule refuse alors le cloud sans accord"
+    )
+
+
+def test_an_unknown_default_provider_still_fails_closed(monkeypatch, tmp_path) -> None:
+    """Le correctif n'ouvre pas la porte : un fournisseur inconnu, sans aucun autre
+    fournisseur utilisable, laisse le démarrage en échec fermé (503 au premier tour)."""
+    import uh.cli as cli_mod
+    import uh.providers.ollama as ollama
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("UH_HOME", str(home))
+    monkeypatch.setenv("UH_OMNIROUTER_CONFIG", str(home / "absent.env"))
+    for name in ("OMNIROUTE_API_KEY", "OMNIROUTE_BASE_URL", "UH_OMNIROUTER_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli_mod, "_cloudflare_entry", lambda: None)
+    monkeypatch.setattr(cli_mod, "_deepseek_entry", lambda: None)
+    monkeypatch.setattr(cli_mod, "_router_entry_if_configured", lambda: None)
+    monkeypatch.setattr(ollama, "list_models", lambda timeout=1.5: [])
+    monkeypatch.setattr(cli_mod, "list_models", lambda *args, **kwargs: [])
+    (home / "config.toml").write_text(
+        'default_provider = "fantome"\ndefault_model = "x"\n', encoding="utf-8"
+    )
+
+    def no_provider(kind: str, model: str) -> Any:
+        return None
+
+    fresh = create_app(
+        token=TOKEN,
+        port=PORT,
+        host="127.0.0.1",
+        workspace=tmp_path,
+        provider_factory=no_provider,
+    )
+    assert fresh.state.kind == ""
+    assert "no usable provider" in fresh.state.provider_error
+
+    async def scenario() -> httpx.Response:
+        transport = httpx.ASGITransport(app=fresh)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url=f"http://127.0.0.1:{PORT}",
+            headers=AUTH,
+            timeout=10.0,
+        ) as http:
+            session_id = (await http.post("/api/sessions", json={})).json()["session"]["id"]
+            return await http.post(f"/api/sessions/{session_id}/chat", json={"message": "bonjour"})
+
+    answer = asyncio.run(scenario())
+    assert answer.status_code == 503
+    assert "no usable provider" in answer.text

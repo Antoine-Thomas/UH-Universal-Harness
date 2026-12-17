@@ -693,9 +693,43 @@ def _build_chain(
 
     router_entry = _router_entry_if_configured()
 
+    # Un fournisseur ajoute par `uh providers add` vit dans keys.toml : la chaine
+    # par defaut ne le connait pas, donc un `default_provider = <nom>` etait
+    # ignore au demarrage et le premier tour repondait 503 « no usable provider »
+    # jusqu'a ce que le selecteur de modele soit touche. Il rejoint la chaine
+    # comme les autres, a sa place (premier des entrants cloud s'il est le defaut).
+    custom_entry: tuple[str, Provider] | None = None
+    preferred_name = (preferred or "").strip().lower()
+    if preferred_name and preferred_name not in (
+        "ollama",
+        "cloudflare",
+        "deepseek",
+        "omnirouter",
+        "router",
+    ):
+        try:
+            from .keys import get_provider
+
+            entry = get_provider(preferred_name)
+        except Exception:  # noqa: BLE001 - un keys.toml illisible ne casse pas la chaine
+            entry = None
+        if entry:
+            try:
+                chosen = model or str(entry.get("model") or "")
+                custom_entry = (preferred_name, _make_provider(preferred_name, chosen))
+            except ProviderError as exc:
+                reasons.append(f"{preferred_name}: {exc}")
+
     chain = [
         entry
-        for entry in (ollama_entry, cloudflare_entry, deepseek_entry, omni_entry, router_entry)
+        for entry in (
+            ollama_entry,
+            cloudflare_entry,
+            deepseek_entry,
+            omni_entry,
+            router_entry,
+            custom_entry,
+        )
         if entry is not None
     ]
 
@@ -712,7 +746,6 @@ def _build_chain(
         prefer = "auto"
     local_entries = [entry for entry in chain if entry[0] == "ollama"]
     cloud_entries = [entry for entry in chain if entry[0] != "ollama"]
-    preferred_name = (preferred or "").strip().lower()
     if preferred_name:
         cloud_entries = [entry for entry in cloud_entries if entry[0] == preferred_name] + [
             entry for entry in cloud_entries if entry[0] != preferred_name
