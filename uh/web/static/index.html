@@ -123,9 +123,12 @@
                filtres, quatre familles, et fermeture automatique une fois les fichiers joints. -->
           <div id="plus-backdrop" class="plus-backdrop" hidden></div>
           <div id="plus-menu" class="plus-menu" role="dialog" aria-modal="true"
-               aria-labelledby="plus-title" hidden>
+               aria-labelledby="plus-title" tabindex="-1" hidden>
             <div class="plus-head">
-              <strong id="plus-title">Joindre des fichiers</strong>
+              <div class="plus-titles">
+                <strong id="plus-title">Joindre des fichiers</strong>
+                <span class="plus-sub">Choisis un type, ou glisse-dépose tes fichiers sur la conversation.</span>
+              </div>
               <button type="button" id="plus-close" class="plus-close" aria-label="Fermer">×</button>
             </div>
             <div id="plus-filters" class="plus-filters" role="tablist">
@@ -136,30 +139,55 @@
             </div>
             <div class="plus-items">
               <button type="button" class="plus-item" data-accept="image" data-kind="image" role="menuitem">
-                <span class="plus-icon">🖼</span>
-                <span class="plus-label">Images</span>
-                <span class="plus-ext">.png .jpg .gif .svg .heic — jusqu'à 4K</span>
+                <span class="plus-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M21 16l-5-5-9 9"></path></svg>
+                </span>
+                <span class="plus-text">
+                  <span class="plus-label">Images</span>
+                  <span class="plus-ext" data-ext="image"></span>
+                  <span class="plus-note">jusqu'à 4K</span>
+                </span>
               </button>
               <button type="button" class="plus-item" data-accept="video" data-kind="media" role="menuitem">
-                <span class="plus-icon">🎬</span>
-                <span class="plus-label">Vidéo</span>
-                <span class="plus-ext">.mp4 — H.264 / H.265 (images clés extraites)</span>
+                <span class="plus-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2"></rect><path d="M16 10l5-3v10l-5-3z"></path></svg>
+                </span>
+                <span class="plus-text">
+                  <span class="plus-label">Vidéo</span>
+                  <span class="plus-ext" data-ext="video"></span>
+                  <span class="plus-note">H.264 / H.265 · images clés extraites</span>
+                </span>
               </button>
               <button type="button" class="plus-item" data-accept="audio" data-kind="media" role="menuitem">
-                <span class="plus-icon">🎵</span>
-                <span class="plus-label">Son</span>
-                <span class="plus-ext">.mp3 .wav .flac .ogg — transcrit si besoin</span>
+                <span class="plus-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"></path><circle cx="6.5" cy="18" r="2.5"></circle><circle cx="16.5" cy="16" r="2.5"></circle></svg>
+                </span>
+                <span class="plus-text">
+                  <span class="plus-label">Son</span>
+                  <span class="plus-ext" data-ext="audio"></span>
+                  <span class="plus-note">transcrit si besoin</span>
+                </span>
               </button>
               <button type="button" class="plus-item" data-accept="document" data-kind="document" role="menuitem">
-                <span class="plus-icon">📄</span>
-                <span class="plus-label">Documents</span>
-                <span class="plus-ext">.pdf .csv .html .zip .txt .md .json</span>
+                <span class="plus-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path><path d="M9 13h6M9 17h6"></path></svg>
+                </span>
+                <span class="plus-text">
+                  <span class="plus-label">Documents</span>
+                  <span class="plus-ext" data-ext="document"></span>
+                </span>
               </button>
             </div>
             <p id="plus-empty" class="plus-empty" role="status" hidden></p>
             <div class="plus-foot">
-              <button type="button" id="plus-import" class="plus-import">Importer depuis l'ordinateur</button>
-              <button type="button" class="plus-item plus-dictate-row" id="plus-dictate">🎙 Dicter le message</button>
+              <button type="button" id="plus-import" class="plus-import">
+                <svg class="plus-btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"></path><path d="M7 9l5-5 5 5"></path><path d="M4 20h16"></path></svg>
+                Importer depuis l'ordinateur
+              </button>
+              <button type="button" class="plus-item plus-dictate-row" id="plus-dictate">
+                <svg class="plus-btn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"></path><path d="M12 18v3"></path></svg>
+                Dicter le message
+              </button>
             </div>
           </div>
         </div>

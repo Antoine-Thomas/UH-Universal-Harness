@@ -1441,6 +1441,30 @@ const ACCEPT = {
   document: ".pdf,.csv,.html,.htm,.zip,.txt,.md,.json,.yaml,.yml,.toml,.py,.js,.ts,.sh",
 };
 
+//: Les pastilles d'extensions se deduisent de ACCEPT : la carte ne peut plus annoncer
+//: une liste plus courte que ce que le selecteur accepte vraiment (.webp, .mov, .m4a...).
+//: Au-dela de quatre pastilles, le reste tient dans un jeton « +N » (infobulle + aria)
+//: pour que la rangee ne se casse pas en une pastille orpheline.
+const PILL_LIMIT = 4;
+
+function renderAcceptPills() {
+  for (const box of document.querySelectorAll(".plus-ext[data-ext]")) {
+    const exts = String(ACCEPT[box.dataset.ext] || "")
+      .split(",")
+      .map((ext) => ext.trim())
+      .filter(Boolean);
+    box.textContent = "";
+    for (const ext of exts.slice(0, PILL_LIMIT)) box.appendChild(el("code", null, ext));
+    const rest = exts.slice(PILL_LIMIT);
+    if (rest.length) {
+      const more = el("span", "plus-more", `+${rest.length}`);
+      more.title = rest.join(" ");
+      more.setAttribute("aria-label", `${rest.length} de plus : ${rest.join(" ")}`);
+      box.appendChild(more);
+    }
+  }
+}
+
 //: La porte qui a ouvert la modale : le focus y revient a la fermeture.
 let plusOpener = null;
 
@@ -1458,8 +1482,10 @@ function plusOpen(open) {
   document.body.classList.toggle("modal-open", next);
   if (button) button.setAttribute("aria-expanded", next ? "true" : "false");
   if (next) {
-    const first = menu.querySelector(".plus-item") || menu.querySelector("button");
-    if (first) first.focus();
+    // Le dialogue lui-meme recoit le focus (tabindex=-1) : la premiere carte ne
+    // s'allume pas d'un cadre de focus a l'ouverture, et le lecteur d'ecran annonce
+    // le titre. La tabulation suivante entre dans la fenetre (piege ci-dessous).
+    menu.focus({ preventScroll: true });
   } else if (plusOpener) {
     // Le focus revient a la porte qui l'a ouvert : sans cela il retombait sur <body>,
     // et la tabulation repartait du haut de la page.
@@ -1484,7 +1510,7 @@ function plusTrapTab(event) {
   const first = nodes[0];
   const last = nodes[nodes.length - 1];
   const active = document.activeElement;
-  if (event.shiftKey && (active === first || !menu.contains(active))) {
+  if (event.shiftKey && (active === first || active === menu || !menu.contains(active))) {
     event.preventDefault();
     last.focus();
   } else if (!event.shiftKey && (active === last || !menu.contains(active))) {
@@ -1659,6 +1685,7 @@ async function uploadFiles(files) {
 }
 
 function wireAttachments() {
+  renderAcceptPills();
   // One "+" opening a grouped menu: the picker's filter changes with the group, so
   // the same button reaches images, video, sound and documents without a row of
   // icons. Drag, drop and paste on the whole area are untouched.
