@@ -20,6 +20,8 @@ from uh.web.sse import parse_frames
 
 
 class Link:
+    base_url = ""
+
     def __init__(self, answer: str | None = None, error: ProviderError | None = None) -> None:
         self.answer = answer
         self.error = error
@@ -157,6 +159,48 @@ def test_a_local_provider_is_recognised_by_kind_or_by_loopback() -> None:
     assert is_local_provider("ollama") is True
     assert is_local_provider("qwen4", Entry()) is True
     assert is_local_provider("deepseek", Remote()) is False
+
+
+def test_a_custom_loopback_provider_failure_does_not_reach_the_cloud_without_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fournisseur personnalisé sur 127.0.0.1 : sa panne ne bascule pas en silence
+    vers DeepSeek ; l'erreur dit que la bascule cloud n'a pas été tentée."""
+    local = Link(error=ProviderError("moteur muet", kind="transport"))
+    local.base_url = "http://127.0.0.1:8000/v1"
+    cloud = Link(answer="jamais")
+    cloud.base_url = "https://api.deepseek.com"
+    app = make_app(tmp_path, monkeypatch, provider=local)
+    app.state.kind = "maison"
+    app.state.fallback_chain = [("maison", local), ("deepseek", cloud)]
+
+    frames, _messages = turn(app)
+
+    assert cloud.calls == 0, "aucune conversation ne sort de la machine sans accord"
+    said = json.dumps([data for _name, data in frames], ensure_ascii=False)
+    assert "n'a pas été tentée" in said
+    assert "UH_ALLOW_REMOTE_FALLBACK" in said
+
+
+def test_a_custom_loopback_provider_fallback_is_announced_when_consented(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Avec l'accord explicite, la bascule a lieu et la notice la nomme."""
+    monkeypatch.setenv("UH_ALLOW_REMOTE_FALLBACK", "1")
+    local = Link(error=ProviderError("moteur muet", kind="transport"))
+    local.base_url = "http://127.0.0.1:8000/v1"
+    cloud = Link(answer="réponse du cloud")
+    cloud.base_url = "https://api.deepseek.com"
+    app = make_app(tmp_path, monkeypatch, provider=local)
+    app.state.kind = "maison"
+    app.state.fallback_chain = [("maison", local), ("deepseek", cloud)]
+
+    frames, messages = turn(app)
+
+    assert cloud.calls == 1
+    assert messages[-1]["content"] == "réponse du cloud"
+    notices = [data for name, data in frames if name == "notice"]
+    assert any("Bascule" in str(item) and "maison" in str(item) for item in notices), frames
 
 
 def test_a_local_openai_provider_gets_a_first_token_budget_for_a_cold_model() -> None:

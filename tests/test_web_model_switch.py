@@ -554,6 +554,12 @@ def test_a_restart_on_a_custom_provider_answers_the_first_turn(monkeypatch, tmp_
 
     assert fresh.state.provider_error == ""
     assert (fresh.state.kind, fresh.state.model) == ("maison", "modele-1b")
+    from uh.providers import is_local_provider
+
+    kind, provider = fresh.state.fallback_chain[0]
+    assert is_local_provider(kind, provider) is True, (
+        "127.0.0.1 doit rester local : la garde de bascule refuse alors le cloud sans accord"
+    )
 
 
 def test_an_unknown_default_provider_still_fails_closed(monkeypatch, tmp_path) -> None:
