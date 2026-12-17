@@ -184,9 +184,19 @@ def test_the_badge_refreshes_when_providers_change(browser, server) -> None:
         page.wait_for_selector("#input", timeout=30000)
         assert "100 % local" in wait_badge(page)
 
+        # Le badge est rendu avant la fin de loadProviders() (presets, rendus) :
+        # sans attendre aria-busy=false, le clic rejoindrait la promesse en vol
+        # et aucun GET /api/providers ne serait émis.
+        page.wait_for_function(
+            "() => document.getElementById('providers-panel')?.getAttribute('aria-busy') === 'false'",
+            timeout=20000,
+        )
+
         providers_state["body"] = providers_body(REMOTE_ROWS)
         # Le même geste utilisateur qu'un rechargement de la liste Fournisseurs.
-        page.evaluate("document.getElementById('tab-keys').click()")
+        with page.expect_response(re.compile(r".*/api/providers$"), timeout=20000) as refreshed:
+            page.locator("#tab-keys").click()
+        assert refreshed.value.ok
         page.wait_for_function(
             "() => document.getElementById('privacy-badge').textContent"
             ".toLowerCase().includes('ce tour peut sortir de la machine')",

@@ -50,8 +50,11 @@ def test_a_real_turn_shows_the_card_without_asking_anything(browser, fake_provid
         """() => Array.from(document.querySelectorAll('#model-select option'))
              .find(o => o.value.startsWith('fake/')).value"""
     )
-    page.select_option("#model-select", value)
-    page.wait_for_timeout(2000)
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/model") and response.request.method == "POST"
+    ) as switch:
+        page.select_option("#model-select", value)
+    assert switch.value.ok, f"changement de modele refuse : HTTP {switch.value.status}"
 
     page.fill("#input", "montre-moi une page")
     page.press("#input", "Enter")

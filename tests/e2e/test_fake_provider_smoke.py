@@ -34,8 +34,15 @@ def test_the_page_loads_and_the_fake_provider_answers(browser, fake_provider) ->
              .find(o => o.value.startsWith('fake/')).value"""
     )
     print("option choisie :", value)
-    page.select_option("#model-select", value)
-    page.wait_for_timeout(2000)
+    # The switch is a POST: wait for its response instead of a fixed delay. The
+    # server records the session's model before answering, so the next turn is
+    # safe once the response is back. A 2 s sleep lost the race on a slow
+    # Windows runner (measured 16-17/12: chat answered 503 before /api/model).
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/model") and response.request.method == "POST"
+    ) as switch:
+        page.select_option("#model-select", value)
+    assert switch.value.ok, f"changement de modele refuse : HTTP {switch.value.status}"
     page.fill("#input", "bonjour")
     page.press("#input", "Enter")
 
