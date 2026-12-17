@@ -223,6 +223,55 @@ def test_an_empty_filter_says_so(browser, server) -> None:
         context.close()
 
 
+def test_a_filtered_card_is_really_invisible(browser, server) -> None:
+    """Un filtre ne pose pas seulement hidden : la carte doit être non rendue
+    (display none, boîte 0×0, hors du hit-test). Gaté par
+    [hidden] { display: none !important; } dans style.css (l. 2335), qui l'emporte
+    sur .composer .plus-menu .plus-item { display:flex } ; ce test mesure l'effet."""
+    context, page = open_app(browser, server)
+    try:
+        page.click("#attach")
+        page.click('.plus-filter[data-filter="image"]')
+        cards = page.eval_on_selector_all(
+            ".plus-item[data-kind]",
+            """els => els.map(el => {
+                const r = el.getBoundingClientRect();
+                const s = getComputedStyle(el);
+                return {
+                    kind: el.dataset.kind,
+                    hidden: el.hidden,
+                    display: s.display,
+                    w: Math.round(r.width),
+                    h: Math.round(r.height),
+                    offscreen: el.offsetParent === null,
+                    topElement: (() => {
+                        if (!r.width || !r.height) return null;
+                        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                        return hit ? (hit.closest('.plus-item') ? hit.closest('.plus-item').dataset.kind : 'other') : null;
+                    })(),
+                };
+            })""",
+        )
+        shown = [card for card in cards if not card["hidden"]]
+        hidden = [card for card in cards if card["hidden"]]
+        assert len(shown) == 1 and shown[0]["kind"] == "image", shown
+        assert shown[0]["display"] != "none" and shown[0]["w"] > 0 and shown[0]["h"] > 0, shown[0]
+        assert shown[0]["topElement"] == "image", (
+            f"la carte visible ne reçoit pas le clic : {shown[0]}"
+        )
+        assert hidden, "le filtre doit masquer les trois autres familles"
+        for card in hidden:
+            assert card["display"] == "none", (
+                f"{card['kind']} masquée mais rendue en {card['display']}"
+            )
+            assert card["w"] == 0 and card["h"] == 0, (
+                f"{card['kind']} masquée garde une boîte {card['w']}×{card['h']}"
+            )
+            assert card["offscreen"], f"{card['kind']} masquée mais toujours dans la mise en page"
+    finally:
+        context.close()
+
+
 def test_the_keyboard_stays_in_the_modal_and_comes_back_to_plus(browser, server) -> None:
     """Piège de tabulation, puis retour du focus sur `+` : sans cela la tabulation
     repartait du haut de la page après chaque fermeture."""
@@ -245,5 +294,94 @@ def test_the_keyboard_stays_in_the_modal_and_comes_back_to_plus(browser, server)
         page.keyboard.press("Escape")
         assert display(page, MENU) == "none"
         assert page.evaluate("document.activeElement.id") == "attach", "le focus revient sur +"
+    finally:
+        context.close()
+
+
+def test_every_accepted_extension_is_listed_on_its_card(browser, server) -> None:
+    """La carte annonce ce que le sélecteur accepte vraiment : la liste était tenue à
+    la main dans le HTML et omettait .webp, .mov, .m4a, .py... Maintenant elle se
+    déduit de ACCEPT (app.js), donc elle ne peut plus mentir."""
+    import re
+
+    source = (Path(__file__).resolve().parents[2] / "uh" / "web" / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+    block = re.search(r"const ACCEPT = \{(.*?)\n\};", source, re.S)
+    assert block, "const ACCEPT introuvable dans app.js"
+    accepted = {
+        name: [ext.strip() for ext in value.split(",") if ext.strip()]
+        for name, value in re.findall(r"(\w+):\s\"([^\"]*)\"", block.group(1))
+    }
+    context, page = open_app(browser, server)
+    try:
+        page.click("#attach")
+        cards = page.eval_on_selector_all(
+            ".plus-item[data-accept]",
+            """els => els.map(card => ({
+                group: card.dataset.accept,
+                shown: [...card.querySelectorAll(".plus-ext code")].map(c => c.textContent.trim()),
+                more: card.querySelector(".plus-ext .plus-more")
+                    ? card.querySelector(".plus-ext .plus-more").title.split(/\\s+/).filter(Boolean)
+                    : [],
+                rows: new Set([...card.querySelectorAll(".plus-ext > *")]
+                    .map(c => Math.round(c.getBoundingClientRect().top))).size,
+            }))""",
+        )
+        assert len(cards) == 4, f"il faut les quatre familles : {[c['group'] for c in cards]}"
+        for card in cards:
+            expected = accepted.get(card["group"]) or []
+            assert expected, f"groupe sans extension déclarée : {card['group']}"
+            assert card["shown"] + card["more"] == expected, (
+                f"{card['group']} : affiché {card['shown']} + {card['more']} != accepté {expected}"
+            )
+            assert card["rows"] == 1, (
+                f"{card['group']} : les pastilles débordent sur {card['rows']} lignes"
+            )
+    finally:
+        context.close()
+
+
+def test_opening_focuses_the_dialog_not_a_card(browser, server) -> None:
+    """Le focus d'ouverture va au dialogue (tabindex=-1), pas à la première carte :
+    l'ancien focus automatique allumait un grand cadre sur « Images » avant toute touche."""
+    context, page = open_app(browser, server)
+    try:
+        page.click("#attach")
+        assert page.evaluate("document.activeElement.id") == "plus-menu"
+        ring = page.eval_on_selector(
+            MENU,
+            "el => ({style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth})",
+        )
+        assert ring["style"] == "none" or ring["width"] == "0px", f"cadre sur la fenêtre : {ring}"
+    finally:
+        context.close()
+
+
+def test_the_focus_ring_inside_the_modal_is_soft_in_both_themes(browser, server) -> None:
+    """Anneau de 2 px en --link, pas le doré du thème sombre : même teinte douce dans
+    les deux thèmes, et toujours visible au clavier (contraste ≥ 3:1 sur le panneau)."""
+    context, page = open_app(browser, server)
+    try:
+        page.click("#attach")
+        page.keyboard.press("Tab")
+        expected = {"dark": "rgb(79, 209, 197)", "light": "rgb(11, 124, 116)"}
+        for theme, color in expected.items():
+            page.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
+            ring = page.evaluate(
+                """() => {
+                    const active = document.activeElement;
+                    const style = getComputedStyle(active);
+                    return {
+                        inside: active.closest('#plus-menu') !== null,
+                        width: style.outlineWidth,
+                        style: style.outlineStyle,
+                        color: style.outlineColor,
+                    };
+                }"""
+            )
+            assert ring["inside"], "la tabulation est sortie de la modale"
+            assert ring["style"] == "solid" and ring["width"] == "2px", ring
+            assert ring["color"] == color, f"anneau inattendu en thème {theme} : {ring}"
     finally:
         context.close()

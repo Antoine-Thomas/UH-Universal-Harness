@@ -1683,116 +1683,221 @@ select:focus-visible {
    display:flex, donc `hidden` ne masquait aucune carte et les filtres ne filtraient rien. */
 .plus-item[hidden] { display: none; }
 body.modal-open { overflow: hidden; }
+/* La fenetre vit DANS le formulaire `.composer` : sa regle `.composer button` (fond
+   d'accent plein, padding 0 18px) la contaminait, d'ou des filtres, une croix et des
+   cartes en turquoise sature. Chaque bouton de la fenetre pose donc ses propres
+   couleurs avec une specificite qui l'emporte (`.composer .plus-menu ...`). */
 .plus-menu {
   position: fixed;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 61;
-  width: min(760px, calc(92vw));
-  max-height: calc(100vh - 120px);
+  width: min(720px, 92vw);
+  max-height: calc(100vh - 96px);
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px 16px;
-  border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  gap: 16px;
+  padding: 22px 24px 20px;
+  border-radius: 16px;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.03);
   /* Opaque : sans fond, le fil du chat traversait la fenetre (mesure sur capture). */
   background: var(--panel, #12161d);
-  border: 1px solid var(--line, #2a2f39);
+  border: 1px solid var(--border, #2a2f39);
+  color: var(--text);
 }
-.plus-head { display: flex; align-items: center; gap: 10px; }
-.plus-head strong { font-size: 15px; }
-.plus-close {
+.plus-head { display: flex; align-items: flex-start; gap: 12px; }
+.plus-titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.plus-head strong { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.plus-sub { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.composer .plus-menu .plus-close {
   margin-left: auto;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--line, #2a2f39);
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--border);
   background: transparent;
-  color: inherit;
+  color: var(--muted);
   font-size: 18px;
+  font-weight: 400;
   line-height: 1;
   cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
-.plus-close:hover { background: rgba(255, 255, 255, 0.06); }
-.plus-filters { display: flex; gap: 6px; flex-wrap: wrap; }
-.plus-filter {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line, #2a2f39);
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.plus-filter.active { border-color: var(--accent, #4c9aff); color: #9dc1ff; }
-.plus-items { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.plus-item {
-  display: flex;
-  flex-direction: column;
+.composer .plus-menu .plus-close:hover { background: var(--accent-soft); color: var(--text); }
+/* Filtres : un controle segmente. L'onglet actif est PLEIN, les autres s'effacent :
+   l'ancien rendu les peignait tous en turquoise et ne distinguait l'actif que par la
+   couleur du texte. */
+.plus-filters {
+  display: inline-flex;
+  align-self: flex-start;
+  flex-wrap: wrap;
   gap: 2px;
-  align-items: flex-start;
-  text-align: left;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line, #2a2f39);
-  background: rgba(255, 255, 255, 0.02);
-  color: inherit;
-  cursor: pointer;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
 }
-.plus-menu .plus-item {
-  /* Specificite volontaire : le style global des boutons pose un fond d'accent et
-     sortait ces cartes en teal sature (defaut visible sur la capture du 19/11). */
-  background: rgba(255, 255, 255, 0.03);
-  color: inherit;
-}
-/* Reste de l'ancien popover : ce bloc, ecrit apres les cartes de la modale, posait
-   `border:0` et `white-space:nowrap` sur `.plus-item` et retirait donc leur cadre
-   aux quatre familles. Il ne s'applique plus qu'a la ligne « Dicter », seule carte
-   de la modale qui doit rester une ligne. */
-.plus-dictate-row {
-  text-align: left;
-  padding: 7px 10px;
+.composer .plus-menu .plus-filter {
+  min-width: 0;
+  min-height: 0;
+  padding: 5px 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.composer .plus-menu .plus-filter:hover { color: var(--text); }
+.composer .plus-menu .plus-filter.active { background: var(--accent); color: var(--on-accent, #fff); }
+.plus-items { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.composer .plus-menu .plus-item {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px;
+  text-align: left;
+  border-radius: 12px;
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
-  font: inherit;
-  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.composer .plus-menu .plus-item:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+}
+.plus-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--link);
+}
+.plus-icon svg { width: 22px; height: 22px; }
+.plus-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.plus-label { font-weight: 650; font-size: 15px; }
+.plus-ext { display: flex; flex-wrap: wrap; gap: 4px; }
+.plus-ext code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--tool);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
   white-space: nowrap;
 }
-.plus-dictate-row:hover, .plus-dictate-row:focus-visible { background: var(--accent-soft); }
+.plus-ext .plus-more {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px dashed var(--border);
+  color: var(--link);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: help;
+}
+.plus-note { font-size: 12px; color: var(--muted); line-height: 1.35; }
 /* Un filtre vide s'annonce : sans ce texte, une grille vide se lit comme une panne. */
 .plus-empty {
-  margin: 2px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px dashed var(--line, #2a2f39);
-  color: var(--muted, #8a8f98);
-  font-size: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 13px;
 }
 .plus-empty[hidden] { display: none; }
-/* Le clavier doit voir ou il est : les cartes n'ont pas de style de focus propre. */
-.plus-menu :focus-visible { outline: 2px solid var(--accent, #4c9aff); outline-offset: 2px; }
-.plus-item:hover { border-color: var(--accent, #4c9aff); }
-.plus-icon { font-size: 16px; }
-.plus-label { font-weight: 600; font-size: 13px; }
-.plus-ext { font-size: 11px; color: var(--muted, #8a8f98); }
-.plus-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.plus-import {
-  padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--accent, #4c9aff);
-  background: rgba(76, 154, 255, 0.14);
-  color: inherit;
-  font-weight: 600;
-  cursor: pointer;
+/* Le dialogue recoit le focus a l'ouverture (tabindex=-1) : aucun cadre autour de la
+   fenetre elle-meme. Les controles gardent un anneau de 2 px, en --link : le dore du
+   theme sombre (html[data-theme="dark"] [role="tab"]:focus-visible, specificite 0,3,0)
+   jurait avec le vert de la fenetre. button porte la notre a 0,3,1 et l'emporte. */
+.composer .plus-menu:focus { outline: none; }
+.composer .plus-menu button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.plus-foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
-.plus-dictate-row { flex-direction: row; align-items: center; gap: 6px; }
-@media (max-width: 640px) { .plus-items { grid-template-columns: 1fr; } }
+.plus-btn-icon { width: 18px; height: 18px; flex: none; }
+.composer .plus-menu .plus-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 20px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+.composer .plus-menu .plus-import:hover { filter: brightness(1.08); }
+/* « Dicter » n'est pas une famille de fichiers : un bouton secondaire, pas une carte. */
+.composer .plus-menu .plus-item.plus-dictate-row {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  transform: none;
+  box-shadow: none;
+}
+.composer .plus-menu .plus-item.plus-dictate-row:hover,
+.composer .plus-menu .plus-item.plus-dictate-row:focus-visible {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+@media (max-width: 640px) {
+  .plus-menu { padding: 18px 16px 16px; max-height: calc(100vh - 32px); }
+  .plus-items { grid-template-columns: 1fr; }
+  .plus-foot { flex-direction: column; align-items: stretch; }
+  /* Toucher : 40 px minimum pour les filtres et la croix (la regle `.composer button`
+     imposait 44 px avant que la fenetre ne la neutralise). */
+  .composer .plus-menu .plus-filter { min-height: 38px; }
+  .composer .plus-menu .plus-close { width: 40px; height: 40px; }
+  .composer .plus-menu .plus-import,
+  .composer .plus-menu .plus-item.plus-dictate-row { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .plus-menu .plus-item,
+  .composer .plus-menu .plus-filter,
+  .composer .plus-menu .plus-close,
+  .composer .plus-menu .plus-import { transition: none; }
+  .composer .plus-menu .plus-item:hover { transform: none; }
+}
 
 /* P3-16c lot 1 — explorateur de fichiers. Lecture seule : une liste dense, un aperçu
    borné, et le refus du serveur affiché tel quel dans #files-hint. */
