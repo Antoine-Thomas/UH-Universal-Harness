@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.11.2 — 2026-12-18
+
+### Added
+- **Fenêtre « Joindre des fichiers » refondue** (#158) : en-tête avec titre et sous-titre, croix discrète, filtres segmentés (onglet actif plein), cartes en lignes avec icônes SVG et pastilles d'extensions déduites de `ACCEPT` (plafond 4 pastilles + jeton « +N »), bouton « Importer » principal et « Dicter » secondaire, anneau de focus doux dans les deux thèmes, mise en page une colonne sur mobile, animations coupées si `prefers-reduced-motion`. Le dialogue reçoit le focus à l'ouverture au lieu de la première carte. Aucun comportement d'envoi ni ID/classes modifié ; 4 tests e2e neufs.
+
+### Fixed
+- **Fournisseur personnalisé par défaut servi dès le démarrage** (#159) : `uh providers add` + `default_provider = <nom>` n'entrait dans la chaîne qu'après changement de modèle ; au redémarrage, le premier message répondait 503 « no usable provider ». `_build_chain` construit désormais le fournisseur personnalisé via `_make_provider` ; un nom inconnu ou un `keys.toml` illisible reste en échec fermé. Confidentialité verrouillée par tests : un fournisseur personnalisé sur boucle locale est reconnu local et `_ChainProvider` refuse la bascule vers le cloud sans `UH_ALLOW_REMOTE_FALLBACK` ; avec accord explicite, la notice « Bascule » est émise.
+
+### Changed
+- **Tests e2e et stabilité CI** : les deux tests du faux fournisseur attendent la réponse de `POST /api/model` par `expect_response` au lieu d'un `sleep(2000)` (#160) ; `test_the_badge_refreshes_when_providers_change` attend `aria-busy=false` et encadre le clic d'un `expect_response` (#160) ; `test_card_reading_never_blocks_the_event_loop` utilise un `threading.Event` au lieu d'un seuil temporel de 0,15 s (#161).
+- **Documentation** : le README annonce la version courante et la section « Upgrading or reinstalling (Windows) » (`uh doctor`, `uh upgrade --dry-run`, `uh upgrade`, renvoi désinstallation) remplace le bloc manuel de la PR #157 fermée (#162).
+
 ## 1.11.1 — 2026-12-15
 
 ### Fixed
