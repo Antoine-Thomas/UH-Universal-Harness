@@ -1333,6 +1333,8 @@ def _build_chat_session(
             print(f"uh chat: {exc}", file=sys.stderr)
             return None, EXIT_FAILURE
 
+    from .router import policy as router_policy
+
     session = console.ChatSession(
         provider_factory=_make_provider,
         provider_kind=chain[0][0],
@@ -1345,6 +1347,7 @@ def _build_chat_session(
         store=store,
         max_iterations=max_iterations,
         announce=announce,
+        remote_locked=router_policy.remote_locked(),
     )
 
     requested_session = getattr(args, "session", None)

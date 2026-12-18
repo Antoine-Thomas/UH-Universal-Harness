@@ -58,6 +58,35 @@ def allow_remote(
     return bool(cfg.get(ALLOW_REMOTE_KEY))
 
 
+def remote_locked(env: Optional[Mapping[str, str]] = None) -> bool:
+    """True when the global kill switch is on (``--local-only`` / ``UH_ALLOW_REMOTE=0``).
+
+    ``allow_remote`` in the config is the router's own switch, defaulting to no;
+    an explicit environment "no" is a different decision: the operator killed
+    remote access, so no other consent — the chat fallback included — may
+    reopen it.
+
+    Only an explicit "no" locks: an absent, empty or whitespace-only value is
+    not a decision.
+    """
+    source = env if env is not None else os.environ
+    raw = source.get("UH_ALLOW_REMOTE")
+    if raw is None:
+        return False
+    value = raw.strip().lower()
+    return bool(value) and value in _FALSE_VALUES
+
+
+def fallback_allowed(cfg: Any, *, env: Optional[Mapping[str, str]] = None) -> bool:
+    """May a stalled local turn fall back to a cloud provider?
+
+    The fallback has its own switch (``allow_remote_fallback``) because it can be
+    granted without enabling the router's remote providers; the global kill
+    switch still wins over it.
+    """
+    return bool(cfg.get("allow_remote_fallback")) and not remote_locked(env)
+
+
 def has_consent(cfg: Any) -> bool:
     return bool(str(cfg.get(CONSENT_KEY) or "").strip())
 

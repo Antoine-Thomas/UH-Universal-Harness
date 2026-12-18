@@ -9,7 +9,14 @@ from __future__ import annotations
 
 from .catalog import CatalogError, ModelSpec, ProviderSpec, catalog_path, load_catalog
 from .client import RouterError, chat_completion, discover_models, pick_model
-from .policy import RemoteRefused, allow_remote, ensure_consent, has_consent
+from .policy import (
+    RemoteRefused,
+    allow_remote,
+    ensure_consent,
+    fallback_allowed,
+    has_consent,
+    remote_locked,
+)
 from .pool import KeyState, Pool, ProviderState
 from .provider import RouterProvider
 
@@ -28,7 +35,9 @@ __all__ = [
     "chat_completion",
     "discover_models",
     "ensure_consent",
+    "fallback_allowed",
     "has_consent",
     "load_catalog",
     "pick_model",
+    "remote_locked",
 ]

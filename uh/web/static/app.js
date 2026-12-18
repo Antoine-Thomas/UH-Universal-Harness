@@ -442,6 +442,21 @@ function versionWarning(pageVersion, bundleBuild, servedVersion, editable) {
 
 function humanizeError(raw, origin = "ui") {
   const message = String(raw || "").trim();
+  // Interrupteur global (--local-only / UH_ALLOW_REMOTE=0) : aucune acceptation
+  // depuis la bulle ne peut lever ce verrou, donc pas de bouton de consentement
+  // qui promettrait un déblocage impossible.
+  if (
+    /la bascule vers ([A-Za-z0-9_.:-]+) est un fournisseur cloud et n'a pas été tentée\. Interrupteur global actif/.test(
+      message,
+    )
+  ) {
+    return {
+      text:
+        "Le moteur local n'a pas répondu et la bascule vers le cloud est bloquée : " +
+        "l'interrupteur global local-only est actif, rien ne quitte cette machine.",
+      actions: ["reload"],
+    };
+  }
   // Les deux refus de consentement du serveur, mot pour mot : console.py
   // (_ChainProvider) et router/policy.py (ensure_consent). Une expression par
   // message, jamais un mot-clé isolé qui attraperait une panne voisine.
@@ -508,6 +523,11 @@ function errorButton(label, title, onClick) {
   return button;
 }
 
+// Phrase de secours quand la réponse du serveur ne porte pas settings.warning :
+// l'accord ne s'affiche jamais sans dire ce qui quitte la machine.
+const CONSENT_FALLBACK_LINE =
+  "Votre message et les extraits joints quitteront cette machine pour un service tiers.";
+
 // Le consentement cloud ne part JAMAIS sur le premier clic. Le clic ouvre une
 // confirmation qui reprend l'avertissement du serveur (settings.warning, celui du
 // panneau Fournisseurs), nomme le fournisseur visé et dit que l'accord est écrit
@@ -530,7 +550,10 @@ async function askCloudConsent(box, consent, button, retryText = "") {
   button.hidden = true;
 
   const panel = el("div", "error-consent");
-  if (settings.warning) panel.appendChild(el("p", "settings-warning", settings.warning));
+  const warning = String(settings.warning || "").trim();
+  // La réponse du serveur porte settings.warning ; s'il manque, une phrase fixe
+  // de secours dit quand même ce qui quitte la machine avant l'acceptation.
+  panel.appendChild(el("p", "settings-warning", warning || CONSENT_FALLBACK_LINE));
   const target =
     scope === "remote"
       ? "les fournisseurs distants du routeur"

@@ -36,6 +36,14 @@ LOCAL_ONLY_MESSAGE = (
     "router: remote providers are disabled (local-only). "
     "Enable them with: uh config set allow_remote true"
 )
+LOCKED_MESSAGE = (
+    "ollama n'a pas répondu (transport) ; la bascule vers deepseek est un "
+    "fournisseur cloud et n'a pas été tentée. Interrupteur global actif : "
+    "--local-only / UH_ALLOW_REMOTE=0."
+)
+FALLBACK_LINE = (
+    "Votre message et les extraits joints quitteront cette machine pour un service tiers."
+)
 WARNING = (
     "This prompt will leave your machine and be sent to a third-party service.\n"
     "  Free tiers routinely keep requests and may use them for training."
@@ -166,8 +174,16 @@ async function scenario(scope, provider, accept) {
 
 (async () => {
   const humanized = __RAW_MESSAGES__.map((raw) => humanizeError(raw, "provider"));
+  const noWarnBox = makeNode("div");
+  const noWarnAction = errorButton("action", "", () => {});
+  serverSettings.warning = "";
+  calls.puts.length = 0;
+  await askCloudConsent(noWarnBox, { scope: "fallback", provider: "deepseek" }, noWarnAction, "bonjour");
+  const noWarn = { puts: calls.puts.length, text: collectText(noWarnBox) };
+  serverSettings.warning = __WARNING__;
   const results = {
     humanized,
+    noWarn,
     fallback: await scenario("fallback", "deepseek", true),
     remote: await scenario("remote", "", true),
     cancel: await scenario("fallback", "deepseek", false),
@@ -223,10 +239,11 @@ def test_humanize_error_matches_the_two_exact_server_messages_only() -> None:
 @KEEP
 def test_the_confirmation_shows_the_server_warning_before_any_put(tmp_path: Path) -> None:
     results = _run_node(
-        tmp_path, [FALLBACK_MESSAGE, LOCAL_ONLY_MESSAGE, "remote fallback exploded"]
+        tmp_path,
+        [FALLBACK_MESSAGE, LOCAL_ONLY_MESSAGE, "remote fallback exploded", LOCKED_MESSAGE],
     )
 
-    blocked, local_only, broad = results["humanized"]
+    blocked, local_only, broad, locked = results["humanized"]
     assert blocked["actions"] == ["allow_fallback", "reload"]
     assert blocked["consent"] == {"scope": "fallback", "provider": "deepseek"}
     assert blocked["text"] == (
@@ -242,6 +259,18 @@ def test_the_confirmation_shows_the_server_warning_before_any_put(tmp_path: Path
     )
     assert "uh config set" not in local_only["text"]
     assert broad["actions"] == [], "un mot-clé isolé n'ouvre pas un écran de consentement"
+
+    assert locked["actions"] == ["reload"], "aucun bouton ne promet de lever le verrou global"
+    assert "consent" not in locked
+    assert "interrupteur global local-only est actif" in locked["text"]
+    assert "UH_ALLOW_REMOTE" not in locked["text"]
+    assert "deepseek" not in locked["text"]
+
+    no_warning = results["noWarn"]
+    assert no_warning["puts"] == 0
+    assert FALLBACK_LINE in no_warning["text"], (
+        "sans settings.warning, une phrase fixe dit ce qui quitte la machine"
+    )
 
     fallback = results["fallback"]
     before = fallback["beforeAccept"]
@@ -299,4 +328,5 @@ def test_the_click_path_never_sends_consent_without_the_accept_button() -> None:
     assert "\"J'accepte et j'enregistre\"" in helper
     assert '"Renvoyer le message"' in helper
     assert "settings.warning" in helper
+    assert "CONSENT_FALLBACK_LINE" in helper, "pas de confirmation muette sans avertissement"
     assert "consent.checked" not in helper, "aucune case cochée par défaut"

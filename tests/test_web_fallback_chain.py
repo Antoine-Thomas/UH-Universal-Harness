@@ -269,6 +269,68 @@ def test_accepting_the_fallback_from_the_web_succeeds_while_allow_remote_stays_f
     assert any("Bascule" in str(item) for item in notices), second_frames
 
 
+def test_the_local_only_kill_switch_holds_even_when_the_fallback_is_consented(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UH_ALLOW_REMOTE=0 (--local-only) est un verrou global.
+
+    Même avec ``allow_remote_fallback=true`` déjà écrit dans la configuration, la
+    chaîne ne bascule pas vers le cloud ; et le PUT qui voudrait enregistrer
+    l'accord est refusé, pour ne pas promettre un déblocage que le verrou interdit.
+    """
+    monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("UH_ALLOW_REMOTE", "0")
+    from uh import config as uh_config
+
+    uh_config.write_layer("user", "allow_remote", True)
+    uh_config.write_layer("user", "allow_remote_fallback", True)
+    uh_config.write_layer("user", "remote_consent", "2026-12-18T00:00:00+00:00")
+
+    local = Link(error=ProviderError("moteur muet", kind="transport"))
+    cloud = Link(answer="jamais")
+    app = make_app(tmp_path, monkeypatch, provider=local)
+    app.state.kind = "ollama"
+    app.state.fallback_chain = [("ollama", local), ("deepseek", cloud)]
+    assert app.state.cfg.get("allow_remote_fallback") is True
+
+    async def scenario():
+        async with client(app) as http:
+            session_id = (await http.post("/api/sessions", json={}, headers=AUTH)).json()[
+                "session"
+            ]["id"]
+            put = await http.put(
+                "/api/router/settings",
+                json={"allow_remote": True, "allow_remote_fallback": True, "consent": True},
+                headers=AUTH,
+            )
+            response = await http.post(
+                f"/api/sessions/{session_id}/chat",
+                json={"message": "salut"},
+                headers=AUTH,
+            )
+            return put, response
+
+    put, response = run(scenario())
+
+    assert put.status_code == 400, put.text
+    assert "local-only" in put.json()["detail"]
+    frames = parse_frames(response.text)
+    errors = [data for name, data in frames if name == "error"]
+    said = json.dumps(errors, ensure_ascii=False)
+    assert "n'a pas été tentée" in said
+    assert "Interrupteur global actif" in said
+    assert "UH_ALLOW_REMOTE_FALLBACK=1" not in said, (
+        "sous --local-only, le message ne renvoie pas vers un réglage qui ne lève pas le verrou"
+    )
+    assert cloud.calls == 0, "le verrou global gagne sur le consentement enregistré"
+
+    monkeypatch.delenv("UH_ALLOW_REMOTE")
+    _frames, messages = turn(app)
+    assert cloud.calls == 1, "sans le verrou, le consentement déjà écrit s'applique"
+    assert messages[-1]["content"] == "jamais"
+
+
 def test_a_local_openai_provider_gets_a_first_token_budget_for_a_cold_model() -> None:
     local = OpenAICompatProvider(model="qwen4", base_url="http://127.0.0.1:8000/v1")
     remote = OpenAICompatProvider(model="m", base_url="https://api.openai.com/v1")

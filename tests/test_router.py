@@ -384,6 +384,21 @@ def test_policy_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert policy.allow_remote(cfg) is False
     assert policy.allow_remote(cfg, env={"UH_ALLOW_REMOTE": "1"}) is True
     assert policy.allow_remote(cfg, env={"UH_ALLOW_REMOTE": "1"}, local_only=True) is False
+    # Interrupteur global : UH_ALLOW_REMOTE=0 (--local-only) verrouille tout,
+    # y compris le repli de chat dont le consentement est pourtant enregistré.
+    assert policy.remote_locked(env={"UH_ALLOW_REMOTE": "0"}) is True
+    assert policy.remote_locked(env={"UH_ALLOW_REMOTE": "no"}) is True
+    assert policy.remote_locked(env={"UH_ALLOW_REMOTE": "1"}) is False
+    assert policy.remote_locked(env={}) is False
+    assert policy.remote_locked(env={"UH_ALLOW_REMOTE": ""}) is False, (
+        "une valeur vide n'est pas une décision"
+    )
+    assert policy.remote_locked(env={"UH_ALLOW_REMOTE": "  "}) is False
+    consented = Cfg(allow_remote=False, allow_remote_fallback=True)
+    assert policy.fallback_allowed(consented, env={}) is True
+    assert policy.fallback_allowed(Cfg(allow_remote_fallback=False), env={}) is False
+    assert policy.fallback_allowed(consented, env={"UH_ALLOW_REMOTE": "0"}) is False
+    assert policy.fallback_allowed(consented, env={"UH_ALLOW_REMOTE": ""}) is True
 
 
 # --------------------------------------------------------------------------- #

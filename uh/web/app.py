@@ -54,6 +54,7 @@ from .. import skill_prefs as uh_skill_prefs
 from .. import wait_notice as uh_wait_notice
 from ..console import ChatSession, Console
 from ..providers import Provider, ProviderError
+from ..router import policy as router_policy
 from ..sandbox import default_workspace
 from ..store import Store, display_id
 from ..toolsets import build_toolsets
@@ -2720,7 +2721,10 @@ def create_app(
                     # Une conversation qui a commencé sur un modèle local reste
                     # locale : la bascule vers un fournisseur cloud est un accord
                     # explicite (UH_ALLOW_REMOTE_FALLBACK), jamais un effet de bord.
-                    allow_remote_fallback=bool(app.state.cfg.get("allow_remote_fallback")),
+                    # L'interrupteur global (--local-only / UH_ALLOW_REMOTE=0)
+                    # prime sur cet accord : il est relu ici, à chaque tour.
+                    allow_remote_fallback=router_policy.fallback_allowed(app.state.cfg),
+                    remote_locked=router_policy.remote_locked(),
                 )
                 session_obj.events = emit
                 app.state.active[session["id"]] = session_obj
