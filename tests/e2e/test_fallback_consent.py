@@ -27,6 +27,11 @@ LOCAL_ONLY = (
     "router: remote providers are disabled (local-only). "
     "Enable them with: uh config set allow_remote true"
 )
+LOCKED = (
+    "ollama n'a pas répondu (transport) ; la bascule vers deepseek est un "
+    "fournisseur cloud et n'a pas été tentée. Interrupteur global actif : "
+    "--local-only / UH_ALLOW_REMOTE=0."
+)
 WARNING = (
     "This prompt will leave your machine and be sent to a third-party service.\n"
     "  Free tiers routinely keep requests and may use them for training."
@@ -210,6 +215,28 @@ def test_the_remote_refusal_bubble_reads_before_it_writes(browser, make_server) 
         boxes = page.locator("#router-settings input[type=checkbox]")
         assert boxes.nth(0).is_checked()
         assert not boxes.nth(1).is_checked()
+    finally:
+        context.close()
+
+
+def test_the_local_only_kill_switch_offers_no_consent_button(browser, make_server) -> None:
+    """Verrou global (--local-only / UH_ALLOW_REMOTE=0) : Recharger seul."""
+    server = make_server("home-local-only-locked")
+    context, page = open_app(browser, server)
+    wire = Wire(LOCKED)
+    try:
+        bubble = wire.open_blocked_turn(page)
+
+        sentence = bubble.locator(".content").inner_text()
+        assert "interrupteur global local-only est actif" in sentence
+        assert "UH_ALLOW_REMOTE_FALLBACK" not in sentence
+
+        row = bubble.locator(".error-actions")
+        labels = [text.strip() for text in row.locator("button").all_inner_texts()]
+        assert labels == ["Recharger"], "aucun bouton ne promet de lever le verrou global"
+        assert bubble.locator(".error-consent").count() == 0
+        assert wire.puts == []
+        assert len(wire.chats) == 1
     finally:
         context.close()
 

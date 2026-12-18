@@ -552,6 +552,7 @@ class ChatSession:
         role: Optional[dict] = None,
         mode: str = "",
         allow_remote_fallback: bool = True,
+        remote_locked: bool = False,
     ) -> None:
         self.provider_factory = provider_factory
         self.provider_kind = provider_kind
@@ -559,7 +560,9 @@ class ChatSession:
         self.provider: Provider = (
             chain[0][1]
             if len(chain) == 1
-            else _ChainProvider(chain, allow_remote=allow_remote_fallback)
+            else _ChainProvider(
+                chain, allow_remote=allow_remote_fallback, remote_locked=remote_locked
+            )
         )
         if isinstance(self.provider, _ChainProvider):
             # The fallback sentence belongs in the transcript: the browser has no
@@ -1612,14 +1615,24 @@ class _ChainProvider(Provider):
 
     name = "chain"
 
-    def __init__(self, chain: list[tuple[str, Provider]], *, allow_remote: bool = True) -> None:
+    def __init__(
+        self,
+        chain: list[tuple[str, Provider]],
+        *,
+        allow_remote: bool = True,
+        remote_locked: bool = False,
+    ) -> None:
         super().__init__()
         self.chain = chain
         #: Traverser la frontière local -> cloud est une décision de
         #: confidentialité, pas une reprise technique : sans accord, la chaîne
         #: s'arrête net et l'erreur dit pourquoi, au lieu d'envoyer le tour
         #: ailleurs sans le dire.
-        self.allow_remote = allow_remote
+        #: L'interrupteur global (--local-only / UH_ALLOW_REMOTE=0) prime sur
+        #: l'accord de repli : un consentement enregistré ne rouvre pas ce que
+        #: l'opérateur a coupé.
+        self.remote_locked = remote_locked
+        self.allow_remote = allow_remote and not remote_locked
         #: Set by the session. A fallback that only reaches stderr is invisible in
         #: the browser: the turn silently answers from another model, and the user
         #: has no way to know why the answer changed voice.
@@ -1699,10 +1712,15 @@ class _ChainProvider(Provider):
                     ):
                         # La bascule demanderait de faire sortir la conversation :
                         # on s'arrête ici, et la phrase nomme le réglage.
+                        advice = (
+                            " Interrupteur global actif : --local-only / UH_ALLOW_REMOTE=0."
+                            if self.remote_locked
+                            else " Pour l'autoriser : UH_ALLOW_REMOTE_FALLBACK=1"
+                        )
                         raise ProviderError(
                             f"{kind} n'a pas répondu ({exc.reason}) ; la bascule vers "
                             f"{following_kind} est un fournisseur cloud et n'a pas été "
-                            "tentée. Pour l'autoriser : UH_ALLOW_REMOTE_FALLBACK=1",
+                            f"tentée.{advice}",
                             kind=exc.kind,
                         ) from exc
                     self._trace(

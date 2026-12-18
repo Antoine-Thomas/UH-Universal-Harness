@@ -601,6 +601,15 @@ def update_settings(
     allow_remote_fallback: Optional[bool] = None,
 ) -> dict[str, Any]:
     current = uh_config.load()
+    from .router.policy import remote_locked
+
+    if (allow_remote or allow_remote_fallback) and remote_locked():
+        # Interrupteur global (--local-only / UH_ALLOW_REMOTE=0) : enregistrer un
+        # accord qui ne s'appliquera jamais ferait croire à un déblocage.
+        raise AdminError(
+            "mode local-only actif (--local-only / UH_ALLOW_REMOTE=0) : "
+            "aucune autorisation distante ne peut être enregistrée"
+        )
     if allow_remote and not has_consent(current) and not consent:
         raise AdminError("enabling remote providers requires consent: true in the same request")
     if allow_remote_fallback and not has_consent(current) and not consent:
