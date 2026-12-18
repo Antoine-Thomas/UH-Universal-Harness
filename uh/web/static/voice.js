@@ -85,9 +85,28 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     mode: "bubble",
     subtitle: true,
     tts: readFlag("uh.voicecockpit.tts", true),
+    //: Consentement explicite avant le premier usage de SpeechRecognition : dans
+    //: Chrome et Edge, cette API envoie l'audio du micro aux serveurs de Google ou
+    //: de Microsoft. Rien ne part sans cet accord, et UH ne peut pas l'empecher.
+    consent: readFlag("uh.voicecockpit.stt-consent", false),
     wantListen: false,
     muted: false,
   };
+
+  //: Interrupteur global --local-only / UH_ALLOW_REMOTE=0, lu par /api/status.
+  //: Actif, la reconnaissance du navigateur est coupee : elle ferait sortir la voix
+  //: de la machine alors que l'operateur a verrouille le local.
+  let localLock = false;
+  const LOCAL_LOCK_TEXT =
+    "Mode local strict (local-only) : la reconnaissance vocale du navigateur est coupée, " +
+    "car Chrome et Edge envoient l'audio du micro aux serveurs de Google ou de Microsoft. " +
+    "La dictée du composer ou le chat texte restent utilisables.";
+
+  //: Verrou d'envoi automatique : une phrase finale n'ouvre qu'un seul tour, et une
+  //: phrase repetee par le moteur dans la meme fenetre n'est pas renvoyee.
+  let autoPending = false;
+  let lastPhrase = "";
+  let lastPhraseAt = 0;
 
   const energy = {
     mic: 0,
@@ -153,11 +172,14 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     if (talk) {
       talk.textContent = view.wantListen ? "Arrêter l'écoute" : "Parler";
       talk.setAttribute("aria-pressed", view.wantListen ? "true" : "false");
+      talk.disabled = localLock;
+      talk.title = localLock ? LOCAL_LOCK_TEXT : "";
     }
     const mute = node("voice-mute");
     if (mute) {
       mute.textContent = view.muted ? "Reprendre" : "Muet";
       mute.setAttribute("aria-pressed", view.muted ? "true" : "false");
+      mute.disabled = localLock;
     }
     const tts = node("voice-tts");
     if (tts) {
@@ -331,8 +353,22 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
       }
       if (settled.trim()) {
         const phrase = settled.trim();
+        const nowMs = Date.now();
+        if (phrase === lastPhrase && nowMs - lastPhraseAt < 2500) {
+          // Le moteur peut repeter une phrase finale : elle n'est envoyee qu'une fois.
+          return;
+        }
         setPreview("");
+        if (autoPending) {
+          // Un tour issu du vocal court deja : nouvelle phrase gardee sous la main,
+          // jamais un second envoi automatique.
+          setPreview(phrase);
+          return;
+        }
         if (canSend()) {
+          autoPending = true;
+          lastPhrase = phrase;
+          lastPhraseAt = nowMs;
           setCaption("Envoi…");
           send(phrase);
         } else {
@@ -418,18 +454,70 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     stopCapture();
   }
 
-  function toggleTalk() {
-    if (view.wantListen) {
-      stopListening();
-      return;
-    }
+  function showConsent() {
+    const panel = node("voice-consent");
+    if (!panel) return;
+    panel.hidden = false;
+    setCaption("Consentement requis");
+    const allow = node("voice-consent-allow");
+    if (allow) allow.focus();
+  }
+
+  function hideConsent() {
+    const panel = node("voice-consent");
+    if (panel) panel.hidden = true;
+  }
+
+  function beginListening() {
     view.wantListen = true;
     if (view.muted) view.muted = false;
     setStatus("");
     startCapture().catch(() => {});
   }
 
+  function consentAllow() {
+    view.consent = true;
+    writeFlag("uh.voicecockpit.stt-consent", true);
+    hideConsent();
+    beginListening();
+  }
+
+  function consentDeny() {
+    hideConsent();
+    setPreview("");
+    setStatus(
+      "Reconnaissance refusée : aucune voix n'est envoyée à un tiers. Le chat texte reste utilisable.",
+    );
+    syncControls();
+  }
+
+  function toggleTalk() {
+    if (localLock) {
+      // Meme si le bouton etait force, le verrou local gagne.
+      stopListening();
+      setStatus(LOCAL_LOCK_TEXT);
+      return;
+    }
+    if (view.wantListen) {
+      stopListening();
+      return;
+    }
+    if (!Recognition) {
+      // Pas de consentement a demander : il n'y a rien a demarrer. startCapture
+      // posera la phrase francaise qui garde le chat texte utilisable.
+      beginListening();
+      return;
+    }
+    if (!view.consent) {
+      // Rien ne part avant un accord explicite : la voix du navigateur part chez un tiers.
+      showConsent();
+      return;
+    }
+    beginListening();
+  }
+
   function toggleMute() {
+    if (localLock) return;
     view.muted = !view.muted;
     if (view.muted) {
       if (restartTimer) window.clearTimeout(restartTimer);
@@ -773,6 +861,7 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     if (button) button.setAttribute("aria-expanded", "true");
     mirrorThread();
     syncControls();
+    if (localLock) setStatus(LOCAL_LOCK_TEXT);
     startLoop();
     modal.focus({ preventScroll: true });
   }
@@ -789,6 +878,8 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     energy.ai = 0;
     energy.pulse = 0;
     energy.streaming = false;
+    autoPending = false;
+    hideConsent();
     view.open = false;
     setFull(false);
     modal.hidden = true;
@@ -817,10 +908,13 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   }
 
   function stopEverything() {
+    // Stop coupe tout : la parole, le tour, et le micro (aucune piste ne reste ouverte).
+    stopListening();
     cancelSpeech();
     energy.ai = 0;
     energy.pulse = 0;
     energy.streaming = false;
+    autoPending = false;
     if (typeof stopTurn === "function") {
       try {
         stopTurn();
@@ -828,7 +922,21 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
         // un tour deja clos n'a rien a arreter
       }
     }
-    setCaption(listeningNow() ? "À l'écoute…" : "Arrêté");
+    setStatus("Arrêté : parole, tour et micro coupés.");
+    setCaption("Arrêté");
+  }
+
+  //: Point d'entree d'app.js : le verrou local vient de /api/status (relu au chargement).
+  function setLocalLock(locked) {
+    localLock = Boolean(locked);
+    if (localLock) {
+      hideConsent();
+      stopListening();
+      if (view.open) setStatus(LOCAL_LOCK_TEXT);
+    } else if (view.open && node("voice-status") && !node("voice-status").hidden) {
+      setStatus("");
+    }
+    syncControls();
   }
 
   function setMode(mode) {
@@ -940,6 +1048,10 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     if (sub) sub.addEventListener("click", () => toggleSubtitle());
     const stop = node("voice-stop");
     if (stop) stop.addEventListener("click", () => stopEverything());
+    const allow = node("voice-consent-allow");
+    if (allow) allow.addEventListener("click", () => consentAllow());
+    const deny = node("voice-consent-deny");
+    if (deny) deny.addEventListener("click", () => consentDeny());
 
     document.addEventListener("keydown", onKeyDown);
     const messages = node("messages");
@@ -979,12 +1091,14 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
 
   function onTurnEnd() {
     energy.streaming = false;
+    autoPending = false;
   }
 
   return {
     wire,
     open: openCockpit,
     close: closeCockpit,
+    setLocalLock,
     onToken,
     onAnswerDone,
     onTurnEnd,

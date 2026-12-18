@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from _static_source import css_text, html_text, script_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,3 +118,68 @@ def test_the_thread_mirror_reads_text_only() -> None:
     section = code.split("function mirrorThread() {", 1)[1].split("function scheduleMirror", 1)[0]
     assert "textContent" in section
     assert "innerHTML" not in section
+
+
+def test_browser_recognition_asks_consent_before_any_listening() -> None:
+    """Chrome/Edge envoient l'audio du micro a Google/Microsoft : accord explicite d'abord."""
+    code = VOICE.read_text(encoding="utf-8")
+    assert "uh.voicecockpit.stt-consent" in code
+    assert "if (!view.consent)" in code, "toggleTalk doit s'arrêter sur le consentement"
+    assert "serveurs de Google ou de Microsoft" in code
+    page = html_text()
+    assert 'id="voice-consent"' in page
+    assert "Google ou de Microsoft" in page, "la phrase dit vers qui la voix part"
+    assert 'id="voice-consent-allow"' in page and 'id="voice-consent-deny"' in page
+
+
+def test_local_only_lock_cuts_browser_recognition() -> None:
+    code = VOICE.read_text(encoding="utf-8")
+    assert "function setLocalLock(" in code
+    assert "talk.disabled = localLock;" in code
+    assert "Mode local strict (local-only)" in code
+    script = script_text()
+    assert "voiceCockpit.setLocalLock(state.remoteLocked);" in script, (
+        "le verrou de /api/status doit atteindre le cockpit"
+    )
+
+
+def test_the_status_route_reports_the_local_only_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    import httpx
+
+    from uh.web.app import create_app
+
+    monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(parents=True, exist_ok=True)
+
+    def status_for(value: str | None) -> dict:
+        if value is None:
+            monkeypatch.delenv("UH_ALLOW_REMOTE", raising=False)
+        else:
+            monkeypatch.setenv("UH_ALLOW_REMOTE", value)
+        app = create_app(
+            token="lock-token",
+            port=8765,
+            workspace=tmp_path,
+            provider_factory=lambda kind, model: None,
+            kind="stub",
+            model="stub:1b",
+        )
+
+        async def scenario() -> dict:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1:8765"
+            ) as http:
+                response = await http.get(
+                    "/api/status", headers={"Authorization": "Bearer lock-token"}
+                )
+                return response.json()
+
+        return asyncio.run(scenario())
+
+    assert status_for("0")["remote_locked"] is True, "UH_ALLOW_REMOTE=0 verrouille le cockpit"
+    assert status_for(None)["remote_locked"] is False, "sans verrou, rien n'interdit la voix"

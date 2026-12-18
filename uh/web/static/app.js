@@ -44,6 +44,8 @@ const state = {
   //: must ask about the model that will actually receive the image.
   kind: "",
   model: "",
+  //: Verrou global --local-only / UH_ALLOW_REMOTE=0, tel que /api/status le rapporte.
+  remoteLocked: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -316,10 +318,11 @@ const speakBox = audio.speakBox;
 const voiceCockpit = createVoiceCockpit({
   canSend: () => canSend(),
   send: (text) => {
-    const input = $("input");
-    if (!input) return;
-    input.value = text;
-    submitComposer();
+    // Pas `input.value = text` : le brouillon en cours reste dans le champ. Le tour
+    // vocal part par la meme porte que le composer, sans ecraser ce que l'operateur
+    // avait commence a taper.
+    if (!canSend()) return;
+    sendMessage(text);
   },
   stopTurn: () => {
     if (state.streaming) stopTurn().catch(() => {});
@@ -1320,6 +1323,10 @@ async function loadStatus() {
     ? `UH ${status.version} · fournisseur : ${provider}${status.model ? ` · modèle : ${status.model}` : ""}`
     : `UH ${status.version} · aucun fournisseur configuré`;
   $("terminal-warning").hidden = !status.terminal;
+  // Interrupteur global --local-only / UH_ALLOW_REMOTE=0 : le cockpit vocal coupe
+  // alors la reconnaissance du navigateur (Chrome/Edge envoient la voix a un tiers).
+  state.remoteLocked = Boolean(status.remote_locked);
+  voiceCockpit.setLocalLock(state.remoteLocked);
   // Which copy of UH is answering. "The fixes never reach me" was a two-install
   // problem, and the interface said nothing about it.
   const install = status.install || {};

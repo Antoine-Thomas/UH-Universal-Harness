@@ -2961,6 +2961,30 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   color: var(--muted);
 }
 .voice-status[hidden] { display: none; }
+/* Consentement de la reconnaissance vocale : Chrome/Edge envoient l'audio a un
+   tiers. Encadre en dore (avertissement), jamais masque par defaut sans accord. */
+.voice-consent {
+  margin: 0 18px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--highlight);
+  border-radius: 10px;
+  background: var(--tool);
+}
+.voice-consent[hidden] { display: none; }
+.voice-consent-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.voice-consent-text {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.voice-consent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 768px) {
   .voice-cockpit {
     width: 100vw;

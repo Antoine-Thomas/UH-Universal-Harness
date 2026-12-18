@@ -3833,10 +3833,10 @@ Quatre règles d'architecture tirées des retours techniques de la communauté, 
 
 ## Lot Web — Cockpit vocal et mode plein écran (branche `feat/web-voice-cockpit`, en validation)
 
-**Statut : codé et prouvé sur branche dédiée — en attente de validation visuelle et du GO
-de l'opérateur avant fusion. La release 1.11.3 est différée tant que ce lot n'est pas
-fusionné sur `main`.** (Ne pas lire ce lot comme livré : seule la fusion et la release
-le rendent visible dans la fenêtre installée.)
+**Statut : codé et prouvé sur branche dédiée — en attente de relecture (PR brouillon) et
+du GO de l'opérateur avant fusion. La 1.11.3 part de `main` sans ce lot ; la voix vise la
+1.12.0.** (Ne pas lire ce lot comme livré : seule la fusion et la release le rendent
+visible dans la fenêtre installée.)
 
 Contrat du lot :
 
@@ -3862,18 +3862,33 @@ Contrat du lot :
 - **Repli propre** : sans `SpeechRecognition` ou micro refusé, un message français dans
   `#voice-status` et le chat texte reste utilisable. Aucune dépendance externe, aucun
   CDN, CSP inchangée (`script-src 'self'`, `style-src 'self'`), module MIT original
-  (`uh/web/static/voice.js`, ~900 lignes) sans copie de `kopiro/siriwave`.
+  (`uh/web/static/voice.js`, ~1000 lignes) sans copie de `kopiro/siriwave`.
+- **Vie privée (relecture)** : `SpeechRecognition` envoie l'audio du micro aux serveurs
+  de Google/Microsoft, hors de la politique audio serveur. Ajouté : panneau de
+  consentement explicite avant le premier usage (`#voice-consent`, mémorisé dans
+  `localStorage uh.voicecockpit.stt-consent` ; refuser laisse le chat texte et la dictée
+  du composer intacts) ; `/api/status` expose `remote_locked` et, quand
+  `--local-only` / `UH_ALLOW_REMOTE=0` est actif, `#voice-talk` est désactivé et la
+  reconnaissance ne démarre jamais (même forcée). Micro coupé à la fermeture, sur
+  *Stop* et au `pagehide`. Envoi vocal par `sendMessage(text)` sans écraser le
+  brouillon du composer ; verrou d'envoi automatique (une phrase finale = un tour,
+  phrase répétée dans les 2,5 s ignorée).
 - **Fils touchés** : `uh/web/static/voice.js` (nouveau), `index.html`, `style.css`,
-  `app.js` (import, instance, `onToken` / `onAnswerDone` / `onTurnEnd`), `tests/_static_source.py`,
+  `app.js` (import, instance, `setLocalLock`, `onToken` / `onAnswerDone` / `onTurnEnd`),
+  `uh/web/app.py` (`remote_locked` dans `/api/status`), `tests/_static_source.py`,
   `tests/test_static_modules.py`, `tests/test_web_voice_cockpit.py` (nouveau),
   `tests/e2e/test_voice_cockpit.py` (nouveau), `docs/API.md`, `docs/WEB_DESIGN.md`,
-  `CHANGELOG.md` (`[Unreleased]`).
+  `CHANGELOG.md` (`[Unreleased]`), captures `docs/assets/voice-cockpit/`.
 - **Preuves** : `node --check` sur `voice.js` et `app.js`, `tests/test_web_voice_cockpit.py`
-  + `test_static_modules.py` + `test_web_api_docs.py` + `test_web_french_ui.py` +
-  `test_web_layout.py` + `test_web_ux.py` = 104 passed ; `tests/e2e/test_voice_cockpit.py`
-  = 11 passed (ouverture, modes, plein écran + fil, Échap, envoi auto sur phrase finale,
-  Envoyer maintenant, Stop, Voix de l'IA, sous-titre, repli sans reconnaissance, micro
-  refusé).
-- **Reste avant fusion** : validation visuelle (captures clair/sombre et plein écran),
-  GO explicite de l'opérateur, CI verte de la PR, puis release 1.11.3 sur une branche
-  `release/1.11.3`.
+  (12 garde-fous + verrou `/api/status`) + `test_static_modules.py` + `test_web_api_docs.py`
+  + `test_web_french_ui.py` + `test_web_layout.py` + `test_web_ux.py` = 107 passed ;
+  `tests/e2e/test_voice_cockpit.py` = 17 passed (ouverture, modes, plein écran + fil,
+  Échap, envoi auto sur phrase finale, Envoyer maintenant, Stop, Voix de l'IA, sous-titre,
+  repli sans reconnaissance, micro refusé, consentement refusé/accepté/mémorisé, verrou
+  local-only, brouillon préservé, phrase répétée envoyée une fois, micro coupé par Stop
+  et par la fermeture). Captures : `docs/assets/voice-cockpit/01…09*.png`.
+- **Décision de version (relecture)** : la 1.11.3 part de `main` **sans** ce lot ; la voix
+  vise la 1.12.0 après relecture hunk par hunk sur la PR brouillon. Rien n'est poussé
+  sans `UH_PUSH_OK=1` posé par l'opérateur.
+- **Reste avant fusion** : PR brouillon ouverte (push opérateur), relecture, CI verte,
+  GO explicite, puis release 1.12.0.

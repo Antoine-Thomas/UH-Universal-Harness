@@ -72,6 +72,7 @@ FAKE_ENGINE = """
     const dest = ctx.createMediaStreamDestination();
     osc.connect(dest);
     osc.start();
+    window.__micTracks = dest.stream.getTracks();
     return Promise.resolve(dest.stream);
   };
 }
@@ -111,6 +112,13 @@ def open_voice_app(browser, server, engine: str | None = FAKE_ENGINE):
 
 def display(page, selector: str) -> str:
     return page.eval_on_selector(selector, "el => getComputedStyle(el).display")
+
+
+def start_listening(page, *, allow: bool = True) -> None:
+    """Clique Parler et répond au consentement s'il s'affiche (premier usage)."""
+    page.click("#voice-talk")
+    if page.locator("#voice-consent").is_visible():
+        page.click("#voice-consent-allow" if allow else "#voice-consent-deny")
 
 
 def painted_pixels(page, selector: str) -> int:
@@ -244,7 +252,7 @@ def test_a_final_phrase_is_sent_without_pressing_enter(browser, server) -> None:
     )
     try:
         page.click("#voice-open")
-        page.click("#voice-talk")
+        start_listening(page)
         page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
 
         page.evaluate("() => window.__say('bonjour UH', false)")
@@ -274,7 +282,7 @@ def test_send_now_sends_the_interim_phrase_manually(browser, server) -> None:
     )
     try:
         page.click("#voice-open")
-        page.click("#voice-talk")
+        start_listening(page)
         page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
         page.evaluate("() => window.__say('phrase gardée', false)")
         expect(page.locator("#voice-preview")).to_have_text("phrase gardée", timeout=5000)
@@ -355,7 +363,7 @@ def test_without_speech_recognition_the_modal_speaks_french_and_text_still_works
     )
     try:
         page.click("#voice-open")
-        page.click("#voice-talk")
+        start_listening(page)
         status = page.locator("#voice-status")
         expect(status).to_be_visible(timeout=5000)
         expect(status).to_contain_text("reconnaissance vocale n'est pas disponible")
@@ -391,10 +399,166 @@ def test_a_refused_microphone_says_so_without_breaking_the_chat(browser, server)
     context, page = open_voice_app(browser, server, engine=engine)
     try:
         page.click("#voice-open")
-        page.click("#voice-talk")
+        start_listening(page)
         status = page.locator("#voice-status")
         expect(status).to_be_visible(timeout=5000)
         expect(status).to_contain_text("Micro refusé")
         assert page.locator("#input").is_editable(), "le chat texte reste utilisable"
+    finally:
+        context.close()
+
+
+def test_first_use_asks_consent_before_the_browser_can_send_voice(browser, server) -> None:
+    """Chrome/Edge envoient l'audio du micro à Google/Microsoft : accord explicite d'abord."""
+    context, page = open_voice_app(browser, server)
+    try:
+        page.click("#voice-open")
+        page.click("#voice-talk")
+        panel = page.locator("#voice-consent")
+        expect(panel).to_be_visible(timeout=5000)
+        expect(panel).to_contain_text("Google ou de Microsoft")
+        expect(panel).to_contain_text("UH ne peut pas l'en empêcher")
+        assert page.evaluate("() => window.__recStarts") == 0, "rien ne démarre avant l'accord"
+
+        page.click("#voice-consent-deny")
+        expect(panel).to_be_hidden()
+        expect(page.locator("#voice-status")).to_contain_text("Reconnaissance refusée")
+        assert page.evaluate("() => window.__recStarts") == 0, "refuser ne démarre rien"
+        assert page.locator("#input").is_editable(), "le chat texte reste utilisable"
+    finally:
+        context.close()
+
+
+def test_allowing_consent_starts_listening_and_is_remembered(browser, server) -> None:
+    context, page = open_voice_app(browser, server)
+    try:
+        page.click("#voice-open")
+        start_listening(page)
+        page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
+        expect(page.locator("#voice-consent")).to_be_hidden()
+        assert page.evaluate("() => localStorage.getItem('uh.voicecockpit.stt-consent')") == "1"
+
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#input", timeout=30000)
+        page.wait_for_timeout(1500)
+        page.click("#voice-open")
+        page.click("#voice-talk")
+        expect(page.locator("#voice-consent")).to_be_hidden()
+        page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
+    finally:
+        context.close()
+
+
+def test_local_only_lock_cuts_the_browser_recognition(browser, make_server) -> None:
+    """UH_ALLOW_REMOTE=0 : la voix ne peut pas partir chez Google/Microsoft."""
+    server = make_server("home-voice-local-lock", extra_env={"UH_ALLOW_REMOTE": "0"})
+    context, page = open_voice_app(browser, server)
+    page.route(
+        "**/api/sessions/*/chat",
+        lambda route: route.fulfill(
+            status=200,
+            headers={"Content-Type": "text/event-stream"},
+            body=_frames("Le texte passe."),
+        ),
+    )
+    try:
+        page.click("#voice-open")
+        talk = page.locator("#voice-talk")
+        expect(talk).to_be_disabled(timeout=5000)
+        status = page.locator("#voice-status")
+        expect(status).to_be_visible(timeout=5000)
+        expect(status).to_contain_text("local-only")
+        expect(status).to_contain_text("Google")
+        # Même forcé en JavaScript, le verrou gagne : rien ne démarre.
+        page.evaluate("() => document.getElementById('voice-talk').click()")
+        page.wait_for_timeout(300)
+        assert page.evaluate("() => window.__recStarts") == 0
+        expect(page.locator("#voice-consent")).to_be_hidden()
+
+        page.fill("#input", "à la main")
+        page.press("#input", "Enter")
+        expect(page.locator("#messages .msg.assistant").last).to_contain_text(
+            "Le texte passe.", timeout=15000
+        )
+    finally:
+        context.close()
+
+
+def test_voice_send_keeps_the_draft_in_the_composer(browser, server) -> None:
+    context, page = open_voice_app(browser, server)
+    page.route(
+        "**/api/sessions/*/chat",
+        lambda route: route.fulfill(
+            status=200,
+            headers={"Content-Type": "text/event-stream"},
+            body=_frames("Reçu."),
+        ),
+    )
+    try:
+        page.click("#voice-open")
+        page.fill("#input", "brouillon à garder")
+        start_listening(page)
+        page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
+        page.evaluate("() => window.__say('phrase vocale', true)")
+        expect(page.locator("#messages .msg.user").last).to_contain_text(
+            "phrase vocale", timeout=15000
+        )
+        expect(page.locator("#input")).to_have_value("brouillon à garder")
+        assert page.input_value("#input") == "brouillon à garder", "le brouillon n'est pas écrasé"
+    finally:
+        context.close()
+
+
+def test_a_repeated_final_phrase_is_sent_only_once(browser, server) -> None:
+    context, page = open_voice_app(browser, server)
+    page.route(
+        "**/api/sessions/*/chat",
+        lambda route: route.fulfill(
+            status=200,
+            headers={"Content-Type": "text/event-stream"},
+            body=_frames("Une seule réponse."),
+        ),
+    )
+    try:
+        page.click("#voice-open")
+        start_listening(page)
+        page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
+        page.evaluate(
+            "() => { window.__say('une seule fois', true); window.__say('une seule fois', true); }"
+        )
+        expect(page.locator("#messages .msg.user").last).to_contain_text(
+            "une seule fois", timeout=15000
+        )
+        page.wait_for_timeout(700)
+        assert page.locator("#messages .msg.user").count() == 1, "aucun double envoi automatique"
+    finally:
+        context.close()
+
+
+def test_stop_and_close_cut_the_microphone_stream(browser, server) -> None:
+    context, page = open_voice_app(browser, server)
+    try:
+        page.click("#voice-open")
+        start_listening(page)
+        page.wait_for_function(
+            "() => window.__micTracks && window.__micTracks[0]"
+            " && window.__micTracks[0].readyState === 'live'",
+            timeout=8000,
+        )
+        page.click("#voice-stop")
+        page.wait_for_function(
+            "() => window.__micTracks.every(t => t.readyState === 'ended')", timeout=5000
+        )
+
+        start_listening(page)
+        page.wait_for_function(
+            "() => window.__micTracks && window.__micTracks[0]"
+            " && window.__micTracks[0].readyState === 'live'",
+            timeout=8000,
+        )
+        page.click("#voice-close")
+        page.wait_for_function(
+            "() => window.__micTracks.every(t => t.readyState === 'ended')", timeout=5000
+        )
     finally:
         context.close()

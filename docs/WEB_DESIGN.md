@@ -47,6 +47,15 @@ JavaScript.
   reconnaissance vocale envoie la phrase dès qu'elle est finale par la porte
   unique du composer (`send` → `submitComposer`), et *Stop* coupe parole et tour.
   Le module ne lit pas l'état global : il reçoit `send`, `stopTurn`, `canSend`.
+  **Vie privée** : `SpeechRecognition` envoie l'audio du micro aux serveurs de
+  Google (Chrome) ou Microsoft (Edge) — hors du contrôle de UH et de la politique
+  audio serveur. Un panneau de consentement explicite (`#voice-consent`, mémorisé
+  dans `localStorage uh.voicecockpit.stt-consent`) s'affiche avant le premier
+  usage ; refuser laisse le chat texte et la dictée du composer intacts. Quand
+  l'interrupteur global `--local-only` / `UH_ALLOW_REMOTE=0` est actif
+  (`/api/status.remote_locked`), le bouton *Parler* est désactivé et la
+  reconnaissance ne démarre jamais. Le micro (`getUserMedia`) est coupé à la
+  fermeture de la fenêtre, sur *Stop* et au `pagehide`.
 - Reuses `Store`, `ChatSession` and the provider layer unchanged: **no SQLite
   schema change**.
 - `fastapi`/`uvicorn` live in the optional `[web]` extra; the core stays on
