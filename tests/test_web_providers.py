@@ -590,6 +590,7 @@ def test_the_cloud_fallback_switch_is_refused_without_consent_then_persisted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = make_app(tmp_path, monkeypatch)
+    assert app.state.cfg.get("allow_remote_fallback") is False
 
     async def scenario():
         async with client(app) as http:
@@ -617,6 +618,33 @@ def test_the_cloud_fallback_switch_is_refused_without_consent_then_persisted(
     from uh import config as uh_config
 
     assert uh_config.load().get("allow_remote_fallback") is True
+    assert app.state.cfg.get("allow_remote_fallback") is True, (
+        "sans rechargement en mémoire, le tour suivant lit encore l'ancien refus"
+    )
+
+
+def test_the_fallback_consent_saved_from_the_web_applies_without_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le PUT met à jour l'instantané ``app.state.cfg`` lu par les tours suivants.
+
+    Un utilisateur qui coche la case (ou clique le bouton de la bulle d'erreur)
+    ne redémarre pas ``uh web`` : le prochain tour doit voir l'accord tout de suite.
+    """
+    app = make_app(tmp_path, monkeypatch)
+    assert app.state.cfg.get("allow_remote_fallback") is False
+
+    async def scenario():
+        async with client(app) as http:
+            accepted = await http.put(
+                "/api/router/settings",
+                json={"allow_remote": False, "allow_remote_fallback": True, "consent": True},
+                headers=AUTH,
+            )
+            assert accepted.status_code == 200, accepted.text
+
+    run(scenario())
+    assert app.state.cfg.get("allow_remote_fallback") is True
 
 
 def test_settings_refuse_off_loopback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

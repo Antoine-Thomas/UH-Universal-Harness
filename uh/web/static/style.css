@@ -2243,6 +2243,10 @@ html[data-theme="dark"] .tool-card summary:focus-visible { outline-color: var(--
 .error-detail code { display: block; margin-top: 4px; padding: 6px 8px; font-family: var(--mono); word-break: break-word; background: var(--tool); border-radius: 6px; color: var(--text); }
 .error-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .error-actions .notice-action { margin-top: 4px; min-height: 34px; }
+/* Confirmation en deux temps dans la bulle : aucun fond translucide propre (les
+   contrastes mesures sont ceux de .settings-warning et .notice-action). */
+.error-consent { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.error-consent p { margin: 0; }
 .msg.failed { border-color: var(--state-bad); }
 .msg.failed .role { color: var(--state-bad); }
 .notice-action { color: #fff; background: var(--state-bad); border-color: var(--state-bad); }
