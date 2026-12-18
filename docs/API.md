@@ -253,6 +253,10 @@ project-add  project-path  projects-hint  projects-list  projects-refresh  proje
 runs-clean  runs-hint  runs-list  tab-projects
 plus-backdrop  plus-close  plus-empty  plus-filters  plus-import  plus-title
 plus-menu  plus-dictate  media-warning
+voice-open  voice-backdrop  voice-cockpit  voice-title  voice-fullscreen  voice-close
+voice-canvas  voice-caption  voice-preview  voice-mode-bubble  voice-mode-curve
+voice-thread  voice-talk  voice-send  voice-mute  voice-tts  voice-caption-toggle
+voice-stop  voice-status
 files-view  files-crumbs  files-refresh  files-hint  files-list  tab-files
 files-preview  files-preview-name  files-preview-meta  files-preview-body  files-attach
 git-log  git-hint  git-more  git-status  git-changes  git-diff  git-message  git-commit

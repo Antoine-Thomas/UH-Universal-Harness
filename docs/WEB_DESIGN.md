@@ -33,7 +33,20 @@ JavaScript.
 - `uh/web/app.py` — FastAPI application factory and routes.
 - `uh/web/sse.py` — SSE frame writer (`event:` + `data:` + blank line).
 - `uh/web/static/` — `index.html`, `app.js`, `style.css`, shipped in the wheel
-  as package data (`[tool.setuptools.package-data]`).
+  as package data (`[tool.setuptools.package-data]`). ES modules natifs, sans
+  build : `transport.js`, `audio.js`, `machine.js`, `decision.js`, `voice.js`.
+- `uh/web/static/voice.js` — **cockpit vocal** : modale indépendante (même
+  structure que « Joindre des fichiers » : fond 0.72, titre, croix, piège de
+  tabulation, `Échap`), bouton *Plein écran* (`F11`, `Échap` réduit puis ferme),
+  `<canvas>` haute densité (`devicePixelRatio`, plafonné à 2) en deux modes —
+  *Bulle vocale* (anneaux organiques) et *Courbe synthétique* (oscilloscope +
+  spectre) — teinté émeraude `#2dd4bf` pour la voix de l'utilisateur (RMS d'un
+  `AnalyserNode` alimenté par `getUserMedia`) et doré `#fdc502` pour celle de
+  l'IA (pulsations des tokens, `speechSynthesis`). Le fil de discussion est un
+  miroir texte de `#messages` (`textContent` seulement, jamais de balisage) ; la
+  reconnaissance vocale envoie la phrase dès qu'elle est finale par la porte
+  unique du composer (`send` → `submitComposer`), et *Stop* coupe parole et tour.
+  Le module ne lit pas l'état global : il reçoit `send`, `stopTurn`, `canSend`.
 - Reuses `Store`, `ChatSession` and the provider layer unchanged: **no SQLite
   schema change**.
 - `fastapi`/`uvicorn` live in the optional `[web]` extra; the core stays on

@@ -3828,3 +3828,52 @@ Quatre règles d'architecture tirées des retours techniques de la communauté, 
 2. **Benchmark comparatif 10 sessions (outil trivial vs sortie multi-Mo).** Mesurer la latence p95 de l'appel à l'exécution sur 10 sessions parallèles avec un outil léger (`echo`) puis avec une sortie de plusieurs Mo, afin de séparer objectivement le coût de création de sous-processus du travail CPU sur la boucle.
 3. **Plafonds de sortie et timeouts inscrits dans le contrat filaire `uh-uhb`.** Le répertoire de travail explicite, le délai maximal d'exécution et la troncature stricte de `stdout`/`stderr` sont appliqués dans le protocole serveur UHB, jamais délégués à l'interface.
 4. **Migration Rust derrière la frontière de processus, sans PyO3.** Le futur cœur Rust remplacera uniquement le démon **UHB** derrière le contrat filaire versionné `uh-uhb` (HTTP loopback / stdio) pour livrer un binaire statique unique sans embarquer de runtime Python.
+
+---
+
+## Lot Web — Cockpit vocal et mode plein écran (branche `feat/web-voice-cockpit`, en validation)
+
+**Statut : codé et prouvé sur branche dédiée — en attente de validation visuelle et du GO
+de l'opérateur avant fusion. La release 1.11.3 est différée tant que ce lot n'est pas
+fusionné sur `main`.** (Ne pas lire ce lot comme livré : seule la fusion et la release
+le rendent visible dans la fenêtre installée.)
+
+Contrat du lot :
+
+- **Ouverture** : bouton micro/onde `#voice-open` dans la barre de composition, juste
+  après « Joindre des fichiers », qui ouvre une **modale indépendante** `#voice-cockpit`
+  (même structure que `#plus-menu` : fond `rgba(8,10,14,0.72)`, titre, croix, anneau de
+  focus 2 px, piège de tabulation, `Échap`).
+- **Plein écran** : bouton `#voice-fullscreen` (ou `F11` dans la modale) qui étend la
+  fenêtre à tout l'écran (`.voice-cockpit.voice-full`, `100vw × 100dvh`) ; `Échap` réduit
+  d'abord, puis ferme. La vague et le fil de discussion restent visibles ensemble.
+- **Deux modes visuels commutables** (`#voice-mode-bubble` / `#voice-mode-curve`) :
+  *Bulle vocale* (anneaux organiques) et *Courbe synthétique* (oscilloscope + spectre),
+  dessinés en Canvas 2D haute densité (`devicePixelRatio` plafonné à 2, 60 FPS),
+  émeraude `#2dd4bf` pour la voix utilisateur (`AnalyserNode` sur `getUserMedia`), dorée
+  `#fdc502` pendant le flux de tokens et la voix de l'IA. Sous-titre masquable
+  (`#voice-caption-toggle`) pour la « bulle pure ».
+- **Conversation mains libres** : `SpeechRecognition` (fr-FR, continu) affiche l'interim
+  dans `#voice-preview` et **envoie automatiquement** la phrase finale par la porte
+  unique du composer (`submitComposer`) ; boutons *Envoyer maintenant* (`#voice-send`),
+  *Muet / Reprendre* (`#voice-mute`) et *Stop* (`#voice-stop`, coupe `speechSynthesis` et
+  le tour). Interrupteur *Voix de l'IA* (`#voice-tts`, `speechSynthesis` locale, phrase
+  par phrase, choix mémorisé dans `localStorage`).
+- **Repli propre** : sans `SpeechRecognition` ou micro refusé, un message français dans
+  `#voice-status` et le chat texte reste utilisable. Aucune dépendance externe, aucun
+  CDN, CSP inchangée (`script-src 'self'`, `style-src 'self'`), module MIT original
+  (`uh/web/static/voice.js`, ~900 lignes) sans copie de `kopiro/siriwave`.
+- **Fils touchés** : `uh/web/static/voice.js` (nouveau), `index.html`, `style.css`,
+  `app.js` (import, instance, `onToken` / `onAnswerDone` / `onTurnEnd`), `tests/_static_source.py`,
+  `tests/test_static_modules.py`, `tests/test_web_voice_cockpit.py` (nouveau),
+  `tests/e2e/test_voice_cockpit.py` (nouveau), `docs/API.md`, `docs/WEB_DESIGN.md`,
+  `CHANGELOG.md` (`[Unreleased]`).
+- **Preuves** : `node --check` sur `voice.js` et `app.js`, `tests/test_web_voice_cockpit.py`
+  + `test_static_modules.py` + `test_web_api_docs.py` + `test_web_french_ui.py` +
+  `test_web_layout.py` + `test_web_ux.py` = 104 passed ; `tests/e2e/test_voice_cockpit.py`
+  = 11 passed (ouverture, modes, plein écran + fil, Échap, envoi auto sur phrase finale,
+  Envoyer maintenant, Stop, Voix de l'IA, sous-titre, repli sans reconnaissance, micro
+  refusé).
+- **Reste avant fusion** : validation visuelle (captures clair/sombre et plein écran),
+  GO explicite de l'opérateur, CI verte de la PR, puis release 1.11.3 sur une branche
+  `release/1.11.3`.

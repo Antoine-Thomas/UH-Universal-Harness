@@ -22,6 +22,7 @@ MODULES: tuple[str, ...] = (
     "audio.js",
     "machine.js",
     "decision.js",
+    "voice.js",
 )
 
 

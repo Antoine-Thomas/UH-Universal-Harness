@@ -5,6 +5,7 @@ import { renderMarkdown } from "./markdown.js";
 import { drawCards, drawToolCardsInMessage, maybeVideoCard } from "./cards.js";
 import { linkCards } from "./links.js";
 import { createAudio } from "./audio.js";
+import { createVoiceCockpit } from "./voice.js";
 import { createDecisionView } from "./decision.js";
 import { createTransport } from "./transport.js";
 import { createEnginePanel, createMachinePanel } from "./machine.js";
@@ -307,6 +308,23 @@ const audio = createAudio({
   heavyConsentGiven: () => heavyConsentGiven(),
 });
 const speakBox = audio.speakBox;
+
+// --- cockpit vocal ------------------------------------------------------- #
+// Le module possede sa fenetre, son canvas et ses moteurs (micro, reconnaissance,
+// synthese locale). Il n'ecrit jamais dans l'etat : l'envoi d'une phrase passe par
+// la meme porte que le composer (`submitComposer`), l'arret par `stopTurn`.
+const voiceCockpit = createVoiceCockpit({
+  canSend: () => canSend(),
+  send: (text) => {
+    const input = $("input");
+    if (!input) return;
+    input.value = text;
+    submitComposer();
+  },
+  stopTurn: () => {
+    if (state.streaming) stopTurn().catch(() => {});
+  },
+});
 
 // Les noms de fichiers que le message porte déjà comme artefacts. Une image
 // Markdown qui les nomme est retirée du texte : elle est dessinée juste en
@@ -3079,6 +3097,7 @@ async function sendMessage(text, options = {}) {
           guardedStep("token", () => {
             assistantText += data.text || "";
             assistantContent.textContent = assistantText;
+            voiceCockpit.onToken();
             // Le premier token rend l'indicateur d'attente inutile : il disparaît au
             // lieu de rester dans le fil avec un « depuis 30 s » périmé.
             for (const stale of document.querySelectorAll(".msg.waiting")) stale.remove();
@@ -3299,6 +3318,7 @@ async function sendMessage(text, options = {}) {
                 artifacts: artifactFiles,
               });
               maybeVideoCard(assistant, assistantText, { session: state.sessionId });
+              if (!failed) voiceCockpit.onAnswerDone(assistantText);
             }
           });
         }
@@ -3325,6 +3345,7 @@ async function sendMessage(text, options = {}) {
     if (stallTimer) window.clearTimeout(stallTimer);
     state.streaming = false;
     state.abort = null;
+    voiceCockpit.onTurnEnd();
     $("send").disabled = false;
     $("stop").disabled = true;
     if (failed && !stallFired) restoreDraft(text);
@@ -8041,6 +8062,7 @@ async function boot() {
   wireLayout();
   wireAttachments();
   wireMic();
+  voiceCockpit.wire();
   wireChips();
   wireComposer();
   wireViewStale();
