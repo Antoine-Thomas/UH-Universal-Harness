@@ -203,6 +203,72 @@ def test_a_custom_loopback_provider_fallback_is_announced_when_consented(
     assert any("Bascule" in str(item) and "maison" in str(item) for item in notices), frames
 
 
+def test_accepting_the_fallback_from_the_web_succeeds_while_allow_remote_stays_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le bouton « Autoriser la bascule cloud » suffit : allow_remote reste faux.
+
+    Parcours réel : tour bloqué (0 appel cloud) -> PUT /api/router/settings avec
+    consentement et repli seul -> même message relancé. La chaîne ne consulte que
+    allow_remote_fallback : allow_remote=false ne doit pas produire une seconde
+    erreur « fournisseurs distants désactivés ».
+    """
+    from uh import config as uh_config
+
+    local = Link(error=ProviderError("moteur muet", kind="transport"))
+    cloud = Link(answer="réponse du cloud")
+    app = make_app(tmp_path, monkeypatch, provider=local)
+    app.state.kind = "ollama"
+    app.state.fallback_chain = [("ollama", local), ("deepseek", cloud)]
+    assert uh_config.load().get("allow_remote") is False
+    assert uh_config.load().get("allow_remote_fallback") is False
+
+    async def scenario():
+        async with client(app) as http:
+            session_id = (await http.post("/api/sessions", json={}, headers=AUTH)).json()[
+                "session"
+            ]["id"]
+            first = await http.post(
+                f"/api/sessions/{session_id}/chat", json={"message": "salut"}, headers=AUTH
+            )
+            blocked_calls = cloud.calls
+            put = await http.put(
+                "/api/router/settings",
+                json={"allow_remote": False, "allow_remote_fallback": True, "consent": True},
+                headers=AUTH,
+            )
+            second = await http.post(
+                f"/api/sessions/{session_id}/chat",
+                json={"message": "salut", "retry": True},
+                headers=AUTH,
+            )
+            messages = (
+                await http.get(f"/api/sessions/{session_id}/messages", headers=AUTH)
+            ).json()["messages"]
+            return first, blocked_calls, put, second, messages
+
+    first, blocked_calls, put, second, messages = run(scenario())
+
+    first_said = json.dumps(parse_frames(first.text), ensure_ascii=False)
+    assert "n'a pas été tentée" in first_said
+    assert blocked_calls == 0, "rien ne part vers le cloud avant l'accord"
+    assert put.status_code == 200, put.text
+    assert put.json()["allow_remote"] is False, "le repli seul est accordé"
+    assert put.json()["allow_remote_fallback"] is True
+    assert app.state.cfg.get("allow_remote") is False
+    assert app.state.cfg.get("allow_remote_fallback") is True, (
+        "sans rechargement en mémoire, la relance retombe sur le même refus"
+    )
+
+    second_frames = parse_frames(second.text)
+    errors = [data for name, data in second_frames if name == "error"]
+    assert errors == [], f"seconde erreur au lieu de la réponse : {errors!r}"
+    assert cloud.calls == 1, "la relance atteint le fournisseur cloud"
+    assert messages[-1]["content"] == "réponse du cloud"
+    notices = [data for name, data in second_frames if name == "notice"]
+    assert any("Bascule" in str(item) for item in notices), second_frames
+
+
 def test_a_local_openai_provider_gets_a_first_token_budget_for_a_cold_model() -> None:
     local = OpenAICompatProvider(model="qwen4", base_url="http://127.0.0.1:8000/v1")
     remote = OpenAICompatProvider(model="m", base_url="https://api.openai.com/v1")

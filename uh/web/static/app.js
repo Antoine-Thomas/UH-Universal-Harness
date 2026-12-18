@@ -442,6 +442,33 @@ function versionWarning(pageVersion, bundleBuild, servedVersion, editable) {
 
 function humanizeError(raw, origin = "ui") {
   const message = String(raw || "").trim();
+  // Les deux refus de consentement du serveur, mot pour mot : console.py
+  // (_ChainProvider) et router/policy.py (ensure_consent). Une expression par
+  // message, jamais un mot-clé isolé qui attraperait une panne voisine.
+  const fallbackBlocked = message.match(
+    /la bascule vers ([A-Za-z0-9_.:-]+) est un fournisseur cloud et n'a pas été tentée/,
+  );
+  if (fallbackBlocked) {
+    return {
+      text:
+        "Le moteur local n'a pas répondu et la bascule vers le cloud est bloquée : " +
+        "rien n'a quitté votre machine.",
+      actions: ["allow_fallback", "reload"],
+      consent: { scope: "fallback", provider: fallbackBlocked[1] },
+    };
+  }
+  if (
+    /remote providers are disabled \(local-only\)\. Enable them with: uh config set allow_remote true/.test(
+      message,
+    )
+  ) {
+    return {
+      text:
+        "Les fournisseurs distants sont désactivés : rien n'a été envoyé hors de votre machine.",
+      actions: ["allow_remote", "reload"],
+      consent: { scope: "remote", provider: "" },
+    };
+  }
   const http = message.match(/\bHTTP\s*(\d{3})\b/i);
   const offline = /WinError\s*100(53|54|60|61)|Failed to fetch|NetworkError|Load failed|ECONNRESET|connection (reset|refused|aborted)|BrokenPipe/i.test(
     message,
@@ -481,8 +508,123 @@ function errorButton(label, title, onClick) {
   return button;
 }
 
+// Le consentement cloud ne part JAMAIS sur le premier clic. Le clic ouvre une
+// confirmation qui reprend l'avertissement du serveur (settings.warning, celui du
+// panneau Fournisseurs), nomme le fournisseur visé et dit que l'accord est écrit
+// dans la configuration. Le PUT n'est envoyé qu'à l'acceptation explicite, et
+// chaque refus n'active que son propre réglage : allow_remote OU
+// allow_remote_fallback, l'autre restant tel quel. Pas de renvoi automatique :
+// après succès on propose « Renvoyer le message ».
+async function askCloudConsent(box, consent, button, retryText = "") {
+  const scope = consent && consent.scope === "remote" ? "remote" : "fallback";
+  button.disabled = true;
+  let settings = null;
+  try {
+    settings = await api("/api/router/settings");
+  } catch (error) {
+    button.disabled = false;
+    modelNote(`réglages du routeur indisponibles : ${error.message}`, "warn");
+    return;
+  }
+  button.disabled = false;
+  button.hidden = true;
+
+  const panel = el("div", "error-consent");
+  if (settings.warning) panel.appendChild(el("p", "settings-warning", settings.warning));
+  const target =
+    scope === "remote"
+      ? "les fournisseurs distants du routeur"
+      : `la bascule vers ${(consent && consent.provider) || "un fournisseur cloud"}`;
+  panel.appendChild(
+    el(
+      "p",
+      null,
+      `Autoriser ${target} : votre accord est enregistré dans la configuration ` +
+        "(il s'applique à chaque conversation, pas seulement à ce message).",
+    ),
+  );
+
+  const row = el("div", "error-actions");
+  const cancel = errorButton(
+    "Annuler",
+    "Ne rien autoriser : rien ne quitte cette machine",
+    () => {
+      panel.remove();
+      button.hidden = false;
+      button.disabled = false;
+    },
+  );
+  const accept = errorButton(
+    "J'accepte et j'enregistre",
+    "Écrire cet accord dans la configuration du routeur",
+    async () => {
+      accept.disabled = true;
+      cancel.disabled = true;
+      const payload = {
+        allow_remote: scope === "remote" ? true : Boolean(settings.allow_remote),
+        allow_remote_fallback:
+          scope === "fallback" ? true : Boolean(settings.allow_remote_fallback),
+        consent: true,
+      };
+      try {
+        const updated = await api("/api/router/settings", {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        if ($("router-settings")) renderRouterSettings(updated);
+        else {
+          state.privacySettings = updated;
+          renderPrivacyBadge();
+        }
+        panel.textContent = "";
+        panel.appendChild(
+          el(
+            "p",
+            null,
+            "Accord enregistré dans la configuration : il s'applique à chaque conversation.",
+          ),
+        );
+        const again = retryText || state.lastUserText;
+        if (again) {
+          const resendRow = el("div", "error-actions");
+          resendRow.appendChild(
+            errorButton(
+              "Renvoyer le message",
+              "Relancer ce message avec l'accord enregistré",
+              async (event) => {
+                if (!canSend()) {
+                  modelNote("Un tour est encore en cours : réessayez dans un instant.", "warn");
+                  return;
+                }
+                const self = event.currentTarget;
+                self.disabled = true;
+                try {
+                  await sendMessage(again, { retry: true });
+                } catch (error) {
+                  self.disabled = false;
+                  modelNote(error.message, "warn");
+                }
+              },
+            ),
+          );
+          panel.appendChild(resendRow);
+        }
+      } catch (error) {
+        accept.disabled = false;
+        cancel.disabled = false;
+        modelNote(`autorisation impossible : ${error.message}`, "warn");
+      }
+    },
+  );
+  row.appendChild(accept);
+  row.appendChild(cancel);
+  panel.appendChild(row);
+  box.appendChild(panel);
+  accept.focus();
+}
+
 // Adds the technical detail (collapsed) and the action buttons under a failed bubble.
-function decorateError(box, raw, info) {
+function decorateError(box, raw, info, retryText = "") {
   const details = el("details", "error-detail");
   details.appendChild(el("summary", null, "Détails techniques"));
   details.appendChild(el("code", null, String(raw || "")));
@@ -491,6 +633,23 @@ function decorateError(box, raw, info) {
   for (const action of info.actions || []) {
     if (action === "reload") {
       row.appendChild(errorButton("Recharger", "Recharger la page : la conversation est conservée", () => window.location.reload()));
+    } else if (action === "allow_fallback" || action === "allow_remote") {
+      const remote = action === "allow_remote";
+      row.appendChild(
+        errorButton(
+          remote
+            ? "Autoriser les fournisseurs distants (enregistré dans la configuration)"
+            : "Autoriser la bascule cloud (enregistré dans la configuration)",
+          "Ouvre une confirmation qui affiche l'avertissement : l'accord est écrit dans la configuration et s'applique à chaque conversation",
+          (event) =>
+            askCloudConsent(
+              box,
+              info.consent || { scope: remote ? "remote" : "fallback", provider: "" },
+              event.currentTarget,
+              retryText,
+            ),
+        )
+      );
     } else if (action === "new") {
       row.appendChild(
         errorButton("Nouvelle session", "Repartir d'une conversation vide", () => {
@@ -2981,16 +3140,28 @@ async function sendMessage(text, options = {}) {
             // Reported by the turn, not by the page's own request: a 401 here is the
             // provider refusing the key, never a stale UI token.
             const info = humanizeError(failed, "provider");
+            const retryText = state.lastUserText || "";
             const bubble = appendMessage("assistant", `${label} : ${info.text}`);
             // `failed` d'abord : c'est le drapeau qui interdit la barre de vote et
             // le bouton « Écouter » (posés par `maybeFeedback`, qui le lit).
             markFailed(bubble);
-            if (info.text !== failed) decorateError(bubble, failed, info);
-            else decorateError(bubble, failed, { actions: info.actions.length ? info.actions : ["reload"] });
+            if (info.text !== failed) decorateError(bubble, failed, info, retryText);
+            else
+              decorateError(
+                bubble,
+                failed,
+                { actions: info.actions.length ? info.actions : ["reload"] },
+                retryText,
+              );
             // Un modèle local qui ne répond plus n'a pas de repli : la chaîne est vide
             // dès qu'un modèle est choisi. Le serveur propose donc un fournisseur, et
             // la page le dit AVANT le clic - un envoi payant n'est pas un effet de bord.
-            if (data.offer && data.offer.provider) {
+            const offerable = data.offer && data.offer.provider;
+            if (
+              offerable &&
+              !info.actions.includes("allow_fallback") &&
+              !info.actions.includes("allow_remote")
+            ) {
               const label = data.offer.label || data.offer.provider;
               // « tiers payant », pas seulement « payant » : quelqu'un qui a choisi un
               // modèle local le fait souvent pour la confidentialité, et la phrase doit
@@ -3120,7 +3291,12 @@ async function sendMessage(text, options = {}) {
       // stream was refused before it opened) is a stale page token, so "ui".
       const info = humanizeError(failed, "ui");
       assistantContent.textContent = `Erreur du modèle : ${info.text} Réessaie, ou choisis un autre modèle avec « ⋯ ».`;
-      decorateError(assistant, failed, { actions: info.actions.length ? info.actions : ["reload"] });
+      decorateError(
+        assistant,
+        failed,
+        { actions: info.actions.length ? info.actions : ["reload"] },
+        text,
+      );
     }
   } finally {
     if (stallTimer) window.clearTimeout(stallTimer);

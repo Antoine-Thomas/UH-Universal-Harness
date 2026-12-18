@@ -17,6 +17,7 @@ from typing import Annotated, Any, Callable
 
 from fastapi import Body, Depends, FastAPI, HTTPException
 
+from .. import config as uh_config
 from ..keys import KeysBusy
 from ..providers_admin import (
     AdminError,
@@ -172,7 +173,7 @@ def register_provider_routes(app: FastAPI, dependency: Callable[..., Any]) -> No
         require_loopback("changing privacy settings")
         body = payload or {}
         try:
-            return update_settings(
+            updated = update_settings(
                 allow_remote=bool(body.get("allow_remote")),
                 consent=bool(body.get("consent")),
                 strategy=str(body.get("strategy") or ""),
@@ -186,3 +187,7 @@ def register_provider_routes(app: FastAPI, dependency: Callable[..., Any]) -> No
             )
         except AdminError as exc:
             raise translate(exc) from exc
+        # Le serveur garde un instantané de la config au démarrage : sans ce
+        # rechargement, l'accord enregistré ne s'applique qu'au prochain lancement.
+        app.state.cfg = uh_config.load()
+        return updated
