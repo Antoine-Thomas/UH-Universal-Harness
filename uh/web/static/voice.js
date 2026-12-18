@@ -96,11 +96,17 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   //: Interrupteur global --local-only / UH_ALLOW_REMOTE=0, lu par /api/status.
   //: Actif, la reconnaissance du navigateur est coupee : elle ferait sortir la voix
   //: de la machine alors que l'operateur a verrouille le local.
+  //: fail-closed : tant que /api/status n'a pas repondu, l'etat est INCONNU et vaut
+  //: verrou — aucune fenetre de quelques centaines de ms ou Parler serait actif.
   let localLock = false;
+  let lockKnown = false;
   const LOCAL_LOCK_TEXT =
     "Mode local strict (local-only) : la reconnaissance vocale du navigateur est coupée, " +
     "car Chrome et Edge envoient l'audio du micro aux serveurs de Google ou de Microsoft. " +
     "La dictée du composer ou le chat texte restent utilisables.";
+  const LOCK_PENDING_TEXT =
+    "Vérification du mode local en cours : la reconnaissance vocale reste coupée tant que " +
+    "/api/status n'a pas répondu.";
 
   //: Verrou d'envoi automatique : une phrase finale n'ouvre qu'un seul tour, et une
   //: phrase repetee par le moteur dans la meme fenetre n'est pas renvoyee.
@@ -170,16 +176,23 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   function syncControls() {
     const talk = node("voice-talk");
     if (talk) {
+      // Fail-closed : etat inconnu = verrou, jusqu'a la reponse de /api/status.
+      const blocked = !lockKnown || localLock;
       talk.textContent = view.wantListen ? "Arrêter l'écoute" : "Parler";
       talk.setAttribute("aria-pressed", view.wantListen ? "true" : "false");
-      talk.disabled = localLock;
-      talk.title = localLock ? LOCAL_LOCK_TEXT : "";
+      talk.disabled = blocked;
+      talk.title = blocked ? (lockKnown ? LOCAL_LOCK_TEXT : LOCK_PENDING_TEXT) : "";
     }
     const mute = node("voice-mute");
     if (mute) {
       mute.textContent = view.muted ? "Reprendre" : "Muet";
       mute.setAttribute("aria-pressed", view.muted ? "true" : "false");
-      mute.disabled = localLock;
+      mute.disabled = !lockKnown || localLock;
+    }
+    const reset = node("voice-consent-reset");
+    if (reset) {
+      // Le retrait d'accord n'existe que lorsqu'un accord a ete donne.
+      reset.hidden = !view.consent;
     }
     const tts = node("voice-tts");
     if (tts) {
@@ -492,10 +505,10 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   }
 
   function toggleTalk() {
-    if (localLock) {
-      // Meme si le bouton etait force, le verrou local gagne.
+    if (!lockKnown || localLock) {
+      // Meme si le bouton etait force, le verrou (ou l'etat inconnu) gagne.
       stopListening();
-      setStatus(LOCAL_LOCK_TEXT);
+      setStatus(lockKnown ? LOCAL_LOCK_TEXT : LOCK_PENDING_TEXT);
       return;
     }
     if (view.wantListen) {
@@ -517,7 +530,7 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   }
 
   function toggleMute() {
-    if (localLock) return;
+    if (!lockKnown || localLock) return;
     view.muted = !view.muted;
     if (view.muted) {
       if (restartTimer) window.clearTimeout(restartTimer);
@@ -861,7 +874,8 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     if (button) button.setAttribute("aria-expanded", "true");
     mirrorThread();
     syncControls();
-    if (localLock) setStatus(LOCAL_LOCK_TEXT);
+    if (!lockKnown) setStatus(LOCK_PENDING_TEXT);
+    else if (localLock) setStatus(LOCAL_LOCK_TEXT);
     startLoop();
     modal.focus({ preventScroll: true });
   }
@@ -928,6 +942,7 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
 
   //: Point d'entree d'app.js : le verrou local vient de /api/status (relu au chargement).
   function setLocalLock(locked) {
+    lockKnown = true;
     localLock = Boolean(locked);
     if (localLock) {
       hideConsent();
@@ -936,6 +951,18 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     } else if (view.open && node("voice-status") && !node("voice-status").hidden) {
       setStatus("");
     }
+    syncControls();
+  }
+
+  //: Retire l'accord donne : la prochaine fois, Parler redemande le consentement.
+  function consentReset() {
+    view.consent = false;
+    writeFlag("uh.voicecockpit.stt-consent", false);
+    stopListening();
+    hideConsent();
+    setStatus(
+      "Accord retiré : la reconnaissance vocale ne se relancera pas sans un nouvel accord.",
+    );
     syncControls();
   }
 
@@ -1052,6 +1079,8 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     if (allow) allow.addEventListener("click", () => consentAllow());
     const deny = node("voice-consent-deny");
     if (deny) deny.addEventListener("click", () => consentDeny());
+    const reset = node("voice-consent-reset");
+    if (reset) reset.addEventListener("click", () => consentReset());
 
     document.addEventListener("keydown", onKeyDown);
     const messages = node("messages");

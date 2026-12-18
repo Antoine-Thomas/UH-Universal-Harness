@@ -135,12 +135,27 @@ def test_browser_recognition_asks_consent_before_any_listening() -> None:
 def test_local_only_lock_cuts_browser_recognition() -> None:
     code = VOICE.read_text(encoding="utf-8")
     assert "function setLocalLock(" in code
-    assert "talk.disabled = localLock;" in code
+    assert "const blocked = !lockKnown || localLock;" in code, (
+        "fail-closed : état inconnu avant /api/status = verrou"
+    )
+    assert "let lockKnown = false;" in code
+    assert "if (!lockKnown || localLock) {" in code, "toggleTalk garde aussi l'état inconnu"
     assert "Mode local strict (local-only)" in code
     script = script_text()
     assert "voiceCockpit.setLocalLock(state.remoteLocked);" in script, (
         "le verrou de /api/status doit atteindre le cockpit"
     )
+
+
+def test_the_consent_can_be_withdrawn() -> None:
+    code = VOICE.read_text(encoding="utf-8")
+    assert "function consentReset(" in code
+    assert 'writeFlag("uh.voicecockpit.stt-consent", false)' in code
+    assert "Accord retiré" in code
+    page = html_text()
+    assert 'id="voice-consent-reset"' in page
+    assert "Retirer mon accord" in page
+    assert "reset.hidden = !view.consent;" in code, "le lien n'apparaît que si un accord existe"
 
 
 def test_the_status_route_reports_the_local_only_lock(

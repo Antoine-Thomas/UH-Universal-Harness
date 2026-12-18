@@ -51,9 +51,12 @@ JavaScript.
   Google (Chrome) ou Microsoft (Edge) — hors du contrôle de UH et de la politique
   audio serveur. Un panneau de consentement explicite (`#voice-consent`, mémorisé
   dans `localStorage uh.voicecockpit.stt-consent`) s'affiche avant le premier
-  usage ; refuser laisse le chat texte et la dictée du composer intacts. Quand
-  l'interrupteur global `--local-only` / `UH_ALLOW_REMOTE=0` est actif
-  (`/api/status.remote_locked`), le bouton *Parler* est désactivé et la
+  usage ; refuser laisse le chat texte et la dictée du composer intacts. Le lien
+  `#voice-consent-reset` (« Retirer mon accord ») efface l'accord et redemande le
+  consentement au prochain *Parler*. **Fail-closed** : tant que `/api/status` n'a
+  pas répondu, l'état est inconnu et *Parler* reste désactivé (« Vérification du
+  mode local… »). Quand l'interrupteur global `--local-only` / `UH_ALLOW_REMOTE=0`
+  est actif (`/api/status.remote_locked`), le bouton *Parler* est désactivé et la
   reconnaissance ne démarre jamais. Le micro (`getUserMedia`) est coupé à la
   fermeture de la fenêtre, sur *Stop* et au `pagehide`.
 - Reuses `Store`, `ChatSession` and the provider layer unchanged: **no SQLite

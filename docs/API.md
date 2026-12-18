@@ -257,7 +257,7 @@ voice-open  voice-backdrop  voice-cockpit  voice-title  voice-fullscreen  voice-
 voice-canvas  voice-caption  voice-preview  voice-mode-bubble  voice-mode-curve
 voice-thread  voice-talk  voice-send  voice-mute  voice-tts  voice-caption-toggle
 voice-stop  voice-status  voice-consent  voice-consent-title  voice-consent-allow
-voice-consent-deny
+voice-consent-deny  voice-consent-reset
 files-view  files-crumbs  files-refresh  files-hint  files-list  tab-files
 files-preview  files-preview-name  files-preview-meta  files-preview-body  files-attach
 git-log  git-hint  git-more  git-status  git-changes  git-diff  git-message  git-commit

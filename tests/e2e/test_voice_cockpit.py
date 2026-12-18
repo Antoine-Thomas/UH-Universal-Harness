@@ -562,3 +562,75 @@ def test_stop_and_close_cut_the_microphone_stream(browser, server) -> None:
         )
     finally:
         context.close()
+
+
+def test_talk_is_disabled_until_the_status_answers(browser, server) -> None:
+    """Fail-closed : avant /api/status, Parler est grisé — pas de fenêtre sous verrou."""
+    context = browser.new_context()
+    context.add_init_script(f"({FAKE_ENGINE})();")
+    page = context.new_page()
+    held: list = []
+    page.route("**/api/status*", lambda route: held.append(route))
+    try:
+        page.goto(server.url, wait_until="domcontentloaded")
+        page.wait_for_selector("#input", timeout=30000)
+        page.wait_for_timeout(400)
+        page.click("#voice-open")
+        talk = page.locator("#voice-talk")
+        expect(talk).to_be_disabled(timeout=3000)
+        expect(page.locator("#voice-status")).to_contain_text("Vérification du mode local")
+        page.evaluate("() => document.getElementById('voice-talk').click()")
+        page.wait_for_timeout(200)
+        assert page.evaluate("() => window.__recStarts") == 0, "aucun démarrage avant la réponse"
+        assert len(held) == 1, "la requête /api/status est bien retenue"
+
+        # Le serveur répond « verrouillé » : le bouton reste grisé, l'explication change.
+        held[0].fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "version": "0.0.0-test",
+                    "provider": "",
+                    "model": "",
+                    "terminal": False,
+                    "remote_locked": True,
+                    "install": {},
+                }
+            ),
+        )
+        expect(page.locator("#voice-status")).to_contain_text("local-only", timeout=5000)
+        expect(talk).to_be_disabled()
+        assert page.evaluate("() => window.__recStarts") == 0
+    finally:
+        context.close()
+
+
+def test_withdrawing_consent_stops_listening_and_asks_again(browser, server) -> None:
+    context, page = open_voice_app(browser, server)
+    try:
+        page.click("#voice-open")
+        start_listening(page)
+        page.wait_for_function("() => window.__recStarts >= 1", timeout=5000)
+        reset = page.locator("#voice-consent-reset")
+        expect(reset).to_be_visible(timeout=5000)
+        expect(reset).to_contain_text("Retirer mon accord")
+
+        page.click("#voice-consent-reset")
+        expect(reset).to_be_hidden()
+        assert page.evaluate("() => localStorage.getItem('uh.voicecockpit.stt-consent')") == "0"
+        expect(page.locator("#voice-status")).to_contain_text("Accord retiré")
+        page.wait_for_function(
+            "() => !window.__micTracks || window.__micTracks.every(t => t.readyState === 'ended')",
+            timeout=5000,
+        )
+        starts_before = page.evaluate("() => window.__recStarts")
+        page.click("#voice-talk")
+        expect(page.locator("#voice-consent")).to_be_visible(timeout=5000)
+        assert page.evaluate("() => window.__recStarts") == starts_before, (
+            "sans nouvel accord, rien ne redémarre"
+        )
+        page.click("#voice-consent-allow")
+        page.wait_for_function(f"() => window.__recStarts > {starts_before}", timeout=5000)
+    finally:
+        context.close()

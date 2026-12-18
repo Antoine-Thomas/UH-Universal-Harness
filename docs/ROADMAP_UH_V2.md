@@ -3867,7 +3867,10 @@ Contrat du lot :
   de Google/Microsoft, hors de la politique audio serveur. Ajouté : panneau de
   consentement explicite avant le premier usage (`#voice-consent`, mémorisé dans
   `localStorage uh.voicecockpit.stt-consent` ; refuser laisse le chat texte et la dictée
-  du composer intacts) ; `/api/status` expose `remote_locked` et, quand
+  du composer intacts ; lien « Retirer mon accord » `#voice-consent-reset` qui efface
+  l'accord et redemande le consentement au prochain *Parler*) ; **fail-closed** : tant que
+  `/api/status` n'a pas répondu, l'état est inconnu et *Parler* reste désactivé
+  (« Vérification du mode local… ») ; `/api/status` expose `remote_locked` et, quand
   `--local-only` / `UH_ALLOW_REMOTE=0` est actif, `#voice-talk` est désactivé et la
   reconnaissance ne démarre jamais (même forcée). Micro coupé à la fermeture, sur
   *Stop* et au `pagehide`. Envoi vocal par `sendMessage(text)` sans écraser le
@@ -3880,13 +3883,14 @@ Contrat du lot :
   `tests/e2e/test_voice_cockpit.py` (nouveau), `docs/API.md`, `docs/WEB_DESIGN.md`,
   `CHANGELOG.md` (`[Unreleased]`), captures `docs/assets/voice-cockpit/`.
 - **Preuves** : `node --check` sur `voice.js` et `app.js`, `tests/test_web_voice_cockpit.py`
-  (12 garde-fous + verrou `/api/status`) + `test_static_modules.py` + `test_web_api_docs.py`
-  + `test_web_french_ui.py` + `test_web_layout.py` + `test_web_ux.py` = 107 passed ;
-  `tests/e2e/test_voice_cockpit.py` = 17 passed (ouverture, modes, plein écran + fil,
+  (14 garde-fous + verrou `/api/status`) + `test_static_modules.py` + `test_web_api_docs.py`
+  + `test_web_french_ui.py` + `test_web_layout.py` + `test_web_ux.py` = 109 passed ;
+  `tests/e2e/test_voice_cockpit.py` = 19 passed (ouverture, modes, plein écran + fil,
   Échap, envoi auto sur phrase finale, Envoyer maintenant, Stop, Voix de l'IA, sous-titre,
-  repli sans reconnaissance, micro refusé, consentement refusé/accepté/mémorisé, verrou
-  local-only, brouillon préservé, phrase répétée envoyée une fois, micro coupé par Stop
-  et par la fermeture). Captures : `docs/assets/voice-cockpit/01…09*.png`.
+  repli sans reconnaissance, micro refusé, consentement refusé/accepté/mémorisé/retiré,
+  verrou local-only, fail-closed avant `/api/status`, brouillon préservé, phrase répétée
+  envoyée une fois, micro coupé par Stop et par la fermeture). Captures :
+  `docs/assets/voice-cockpit/01…09*.png`.
 - **Décision de version (relecture)** : la 1.11.3 part de `main` **sans** ce lot ; la voix
   vise la 1.12.0 après relecture hunk par hunk sur la PR brouillon. Rien n'est poussé
   sans `UH_PUSH_OK=1` posé par l'opérateur.
