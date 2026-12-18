@@ -512,11 +512,11 @@
       <button type="button" id="voice-stop" class="voice-btn voice-danger">Stop</button>
     </div>
     <button type="button" id="voice-consent-reset" class="voice-link" hidden>Retirer mon accord de reconnaissance vocale</button>
-    <div id="voice-consent" class="voice-consent" role="alertdialog"
+    <div id="voice-consent" class="voice-stt-consent" role="alertdialog"
          aria-labelledby="voice-consent-title" hidden>
-      <p id="voice-consent-title" class="voice-consent-title">Avant de parler : la voix sort de cette machine</p>
-      <p class="voice-consent-text">La reconnaissance vocale du navigateur (Chrome, Edge) envoie l'audio du micro aux serveurs de Google ou de Microsoft. UH ne peut pas l'en empêcher, et le mode local-only coupe cette fonction. Refuser ne bloque ni le chat texte ni la dictée du composer.</p>
-      <div class="voice-consent-actions">
+      <p id="voice-consent-title" class="voice-stt-consent-title">Avant de parler : la voix sort de cette machine</p>
+      <p class="voice-stt-consent-text">La reconnaissance vocale du navigateur (Chrome, Edge) envoie l'audio du micro aux serveurs de Google ou de Microsoft. UH ne peut pas l'en empêcher, et le mode local-only coupe cette fonction. Refuser ne bloque ni le chat texte ni la dictée du composer.</p>
+      <div class="voice-stt-consent-actions">
         <button type="button" id="voice-consent-allow" class="voice-btn voice-danger">Autoriser l'envoi au navigateur</button>
         <button type="button" id="voice-consent-deny" class="voice-btn">Refuser (tout reste ici)</button>
       </div>

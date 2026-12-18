@@ -3883,7 +3883,7 @@ Contrat du lot :
   `tests/e2e/test_voice_cockpit.py` (nouveau), `docs/API.md`, `docs/WEB_DESIGN.md`,
   `CHANGELOG.md` (`[Unreleased]`), captures `docs/assets/voice-cockpit/`.
 - **Preuves** : `node --check` sur `voice.js` et `app.js`, `tests/test_web_voice_cockpit.py`
-  (14 garde-fous + verrou `/api/status`) + `test_static_modules.py` + `test_web_api_docs.py`
+  (14 tests source, verrou `/api/status` compris) + `test_static_modules.py` + `test_web_api_docs.py`
   + `test_web_french_ui.py` + `test_web_layout.py` + `test_web_ux.py` = 109 passed ;
   `tests/e2e/test_voice_cockpit.py` = 19 passed (ouverture, modes, plein écran + fil,
   Échap, envoi auto sur phrase finale, Envoyer maintenant, Stop, Voix de l'IA, sous-titre,

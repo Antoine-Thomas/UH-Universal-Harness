@@ -2962,8 +2962,11 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
 }
 .voice-status[hidden] { display: none; }
 /* Consentement de la reconnaissance vocale : Chrome/Edge envoient l'audio a un
-   tiers. Encadre en dore (avertissement), jamais masque par defaut sans accord. */
-.voice-consent {
+   tiers. Encadre en dore (avertissement), jamais masque par defaut sans accord.
+   Prefixe `voice-stt-consent` (et non `voice-consent`) : le panneau Voix utilise
+   deja `.voice-consent` pour ses cases de consentement ; la collision stylait le
+   label par-dessus la case et bloquait le clic (e2e CI teste_voice_browser). */
+.voice-cockpit .voice-stt-consent {
   margin: 0 18px 12px;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -2971,23 +2974,23 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   border-radius: 10px;
   background: var(--tool);
 }
-.voice-consent[hidden] { display: none; }
-.voice-consent-title {
+.voice-cockpit .voice-stt-consent[hidden] { display: none; }
+.voice-cockpit .voice-stt-consent-title {
   margin: 0 0 4px;
   font-size: 13px;
   font-weight: 650;
   color: var(--text);
 }
-.voice-consent-text {
+.voice-cockpit .voice-stt-consent-text {
   margin: 0 0 10px;
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--text);
 }
-.voice-consent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.voice-cockpit .voice-stt-consent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Retrait de l'accord de reconnaissance : un lien discret, visible seulement
    quand un accord existe (localStorage n'est pas une prison). */
-.voice-link {
+.voice-cockpit .voice-link {
   align-self: flex-start;
   margin: 0 18px 10px;
   padding: 2px 0;
@@ -2999,9 +3002,9 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   text-decoration: underline;
   cursor: pointer;
 }
-.voice-link[hidden] { display: none; }
-.voice-link:hover { color: var(--text); }
-.voice-link:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.voice-cockpit .voice-link[hidden] { display: none; }
+.voice-cockpit .voice-link:hover { color: var(--text); }
+.voice-cockpit .voice-link:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 @media (max-width: 768px) {
   .voice-cockpit {
     width: 100vw;

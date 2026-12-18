@@ -9,6 +9,7 @@ sans casser le chat texte. Le rendu réel est prouvé par
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -156,6 +157,24 @@ def test_the_consent_can_be_withdrawn() -> None:
     assert 'id="voice-consent-reset"' in page
     assert "Retirer mon accord" in page
     assert "reset.hidden = !view.consent;" in code, "le lien n'apparaît que si un accord existe"
+
+
+def test_the_cockpit_does_not_restyle_the_voice_panel_checkboxes() -> None:
+    """Régression CI : `.voice-consent` est la classe des labels du panneau Voix.
+
+    Le panneau Voix pose `className = "voice-consent"` sur ses deux cases de
+    consentement (texte Mistral, XTTS lourd). Le bloc CSS du cockpit avait repris ce
+    nom : le label héritait padding/bordure, recouvrait la case et le clic Playwright
+    ne passait plus (`<label class="voice-consent"> intercepts pointer events`).
+    """
+    css = css_text()
+    block = css.split("/* Cockpit vocal", 1)[1]
+    assert "voice-stt-consent" in block, "le panneau du cockpit a son propre préfixe"
+    assert not re.search(r"^\.voice-consent(?![a-z0-9-])", block, re.M), (
+        "aucune règle du cockpit ne doit viser .voice-consent (classe du panneau Voix)"
+    )
+    panel = script_text(only="app.js")
+    assert 'className = "voice-consent"' in panel, "le panneau Voix garde sa classe"
 
 
 def test_the_status_route_reports_the_local_only_lock(
