@@ -95,6 +95,16 @@ def open_voice_app(browser, server, *, width: int = 1280, height: int = 800):
     page.goto(server.url, wait_until="domcontentloaded")
     page.wait_for_selector("#input", timeout=30000)
     page.wait_for_timeout(1500)
+    if width <= 1200:
+        # En dessous de 1200 px le panneau de configuration est un tiroir overlay
+        # qui s'ouvre seul au premier lancement (aucun fournisseur) et recouvre le
+        # composer : on le referme par son bouton, comme l'utilisateur.
+        for _ in range(3):
+            classes_now = page.get_attribute("#layout", "class") or ""
+            if "right-collapsed" in classes_now:
+                break
+            page.click("#panel-toggle")
+            page.wait_for_timeout(250)
     return context, page
 
 
@@ -152,21 +162,35 @@ def test_dock_reserves_space_above_the_composer_without_covering_it(browser, ser
         composer = box(page, "#composer")
         messages = box(page, "#messages")
         assert cockpit["height"] > 0 and cockpit["width"] > 0
+        assert cockpit["height"] <= 280, (
+            f"le bandeau n'est pas un plein écran mobile (100dvh) : {cockpit}"
+        )
         assert cockpit["bottom"] <= composer["top"] + 2, (
             f"le bandeau doit être AU-DESSUS du composer {cockpit} vs {composer}"
         )
         assert composer["top"] >= cockpit["bottom"] - 2
-        assert messages["height"] > 0, "la zone des messages garde de la place"
+        assert composer["bottom"] <= viewport["height"] + 1, (
+            f"le composer doit rester dans la fenêtre: {composer}"
+        )
+        assert messages["height"] >= 100, "la zone des messages garde de la place"
 
         for selector in ("#composer", "#input", "#send"):
             assert not overlaps(cockpit, box(page, selector)), (
                 f"{selector} ne doit jamais être recouvert par le bandeau"
             )
-        right_display = display(page, ".rightbar")
-        if right_display != "none":
-            right = box(page, ".rightbar")
-            if right["width"] > 0:
-                assert not overlaps(cockpit, right), "la colonne de droite reste libre"
+        # La colonne de droite n'est dans le flux qu'au-delà de 1200 px ; en dessous
+        # c'est un tiroir overlay hors flux (le tester ici ne mesurerait pas le lot).
+        right = page.eval_on_selector(
+            ".rightbar",
+            """el => {
+                const r = el.getBoundingClientRect();
+                const cs = getComputedStyle(el);
+                return {width: r.width, height: r.height, left: r.left, right: r.right,
+                        top: r.top, bottom: r.bottom, position: cs.position, display: cs.display};
+            }""",
+        )
+        if right["display"] != "none" and right["position"] != "fixed" and right["width"] > 0:
+            assert not overlaps(cockpit, right), "la colonne de droite reste libre"
 
         # Aucun bouton du bandeau n'est coupé, à 1280 comme à 390 px.
         geometry = page.eval_on_selector(
@@ -286,6 +310,56 @@ def test_docked_and_fullscreen_are_mutually_exclusive(browser, server) -> None:
         assert page.get_attribute(MODAL, "aria-modal") is None
         assert display(page, "#voice-backdrop") == "none"
         assert not page.evaluate("() => document.body.classList.contains('modal-open')")
+    finally:
+        context.close()
+
+
+def test_the_modal_still_fits_a_390px_viewport(browser, server) -> None:
+    """Le nœud vit désormais dans `.main` (overflow-x: hidden sur mobile) : la modale
+    doit rester entière, centrée et au-dessus du voile, exactement comme avant."""
+    context, page = open_voice_app(browser, server, width=390, height=844)
+    try:
+        page.click("#voice-open")
+        assert display(page, MODAL) == "flex"
+        assert page.get_attribute(MODAL, "role") == "dialog"
+        assert page.get_attribute(MODAL, "aria-modal") == "true"
+        assert display(page, "#voice-backdrop") != "none"
+
+        modal = box(page, MODAL)
+        assert modal["left"] >= -1 and modal["right"] <= 391, f"modale hors écran: {modal}"
+        assert modal["top"] >= -1 and modal["bottom"] <= 845, f"modale hors écran: {modal}"
+        assert abs((modal["left"] + modal["width"] / 2) - 195) <= 2, "centrée horizontalement"
+
+        backdrop = box(page, "#voice-backdrop")
+        assert backdrop["width"] >= 390 and backdrop["height"] >= 844
+
+        geometry = page.eval_on_selector(
+            MODAL,
+            """host => {
+                const rect = host.getBoundingClientRect();
+                const buttons = [...host.querySelectorAll('button')].filter(b => {
+                    const style = getComputedStyle(b);
+                    return style.display !== 'none' && !b.hidden && b.offsetParent !== null;
+                });
+                return {
+                    scrollWidth: host.scrollWidth,
+                    clientWidth: host.clientWidth,
+                    host: {top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom},
+                    buttons: buttons.map(b => ({id: b.id, rect: b.getBoundingClientRect().toJSON()})),
+                };
+            }""",
+        )
+        assert geometry["scrollWidth"] <= geometry["clientWidth"] + 1, "pas de débordement"
+        for item in geometry["buttons"]:
+            r = item["rect"]
+            assert r["width"] > 0 and r["height"] > 0, f"bouton invisible {item}"
+            assert r["left"] >= geometry["host"]["left"] - 1, f"bouton coupé à gauche {item}"
+            assert r["right"] <= geometry["host"]["right"] + 1, f"bouton coupé à droite {item}"
+
+        # La croix est atteignable et referme la modale (voile + page rendus au chat).
+        page.click("#voice-close")
+        assert display(page, MODAL) == "none"
+        assert display(page, "#voice-backdrop") == "none"
     finally:
         context.close()
 

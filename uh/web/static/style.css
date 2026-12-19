@@ -2784,6 +2784,9 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   transform: none;
   inset: auto;
   width: auto;
+  /* La modale mobile (<= 768 px) est pleine hauteur (100dvh) : le bandeau doit la
+     reprendre explicitement, sinon il occupe tout l'écran et pousse le composer. */
+  height: auto;
   max-height: none;
   min-height: 0;
   flex: 0 0 auto;
@@ -2794,8 +2797,8 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   box-shadow: none;
   overflow: hidden;
 }
-/* Exclusivité des états : un cockpit ne peut pas être à la fois ancré et plein écran. */
-.voice-cockpit.voice-docked.voice-full { position: static; }
+/* En-tête réduit, pas de fil ni de modes : le bandeau tient au-dessus du composer
+   (la garde d'exclusivité ancré / plein écran est dans voice.js, pas en CSS). */
 .voice-cockpit.voice-docked .voice-head {
   padding: 6px 12px 2px;
   align-items: center;
