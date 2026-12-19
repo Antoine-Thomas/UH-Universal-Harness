@@ -263,7 +263,7 @@ model.
 
 ## Status
 
-Version `1.11.2` in `pyproject.toml` and `uh/__init__.py`. A merge to `main` is **not** a release:
+Version `1.11.3` in `pyproject.toml` and `uh/__init__.py`. A merge to `main` is **not** a release:
 publishing needs a version bump, a finished changelog, a tag and a GitHub Release
 ([docs/RELEASING.md](docs/RELEASING.md)), so PyPI can lag `main` and the two are not
 interchangeable.
