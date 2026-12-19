@@ -82,6 +82,9 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   const view = {
     open: false,
     full: false,
+    //: Mode ancre : bandeau dans le flux de `.main`, au-dessus du composeur. Une
+    //: preference affichee (comme tts), pas un etat du tour ; defaut = modale.
+    docked: readFlag("uh.voicecockpit.docked", false),
     mode: "bubble",
     subtitle: true,
     tts: readFlag("uh.voicecockpit.tts", true),
@@ -209,6 +212,11 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
       full.setAttribute("aria-pressed", view.full ? "true" : "false");
       full.textContent = view.full ? "⤡ Réduire" : "⤢ Plein écran";
     }
+    const dock = node("voice-dock");
+    if (dock) {
+      dock.setAttribute("aria-pressed", view.docked ? "true" : "false");
+      dock.textContent = view.docked ? "Détacher du chat" : "Ancrer au chat";
+    }
     const bubble = node("voice-mode-bubble");
     const curve = node("voice-mode-curve");
     if (bubble && curve) {
@@ -292,6 +300,16 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     micStarting = true;
     try {
       micStream = await media.getUserMedia({ audio: true });
+      // Un micro debranche (ou coupe par le systeme) termine sa piste sans erreur :
+      // sans cette ecoute, l'anneau restait "a l'ecoute" sur un flux mort.
+      for (const track of micStream.getTracks()) {
+        track.addEventListener("ended", () => {
+          if (!micStream || !micStream.getTracks().includes(track) || !view.wantListen) return;
+          view.wantListen = false;
+          setStatus("Micro débranché ou coupé — le chat texte reste utilisable.");
+          stopCapture();
+        });
+      }
       audioCtx = new Ctx();
       if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
         audioCtx.resume().catch(() => {});
@@ -845,8 +863,48 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   // --- ouverture / plein ecran -------------------------------------------------
   let opener = null;
 
+  // --- mode ancre -------------------------------------------------------------
+  // Le cockpit est un seul composant a deux etats : modale (dialog, voile, piege de
+  // tabulation) ou bandeau (region, dans le flux de .main, au-dessus du composer).
+  function applyDock() {
+    const modal = node("voice-cockpit");
+    if (!modal) return;
+    modal.classList.toggle("voice-docked", view.docked);
+    if (view.docked) {
+      modal.setAttribute("role", "region");
+      modal.removeAttribute("aria-modal");
+    } else {
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+    }
+    const backdrop = node("voice-backdrop");
+    // Le voile n'existe qu'en modale ouverte : en bandeau il n'y a rien à assombrir,
+    // et repasser en plein écran depuis l'ancrage doit le retrouver.
+    if (backdrop) backdrop.hidden = view.docked || !view.open;
+    const openBtn = node("voice-open");
+    if (openBtn) {
+      // Un bandeau n'est pas un dialogue : l'annonce suit l'etat reel.
+      if (view.docked) openBtn.removeAttribute("aria-haspopup");
+      else openBtn.setAttribute("aria-haspopup", "dialog");
+    }
+  }
+
+  function setDocked(next) {
+    const wanted = Boolean(next);
+    // Exclusivite : plein ecran et ancre ne sont jamais actifs ensemble.
+    if (wanted && view.full) setFull(false);
+    view.docked = wanted;
+    writeFlag("uh.voicecockpit.docked", view.docked);
+    applyDock();
+    // En bandeau la page n'est pas verrouillee (pas de body.modal-open) ; en modale
+    // ouverte elle l'est, comme avant.
+    if (view.open) document.body.classList.toggle("modal-open", !view.docked);
+    syncControls();
+  }
+
   function setFull(next) {
     view.full = Boolean(next);
+    if (view.full && view.docked) setDocked(false);
     const modal = node("voice-cockpit");
     if (modal) modal.classList.toggle("voice-full", view.full);
     setCaption(
@@ -863,13 +921,14 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
 
   function openCockpit(trigger) {
     const modal = node("voice-cockpit");
-    const backdrop = node("voice-backdrop");
     if (!modal) return;
     opener = trigger || document.activeElement;
     view.open = true;
+    applyDock();
     modal.hidden = false;
-    if (backdrop) backdrop.hidden = false;
-    document.body.classList.add("modal-open");
+    // En ancre le chat reste defilable et tape : pas de verrou de page, pas de focus
+    // vole au composer. En modale, rien ne change par rapport a avant.
+    if (!view.docked) document.body.classList.add("modal-open");
     const button = node("voice-open");
     if (button) button.setAttribute("aria-expanded", "true");
     mirrorThread();
@@ -877,7 +936,7 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     if (!lockKnown) setStatus(LOCK_PENDING_TEXT);
     else if (localLock) setStatus(LOCAL_LOCK_TEXT);
     startLoop();
-    modal.focus({ preventScroll: true });
+    if (!view.docked) modal.focus({ preventScroll: true });
   }
 
   function closeCockpit() {
@@ -995,6 +1054,8 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
   function trapTab(event) {
     const modal = node("voice-cockpit");
     if (!modal || modal.hidden || event.key !== "Tab") return;
+    // Un bandeau n'est pas modal : la tabulation suit l'ordre normal du document.
+    if (view.docked) return;
     const nodes = focusables();
     if (!nodes.length) return;
     const first = nodes[0];
@@ -1013,6 +1074,9 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     const modal = node("voice-cockpit");
     if (!modal || modal.hidden) return;
     if (event.key === "Escape") {
+      // En mode ancre, le cockpit est un bandeau du chat : Echap ne ferme rien,
+      // la croix seule ferme. En modale, Echap est au cockpit (reduit puis ferme).
+      if (view.docked) return;
       // Echap appartient au cockpit tant qu'il est ouvert : sans l'arret, le meme
       // evenement repliait aussi le panneau de droite.
       event.stopImmediatePropagation();
@@ -1052,6 +1116,8 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     }
     const full = node("voice-fullscreen");
     if (full) full.addEventListener("click", () => setFull(!view.full));
+    const dock = node("voice-dock");
+    if (dock) dock.addEventListener("click", () => setDocked(!view.docked));
     const bubble = node("voice-mode-bubble");
     if (bubble) bubble.addEventListener("click", () => setMode("bubble"));
     const curve = node("voice-mode-curve");
@@ -1096,6 +1162,14 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
       stopListening();
       cancelSpeech();
     });
+    // Le bandeau ancre vit dans le flux de `.main`, juste au-dessus du composeur :
+    // un seul deplacement, fait une fois. En modale le cockpit reste `position: fixed`
+    // et `.layout` n'a ni transform ni filter : son centrage ne bouge pas.
+    const composer = node("composer");
+    if (composer && composer.parentNode && modal) {
+      composer.parentNode.insertBefore(modal, composer);
+    }
+    applyDock();
     syncControls();
   }
 
@@ -1128,6 +1202,10 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     open: openCockpit,
     close: closeCockpit,
     setLocalLock,
+    // Exposes pour les autres entrees d'interface (un pad MIDI ne fait qu'appeler
+    // ces gestes-la : Parler, ancrer, muet, stop).
+    toggleTalk,
+    setDocked,
     onToken,
     onAnswerDone,
     onTurnEnd,

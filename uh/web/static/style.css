@@ -2773,6 +2773,58 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   border: 0;
   z-index: 62;
 }
+/* Mode ancré : le cockpit quitte la surcouche et devient un bandeau DANS le flux de
+   `.main`, juste au-dessus du composer (voice.js l'y déplace une fois, au wire()).
+   `#messages` (flex: 1) rétrécit tout seul : rien n'est recouvert, ni #input, ni
+   #send, ni la colonne de droite. `min-height` et non `height` : à 390 px les
+   contrôles passent sur deux lignes, et un bandeau à hauteur fixe les couperait. */
+.voice-cockpit.voice-docked {
+  --voice-dock-h: 72px;
+  position: static;
+  transform: none;
+  inset: auto;
+  width: auto;
+  /* La modale mobile (<= 768 px) est pleine hauteur (100dvh) : le bandeau doit la
+     reprendre explicitement, sinon il occupe tout l'écran et pousse le composer. */
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  flex: 0 0 auto;
+  z-index: auto;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+/* En-tête réduit, pas de fil ni de modes : le bandeau tient au-dessus du composer
+   (la garde d'exclusivité ancré / plein écran est dans voice.js, pas en CSS). */
+.voice-cockpit.voice-docked .voice-head {
+  padding: 6px 12px 2px;
+  align-items: center;
+  border-bottom: 0;
+}
+.voice-cockpit.voice-docked .voice-titles strong { font-size: 13px; }
+.voice-cockpit.voice-docked .voice-sub { display: none; }
+.voice-cockpit.voice-docked .voice-modes,
+.voice-cockpit.voice-docked .voice-thread { display: none; }
+.voice-cockpit.voice-docked .voice-stage {
+  height: var(--voice-dock-h, 72px);
+  min-height: 0;
+  flex: none;
+  border-bottom: 0;
+}
+.voice-cockpit.voice-docked .voice-caption { display: none; }
+.voice-cockpit.voice-docked .voice-preview {
+  bottom: 2px;
+  font-size: 12.5px;
+}
+.voice-cockpit.voice-docked .voice-controls {
+  padding: 4px 12px 8px;
+  gap: 6px;
+}
+.voice-cockpit.voice-docked .voice-status { padding: 0 12px 8px; }
+.voice-cockpit.voice-docked .voice-stt-consent { margin: 0 12px 8px; }
 .voice-head {
   display: flex;
   align-items: flex-start;
