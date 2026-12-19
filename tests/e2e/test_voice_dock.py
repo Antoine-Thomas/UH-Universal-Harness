@@ -94,17 +94,22 @@ def open_voice_app(browser, server, *, width: int = 1280, height: int = 800):
     page = context.new_page()
     page.goto(server.url, wait_until="domcontentloaded")
     page.wait_for_selector("#input", timeout=30000)
+    # `#splash` couvre l'écran au démarrage et intercepte les clics : sur un runner
+    # lent il est encore là après 1,5 s (même garde que test_p5_ui_point2).
+    page.wait_for_selector("#splash", state="hidden", timeout=30000)
     page.wait_for_timeout(1500)
     if width <= 1200:
         # En dessous de 1200 px le panneau de configuration est un tiroir overlay
-        # qui s'ouvre seul au premier lancement (aucun fournisseur) et recouvre le
-        # composer : on le referme par son bouton, comme l'utilisateur.
-        for _ in range(3):
-            classes_now = page.get_attribute("#layout", "class") or ""
-            if "right-collapsed" in classes_now:
-                break
-            page.click("#panel-toggle")
-            page.wait_for_timeout(250)
+        # qui s'ouvre seul au premier lancement (aucun fournisseur). À 390 px il
+        # recouvre aussi son propre bouton `#panel-toggle` : on le ferme par la croix
+        # du tiroir (`#providers-close`), comme l'utilisateur.
+        classes_now = page.get_attribute("#layout", "class") or ""
+        if "right-collapsed" not in classes_now:
+            page.click("#providers-close")
+        page.wait_for_function(
+            "() => document.getElementById('layout').classList.contains('right-collapsed')",
+            timeout=5000,
+        )
     return context, page
 
 
@@ -145,6 +150,9 @@ def test_dock_reserves_space_above_the_composer_without_covering_it(browser, ser
         browser, server, width=viewport["width"], height=viewport["height"]
     )
     try:
+        # Hauteur de #messages AVANT ancrage : la référence ne dépend pas de
+        # l'environnement (bandeau « aucun fournisseur » présent sur un runner vierge).
+        messages_before = box(page, "#messages")["height"]
         page.click("#voice-open")
         assert page.get_attribute(MODAL, "role") == "dialog"
         page.click("#voice-dock")
@@ -172,7 +180,14 @@ def test_dock_reserves_space_above_the_composer_without_covering_it(browser, ser
         assert composer["bottom"] <= viewport["height"] + 1, (
             f"le composer doit rester dans la fenêtre: {composer}"
         )
-        assert messages["height"] >= 100, "la zone des messages garde de la place"
+        # Le bandeau ne prend que sa propre hauteur à la zone des messages (pas un
+        # seuil absolu : sur un runner vierge, topbar + bandeau de configuration
+        # laissent déjà peu de place à 390 px, avant même l'ancrage).
+        assert messages["height"] > 0, "la zone des messages n'est pas écrasée"
+        assert messages_before - messages["height"] <= cockpit["height"] + 2, (
+            f"le bandeau ne doit retirer que sa hauteur à #messages : "
+            f"{messages_before} -> {messages['height']} (bandeau {cockpit['height']})"
+        )
 
         for selector in ("#composer", "#input", "#send"):
             assert not overlaps(cockpit, box(page, selector)), (
