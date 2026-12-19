@@ -3828,3 +3828,71 @@ Quatre règles d'architecture tirées des retours techniques de la communauté, 
 2. **Benchmark comparatif 10 sessions (outil trivial vs sortie multi-Mo).** Mesurer la latence p95 de l'appel à l'exécution sur 10 sessions parallèles avec un outil léger (`echo`) puis avec une sortie de plusieurs Mo, afin de séparer objectivement le coût de création de sous-processus du travail CPU sur la boucle.
 3. **Plafonds de sortie et timeouts inscrits dans le contrat filaire `uh-uhb`.** Le répertoire de travail explicite, le délai maximal d'exécution et la troncature stricte de `stdout`/`stderr` sont appliqués dans le protocole serveur UHB, jamais délégués à l'interface.
 4. **Migration Rust derrière la frontière de processus, sans PyO3.** Le futur cœur Rust remplacera uniquement le démon **UHB** derrière le contrat filaire versionné `uh-uhb` (HTTP loopback / stdio) pour livrer un binaire statique unique sans embarquer de runtime Python.
+
+---
+
+## Lot Web — Cockpit vocal et mode plein écran (branche `feat/web-voice-cockpit`, en validation)
+
+**Statut : codé et prouvé sur branche dédiée — en attente de relecture (PR brouillon) et
+du GO de l'opérateur avant fusion. La 1.11.3 part de `main` sans ce lot ; la voix vise la
+1.12.0.** (Ne pas lire ce lot comme livré : seule la fusion et la release le rendent
+visible dans la fenêtre installée.)
+
+Contrat du lot :
+
+- **Ouverture** : bouton micro/onde `#voice-open` dans la barre de composition, juste
+  après « Joindre des fichiers », qui ouvre une **modale indépendante** `#voice-cockpit`
+  (même structure que `#plus-menu` : fond `rgba(8,10,14,0.72)`, titre, croix, anneau de
+  focus 2 px, piège de tabulation, `Échap`).
+- **Plein écran** : bouton `#voice-fullscreen` (ou `F11` dans la modale) qui étend la
+  fenêtre à tout l'écran (`.voice-cockpit.voice-full`, `100vw × 100dvh`) ; `Échap` réduit
+  d'abord, puis ferme. La vague et le fil de discussion restent visibles ensemble.
+- **Deux modes visuels commutables** (`#voice-mode-bubble` / `#voice-mode-curve`) :
+  *Bulle vocale* (anneaux organiques) et *Courbe synthétique* (oscilloscope + spectre),
+  dessinés en Canvas 2D haute densité (`devicePixelRatio` plafonné à 2, 60 FPS),
+  émeraude `#2dd4bf` pour la voix utilisateur (`AnalyserNode` sur `getUserMedia`), dorée
+  `#fdc502` pendant le flux de tokens et la voix de l'IA. Sous-titre masquable
+  (`#voice-caption-toggle`) pour la « bulle pure ».
+- **Conversation mains libres** : `SpeechRecognition` (fr-FR, continu) affiche l'interim
+  dans `#voice-preview` et **envoie automatiquement** la phrase finale par la porte
+  unique du composer (`submitComposer`) ; boutons *Envoyer maintenant* (`#voice-send`),
+  *Muet / Reprendre* (`#voice-mute`) et *Stop* (`#voice-stop`, coupe `speechSynthesis` et
+  le tour). Interrupteur *Voix de l'IA* (`#voice-tts`, `speechSynthesis` locale, phrase
+  par phrase, choix mémorisé dans `localStorage`).
+- **Repli propre** : sans `SpeechRecognition` ou micro refusé, un message français dans
+  `#voice-status` et le chat texte reste utilisable. Aucune dépendance externe, aucun
+  CDN, CSP inchangée (`script-src 'self'`, `style-src 'self'`), module MIT original
+  (`uh/web/static/voice.js`, ~1000 lignes) sans copie de `kopiro/siriwave`.
+- **Vie privée (relecture)** : `SpeechRecognition` envoie l'audio du micro aux serveurs
+  de Google/Microsoft, hors de la politique audio serveur. Ajouté : panneau de
+  consentement explicite avant le premier usage (`#voice-consent`, mémorisé dans
+  `localStorage uh.voicecockpit.stt-consent` ; refuser laisse le chat texte et la dictée
+  du composer intacts ; lien « Retirer mon accord » `#voice-consent-reset` qui efface
+  l'accord et redemande le consentement au prochain *Parler*) ; **fail-closed** : tant que
+  `/api/status` n'a pas répondu, l'état est inconnu et *Parler* reste désactivé
+  (« Vérification du mode local… ») ; `/api/status` expose `remote_locked` et, quand
+  `--local-only` / `UH_ALLOW_REMOTE=0` est actif, `#voice-talk` est désactivé et la
+  reconnaissance ne démarre jamais (même forcée). Micro coupé à la fermeture, sur
+  *Stop* et au `pagehide`. Envoi vocal par `sendMessage(text)` sans écraser le
+  brouillon du composer ; verrou d'envoi automatique (une phrase finale = un tour,
+  phrase répétée dans les 2,5 s ignorée).
+- **Fils touchés** : `uh/web/static/voice.js` (nouveau), `index.html`, `style.css`,
+  `app.js` (import, instance, `setLocalLock`, `onToken` / `onAnswerDone` / `onTurnEnd`),
+  `uh/web/app.py` (`remote_locked` dans `/api/status`), `tests/_static_source.py`,
+  `tests/test_static_modules.py`, `tests/test_web_voice_cockpit.py` (nouveau),
+  `tests/e2e/test_voice_cockpit.py` (nouveau), `docs/API.md`, `docs/WEB_DESIGN.md`,
+  `CHANGELOG.md` (`[Unreleased]`), captures `docs/assets/voice-cockpit/`.
+- **Preuves** : `node --check` sur `voice.js` et `app.js`, `tests/test_web_voice_cockpit.py`
+  (14 tests source, verrou `/api/status` compris) + `test_static_modules.py` + `test_web_api_docs.py`
+  + `test_web_french_ui.py` + `test_web_layout.py` + `test_web_ux.py` = 109 passed ;
+  `tests/e2e/test_voice_cockpit.py` = 19 passed (ouverture, modes, plein écran + fil,
+  Échap, envoi auto sur phrase finale, Envoyer maintenant, Stop, Voix de l'IA, sous-titre,
+  repli sans reconnaissance, micro refusé, consentement refusé/accepté/mémorisé/retiré,
+  verrou local-only, fail-closed avant `/api/status`, brouillon préservé, phrase répétée
+  envoyée une fois, micro coupé par Stop et par la fermeture). Captures :
+  `docs/assets/voice-cockpit/01…09*.png`.
+- **Décision de version (relecture)** : la 1.11.3 part de `main` **sans** ce lot ; la voix
+  vise la 1.12.0 après relecture hunk par hunk sur la PR brouillon. Rien n'est poussé
+  sans `UH_PUSH_OK=1` posé par l'opérateur.
+- **Reste avant fusion** : PR brouillon ouverte (push opérateur), relecture, CI verte,
+  GO explicite, puis release 1.12.0.

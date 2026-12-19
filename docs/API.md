@@ -49,7 +49,7 @@ come back", which nothing else in the product could.
 | GET | `/favicon.ico` | — | `204`, empty. The page declares its icon as a data URI; this route answers the request a browser makes anyway (bookmark bar, "add to home screen") without a 404 in the console |
 | GET | `/apple-touch-icon.png` | — | `204`, empty — same rule as `/favicon.ico` |
 | GET | `/apple-touch-icon-precomposed.png` | — | `204`, empty — same rule as `/favicon.ico` |
-| GET | `/api/status?session_id=` | — | `{version, provider, model, provider_error, sessions, store, schema_version, terminal, workspace}` — le couple `provider`/`model` est celui de la **session** quand `session_id` est fourni, sinon le défaut global (Porte B : l'en-tête annonçait le défaut pendant qu'une session tournait sur un autre modèle) |
+| GET | `/api/status?session_id=` | — | `{version, provider, model, provider_error, sessions, store, schema_version, terminal, workspace, remote_locked}` — le couple `provider`/`model` est celui de la **session** quand `session_id` est fourni, sinon le défaut global (Porte B : l'en-tête annonçait le défaut pendant qu'une session tournait sur un autre modèle) ; `remote_locked` est l'interrupteur global `--local-only` / `UH_ALLOW_REMOTE=0` (relu à chaque appel) |
 | GET | `/api/commands` | — | `{commands: [{name, aliases, help, args, group}]}` |
 | GET | `/api/sessions` | `?limit=` | `{sessions: [{…, short_id}]}` |
 | POST | `/api/sessions` | `{title?}` | `{session: {…, short_id}}` |
@@ -253,6 +253,11 @@ project-add  project-path  projects-hint  projects-list  projects-refresh  proje
 runs-clean  runs-hint  runs-list  tab-projects
 plus-backdrop  plus-close  plus-empty  plus-filters  plus-import  plus-title
 plus-menu  plus-dictate  media-warning
+voice-open  voice-backdrop  voice-cockpit  voice-title  voice-fullscreen  voice-close
+voice-canvas  voice-caption  voice-preview  voice-mode-bubble  voice-mode-curve
+voice-thread  voice-talk  voice-send  voice-mute  voice-tts  voice-caption-toggle
+voice-stop  voice-status  voice-consent  voice-consent-title  voice-consent-allow
+voice-consent-deny  voice-consent-reset
 files-view  files-crumbs  files-refresh  files-hint  files-list  tab-files
 files-preview  files-preview-name  files-preview-meta  files-preview-body  files-attach
 git-log  git-hint  git-more  git-status  git-changes  git-diff  git-message  git-commit

@@ -1206,6 +1206,10 @@ def create_app(
             "schema_version": schema,
             "terminal": app.state.settings.allow_terminal,
             "workspace": str(app.state.settings.workspace),
+            # Interrupteur global (--local-only / UH_ALLOW_REMOTE=0) : le cockpit vocal
+            # coupe la reconnaissance du navigateur quand il est actif, car Chrome/Edge
+            # envoient l'audio du micro a un tiers hors du controle de UH.
+            "remote_locked": router_policy.remote_locked(),
             "install": _install_info(),
         }
 

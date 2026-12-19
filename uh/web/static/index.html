@@ -191,6 +191,16 @@
             </div>
           </div>
         </div>
+        <!-- Cockpit vocal : une modale independante, comme « Joindre des fichiers ».
+             Elle porte sa propre vague (canvas) et le fil de discussion en direct. -->
+        <button type="button" id="voice-open" class="icon-button voice-open"
+                title="Cockpit vocal : parler à UH et voir la vague" aria-label="Ouvrir le cockpit vocal"
+                aria-haspopup="dialog" aria-expanded="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none"
+               stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h2l2-6 3 12 3-15 3 13 2-4h3"></path>
+          </svg>
+        </button>
         <p id="media-warning" class="media-warning" hidden></p>
         <button type="button" id="mic" class="icon-button" title="Dicter : enregistrer un message au micro" aria-label="Dicter : enregistrer un message au micro" aria-pressed="false" hidden>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none"
@@ -463,6 +473,55 @@
         </div>
       </div>
     </aside>
+  </div>
+
+  <!-- Cockpit vocal (modale independante) : vague reactive + discussion visible.
+       Meme structure que la modale « Joindre des fichiers » : fond assombri, titre,
+       croix, anneau de focus, Echap et piege de tabulation. Le plein ecran etend la
+       fenetre a tout l'ecran sans cacher le fil. -->
+  <div id="voice-backdrop" class="voice-backdrop" hidden></div>
+  <div id="voice-cockpit" class="voice-cockpit" role="dialog" aria-modal="true"
+       aria-labelledby="voice-title" tabindex="-1" hidden>
+    <div class="voice-head">
+      <div class="voice-titles">
+        <strong id="voice-title">Cockpit vocal</strong>
+        <span class="voice-sub">Parlez librement : la phrase part dès qu'elle est finie. La discussion reste lisible sous la vague.</span>
+      </div>
+      <div class="voice-head-actions">
+        <button type="button" id="voice-fullscreen" class="voice-head-btn" aria-pressed="false"
+                title="Plein écran (F11)">⤢ Plein écran</button>
+        <button type="button" id="voice-close" class="voice-close" aria-label="Fermer">×</button>
+      </div>
+    </div>
+    <div class="voice-stage">
+      <canvas id="voice-canvas" class="voice-canvas" aria-hidden="true"></canvas>
+      <p id="voice-caption" class="voice-caption" aria-live="polite">Prêt — cliquez sur Parler</p>
+      <p id="voice-preview" class="voice-preview" aria-live="polite" hidden></p>
+    </div>
+    <div class="voice-modes" role="tablist" aria-label="Mode de visualisation">
+      <button type="button" id="voice-mode-bubble" class="voice-mode active" role="tab" aria-selected="true">Bulle vocale</button>
+      <button type="button" id="voice-mode-curve" class="voice-mode" role="tab" aria-selected="false">Courbe synthétique</button>
+    </div>
+    <div id="voice-thread" class="voice-thread" role="log" aria-live="polite" aria-label="Discussion en direct"></div>
+    <div class="voice-controls">
+      <button type="button" id="voice-talk" class="voice-btn voice-primary" aria-pressed="false">Parler</button>
+      <button type="button" id="voice-send" class="voice-btn" disabled>Envoyer maintenant</button>
+      <button type="button" id="voice-mute" class="voice-btn" aria-pressed="false">Muet</button>
+      <button type="button" id="voice-tts" class="voice-switch" role="switch" aria-checked="true">Voix de l'IA : oui</button>
+      <button type="button" id="voice-caption-toggle" class="voice-switch" role="switch" aria-checked="true">Sous-titre : oui</button>
+      <button type="button" id="voice-stop" class="voice-btn voice-danger">Stop</button>
+    </div>
+    <button type="button" id="voice-consent-reset" class="voice-link" hidden>Retirer mon accord de reconnaissance vocale</button>
+    <div id="voice-consent" class="voice-stt-consent" role="alertdialog"
+         aria-labelledby="voice-consent-title" hidden>
+      <p id="voice-consent-title" class="voice-stt-consent-title">Avant de parler : la voix sort de cette machine</p>
+      <p class="voice-stt-consent-text">La reconnaissance vocale du navigateur (Chrome, Edge) envoie l'audio du micro aux serveurs de Google ou de Microsoft. UH ne peut pas l'en empêcher, et le mode local-only coupe cette fonction. Refuser ne bloque ni le chat texte ni la dictée du composer.</p>
+      <div class="voice-stt-consent-actions">
+        <button type="button" id="voice-consent-allow" class="voice-btn voice-danger">Autoriser l'envoi au navigateur</button>
+        <button type="button" id="voice-consent-deny" class="voice-btn">Refuser (tout reste ici)</button>
+      </div>
+    </div>
+    <p id="voice-status" class="voice-status" role="status" aria-live="polite" hidden></p>
   </div>
 
   <div id="palette" class="palette" hidden>

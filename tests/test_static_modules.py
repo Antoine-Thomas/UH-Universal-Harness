@@ -23,6 +23,7 @@ MODULES = {
     "audio.js": "createAudio",
     "machine.js": "createMachinePanel",
     "decision.js": "createDecisionView",
+    "voice.js": "createVoiceCockpit",
 }
 
 

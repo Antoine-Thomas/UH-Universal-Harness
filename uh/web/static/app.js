@@ -5,6 +5,7 @@ import { renderMarkdown } from "./markdown.js";
 import { drawCards, drawToolCardsInMessage, maybeVideoCard } from "./cards.js";
 import { linkCards } from "./links.js";
 import { createAudio } from "./audio.js";
+import { createVoiceCockpit } from "./voice.js";
 import { createDecisionView } from "./decision.js";
 import { createTransport } from "./transport.js";
 import { createEnginePanel, createMachinePanel } from "./machine.js";
@@ -43,6 +44,8 @@ const state = {
   //: must ask about the model that will actually receive the image.
   kind: "",
   model: "",
+  //: Verrou global --local-only / UH_ALLOW_REMOTE=0, tel que /api/status le rapporte.
+  remoteLocked: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -307,6 +310,24 @@ const audio = createAudio({
   heavyConsentGiven: () => heavyConsentGiven(),
 });
 const speakBox = audio.speakBox;
+
+// --- cockpit vocal ------------------------------------------------------- #
+// Le module possede sa fenetre, son canvas et ses moteurs (micro, reconnaissance,
+// synthese locale). Il n'ecrit jamais dans l'etat : l'envoi d'une phrase passe par
+// la meme porte que le composer (`submitComposer`), l'arret par `stopTurn`.
+const voiceCockpit = createVoiceCockpit({
+  canSend: () => canSend(),
+  send: (text) => {
+    // Pas `input.value = text` : le brouillon en cours reste dans le champ. Le tour
+    // vocal part par la meme porte que le composer, sans ecraser ce que l'operateur
+    // avait commence a taper.
+    if (!canSend()) return;
+    sendMessage(text);
+  },
+  stopTurn: () => {
+    if (state.streaming) stopTurn().catch(() => {});
+  },
+});
 
 // Les noms de fichiers que le message porte déjà comme artefacts. Une image
 // Markdown qui les nomme est retirée du texte : elle est dessinée juste en
@@ -1302,6 +1323,10 @@ async function loadStatus() {
     ? `UH ${status.version} · fournisseur : ${provider}${status.model ? ` · modèle : ${status.model}` : ""}`
     : `UH ${status.version} · aucun fournisseur configuré`;
   $("terminal-warning").hidden = !status.terminal;
+  // Interrupteur global --local-only / UH_ALLOW_REMOTE=0 : le cockpit vocal coupe
+  // alors la reconnaissance du navigateur (Chrome/Edge envoient la voix a un tiers).
+  state.remoteLocked = Boolean(status.remote_locked);
+  voiceCockpit.setLocalLock(state.remoteLocked);
   // Which copy of UH is answering. "The fixes never reach me" was a two-install
   // problem, and the interface said nothing about it.
   const install = status.install || {};
@@ -3079,6 +3104,7 @@ async function sendMessage(text, options = {}) {
           guardedStep("token", () => {
             assistantText += data.text || "";
             assistantContent.textContent = assistantText;
+            voiceCockpit.onToken();
             // Le premier token rend l'indicateur d'attente inutile : il disparaît au
             // lieu de rester dans le fil avec un « depuis 30 s » périmé.
             for (const stale of document.querySelectorAll(".msg.waiting")) stale.remove();
@@ -3299,6 +3325,7 @@ async function sendMessage(text, options = {}) {
                 artifacts: artifactFiles,
               });
               maybeVideoCard(assistant, assistantText, { session: state.sessionId });
+              if (!failed) voiceCockpit.onAnswerDone(assistantText);
             }
           });
         }
@@ -3325,6 +3352,7 @@ async function sendMessage(text, options = {}) {
     if (stallTimer) window.clearTimeout(stallTimer);
     state.streaming = false;
     state.abort = null;
+    voiceCockpit.onTurnEnd();
     $("send").disabled = false;
     $("stop").disabled = true;
     if (failed && !stallFired) restoreDraft(text);
@@ -8041,6 +8069,7 @@ async function boot() {
   wireLayout();
   wireAttachments();
   wireMic();
+  voiceCockpit.wire();
   wireChips();
   wireComposer();
   wireViewStale();

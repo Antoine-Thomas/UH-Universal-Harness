@@ -2731,3 +2731,303 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
    refusée n'est pas une image cassée muette. */
 .gallery-item.loading .gallery-img { opacity: 0.35; }
 .gallery-open { display: block; cursor: zoom-in; }
+
+/* Cockpit vocal — modale independante, plein ecran, fil de discussion lisible.
+   Meme finition que « Joindre des fichiers » : fond assombri 0.72, titre, croix,
+   anneau de focus 2 px, palette emeraude (#2dd4bf) / doree (#fdc502). */
+.voice-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 10, 14, 0.72);
+  backdrop-filter: blur(2px);
+  z-index: 60;
+}
+.voice-backdrop[hidden], .voice-cockpit[hidden] { display: none; }
+.voice-cockpit {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 61;
+  width: min(880px, 94vw);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.38);
+}
+.voice-cockpit:focus { outline: none; }
+.voice-cockpit.voice-full {
+  top: 0;
+  left: 0;
+  transform: none;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  border: 0;
+  z-index: 62;
+}
+.voice-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.voice-titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.voice-titles strong { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.voice-sub { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.voice-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.voice-cockpit .voice-head-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tool);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.voice-cockpit .voice-head-btn:hover { background: var(--accent-soft); }
+.voice-cockpit .voice-head-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.voice-cockpit .voice-close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.voice-cockpit .voice-close:hover { background: var(--accent-soft); color: var(--text); }
+.voice-stage {
+  position: relative;
+  flex: none;
+  height: 232px;
+  min-height: 160px;
+  background:
+    radial-gradient(520px 220px at 50% 45%, var(--accent-soft) 0%, transparent 70%),
+    var(--tool);
+  border-bottom: 1px solid var(--border);
+}
+.voice-cockpit.voice-full .voice-stage { flex: 1 1 auto; height: auto; min-height: 180px; }
+.voice-canvas { display: block; width: 100%; height: 100%; }
+.voice-caption, .voice-preview {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  text-align: center;
+  pointer-events: none;
+}
+.voice-caption { bottom: 10px; font-size: 12px; color: var(--muted); }
+.voice-preview {
+  bottom: 32px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-preview[hidden] { display: none; }
+.voice-stage.voice-no-sub .voice-caption,
+.voice-stage.voice-no-sub .voice-preview { display: none; }
+.voice-modes {
+  display: flex;
+  gap: 8px;
+  padding: 10px 18px 0;
+}
+.voice-cockpit .voice-mode {
+  min-height: 32px;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.voice-cockpit .voice-mode:hover { color: var(--text); background: var(--accent-soft); }
+.voice-cockpit .voice-mode.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.voice-thread {
+  flex: 1 1 auto;
+  min-height: 92px;
+  max-height: 34vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  margin-top: 10px;
+}
+.voice-cockpit.voice-full .voice-thread { max-height: none; min-height: 140px; }
+.voice-msg {
+  padding: 6px 10px;
+  border-left: 3px solid var(--border);
+  border-radius: 6px;
+  background: var(--tool);
+}
+.voice-msg-user { border-left-color: #2dd4bf; }
+.voice-msg-assistant { border-left-color: #fdc502; }
+.voice-msg.failed { border-left-color: var(--error); }
+.voice-msg-role {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.voice-msg-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.voice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+}
+.voice-cockpit .voice-btn, .voice-cockpit .voice-switch {
+  min-height: 34px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--tool);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.voice-cockpit .voice-btn:hover, .voice-cockpit .voice-switch:hover { background: var(--accent-soft); }
+.voice-cockpit .voice-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.voice-cockpit .voice-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 600;
+}
+.voice-cockpit .voice-primary[aria-pressed="true"] {
+  background: #2dd4bf;
+  border-color: #2dd4bf;
+  color: #08211f;
+}
+.voice-cockpit .voice-danger { color: var(--error); border-color: var(--error); }
+.voice-cockpit .voice-switch[aria-checked="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.voice-cockpit .voice-btn:focus-visible,
+.voice-cockpit .voice-switch:focus-visible,
+.voice-cockpit .voice-mode:focus-visible,
+.voice-cockpit .voice-head-btn:focus-visible,
+.voice-cockpit .voice-close:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.voice-status {
+  margin: 0;
+  padding: 0 18px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.voice-status[hidden] { display: none; }
+/* Consentement de la reconnaissance vocale : Chrome/Edge envoient l'audio a un
+   tiers. Encadre en dore (avertissement), jamais masque par defaut sans accord.
+   Prefixe `voice-stt-consent` (et non `voice-consent`) : le panneau Voix utilise
+   deja `.voice-consent` pour ses cases de consentement ; la collision stylait le
+   label par-dessus la case et bloquait le clic (e2e CI teste_voice_browser). */
+.voice-cockpit .voice-stt-consent {
+  margin: 0 18px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--highlight);
+  border-radius: 10px;
+  background: var(--tool);
+}
+.voice-cockpit .voice-stt-consent[hidden] { display: none; }
+.voice-cockpit .voice-stt-consent-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.voice-cockpit .voice-stt-consent-text {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.voice-cockpit .voice-stt-consent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Retrait de l'accord de reconnaissance : un lien discret, visible seulement
+   quand un accord existe (localStorage n'est pas une prison). */
+.voice-cockpit .voice-link {
+  align-self: flex-start;
+  margin: 0 18px 10px;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--link);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.voice-cockpit .voice-link[hidden] { display: none; }
+.voice-cockpit .voice-link:hover { color: var(--text); }
+.voice-cockpit .voice-link:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .voice-cockpit {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    border: 0;
+  }
+  .voice-sub { display: none; }
+  .voice-cockpit .voice-btn,
+  .voice-cockpit .voice-switch,
+  .voice-cockpit .voice-head-btn,
+  .voice-cockpit .voice-mode,
+  .voice-cockpit .voice-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .voice-stage { height: 34vh; }
+  .voice-thread { max-height: 26vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-cockpit .voice-btn,
+  .voice-cockpit .voice-switch,
+  .voice-cockpit .voice-mode,
+  .voice-cockpit .voice-head-btn { transition: none; }
+}
