@@ -25,6 +25,17 @@ pytestmark = pytest.mark.e2e
 
 MODAL = "#voice-cockpit"
 
+#: Le canvas est dimensionné par la boucle rAF (voice.js:787-796) : la condition
+#: `width > 0` est déjà vraie sur un canvas neuf (300x150 par défaut) avant la
+#: première frame. On attend donc la taille réelle, DPR comprise.
+CANVAS_SIZED = (
+    "() => { const c = document.getElementById('voice-canvas');"
+    " if (!c || !c.clientWidth || !c.clientHeight) return false;"
+    " const dpr = Math.min(2, window.devicePixelRatio || 1);"
+    " return c.width === Math.round(c.clientWidth * dpr)"
+    " && c.height === Math.round(c.clientHeight * dpr); }"
+)
+
 #: Doubles de la plateforme, identiques à test_voice_cockpit : synthèse inerte,
 #: reconnaissance pilotée par `window.__say`, micro = vrai flux Web Audio.
 FAKE_ENGINE = """
@@ -92,12 +103,26 @@ def open_voice_app(browser, server, *, width: int = 1280, height: int = 800):
     context = browser.new_context(viewport={"width": width, "height": height})
     context.add_init_script(f"({FAKE_ENGINE})();")
     page = context.new_page()
+    setup_answers: list[str] = []
+    page.on(
+        "response",
+        lambda r: setup_answers.append(r.url) if "/api/setup" in r.url else None,
+    )
     page.goto(server.url, wait_until="domcontentloaded")
     page.wait_for_selector("#input", timeout=30000)
     # `#splash` couvre l'écran au démarrage et intercepte les clics : sur un runner
     # lent il est encore là après 1,5 s (même garde que test_p5_ui_point2).
     page.wait_for_selector("#splash", state="hidden", timeout=30000)
     page.wait_for_timeout(1500)
+    # showSetupBanner() n'est pas attendu par boot (app.js:8104) : sur un runner
+    # lent, #setup-banner (142 px à 390 px) apparaît APRÈS la fin du boot et
+    # retire de la hauteur à #messages. On attend la réponse /api/setup pour que
+    # toute mesure de #messages parte d'une mise en page stable.
+    for _ in range(100):
+        if setup_answers:
+            break
+        page.wait_for_timeout(100)
+    page.wait_for_timeout(150)
     if width <= 1200:
         # En dessous de 1200 px le panneau de configuration est un tiroir overlay
         # qui s'ouvre seul au premier lancement (aucun fournisseur). À 390 px il
@@ -249,11 +274,7 @@ def test_the_canvas_resizes_after_docking(browser, server) -> None:
     context, page = open_voice_app(browser, server)
     try:
         page.click("#voice-open")
-        page.wait_for_function(
-            "() => { const c = document.getElementById('voice-canvas');"
-            " return c && c.width > 0 && c.height > 0; }",
-            timeout=5000,
-        )
+        page.wait_for_function(CANVAS_SIZED, timeout=5000)
 
         def metrics() -> dict:
             return page.eval_on_selector(
@@ -276,7 +297,9 @@ def test_the_canvas_resizes_after_docking(browser, server) -> None:
         assert before["height"] == round(before["clientHeight"] * before["dpr"])
 
         page.click("#voice-dock")
-        page.wait_for_timeout(400)
+        # Une frame rAF tourne après le changement de classe : on l'attend avant
+        # de lire les tailles (sinon on lit le canvas encore dimensionné en modale).
+        page.wait_for_function(CANVAS_SIZED, timeout=5000)
         after = metrics()
         assert after["clientWidth"] > 0 and after["clientHeight"] > 0
         assert after["clientWidth"] != before["clientWidth"], "la largeur du canvas change"
