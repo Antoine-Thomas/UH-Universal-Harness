@@ -253,7 +253,7 @@ project-add  project-path  projects-hint  projects-list  projects-refresh  proje
 runs-clean  runs-hint  runs-list  tab-projects
 plus-backdrop  plus-close  plus-empty  plus-filters  plus-import  plus-title
 plus-menu  plus-dictate  media-warning
-voice-open  voice-backdrop  voice-cockpit  voice-title  voice-fullscreen  voice-close
+voice-open  voice-backdrop  voice-cockpit  voice-title  voice-dock  voice-fullscreen  voice-close
 voice-canvas  voice-caption  voice-preview  voice-mode-bubble  voice-mode-curve
 voice-thread  voice-talk  voice-send  voice-mute  voice-tts  voice-caption-toggle
 voice-stop  voice-status  voice-consent  voice-consent-title  voice-consent-allow
