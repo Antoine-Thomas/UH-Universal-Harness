@@ -88,6 +88,19 @@ Conventions worth knowing:
   `/api/tags` (jusqu'à 2 s) et la mesure VRAM passent par
   `_card_reading_off_loop` → `asyncio.to_thread` ; le cockpit `127.0.0.1` reste
   réactif pendant ce calcul.
+- **Lot UX 1 — panneau mobile, boutons icône et composer ≤ 768 px** : le panneau
+  Configuration ne se déplie plus seul après le démarrage sur écran étroit (ni
+  après un rechargement automatique) ; seule une ouverture demandée
+  (`openProviders()`, clic sur ⚙, « Configurer une IA », deep link) le rouvre. Les
+  boutons icône du composer remettent `padding` à 0, centrent leur glyphe et
+  partagent une icône de 16 px (la vague du cockpit vocal n'est plus invisible).
+  Sous 768 px, le champ prend sa propre ligne pleine largeur et les boutons +
+  Envoyer passent dessous : le composer ne déborde plus à 390, 360 ni 320 px et
+  Envoyer n'est jamais tronqué. Desktop inchangé (champ 318/644 × 44, Envoyer
+  91 × 34, boutons 38 × 34). 5 tests e2e neufs (`tests/e2e/test_ux_lot1.py`) ;
+  le badge de confidentialité se replie au lieu d'être rogné à 360 px et moins ;
+  limite connue : avec le bandeau de configuration et le cockpit vocal ancré, le
+  transcript reste très court sur mobile (lot suivant).
 
 ### Changed
 

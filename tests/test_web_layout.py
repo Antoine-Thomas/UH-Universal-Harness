@@ -526,7 +526,7 @@ def test_the_providers_panel_is_loaded_once_and_stays_isolated() -> None:
     settings load beside it, not inside it.
     """
     script = script_text()
-    loader = script.split("function loadProviders() {", 1)[1].split("\n// Remote access", 1)[0]
+    loader = script.split("function loadProviders(", 1)[1].split("\n// Remote access", 1)[0]
 
     assert "if (state.providersPromise) return state.providersPromise" in loader, (
         "one in-flight promise, shared by every entry point"

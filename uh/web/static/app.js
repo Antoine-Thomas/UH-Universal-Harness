@@ -3656,9 +3656,10 @@ async function loadRouterSettings() {
   }
 }
 
-function loadProviders() {
+function loadProviders(options = {}) {
   // Coalesced: a second call while the first is in flight joins it. The promise
   // is cleared on settle, never on success alone, so a failed load is retryable.
+  const reveal = Boolean(options && options.reveal);
   if (state.providersPromise) return state.providersPromise;
   const panel = $("providers-panel");
   if (panel) panel.setAttribute("aria-busy", "true");
@@ -3667,9 +3668,10 @@ function loadProviders() {
       await fetchProviders();
       // A collapsed panel keeps `display:flex` but its grid column is 0 wide: the
       // rows are in the DOM and clipped, which reads as "the list never loaded"
-      // until the panel gets a real width. Re-assert it after the render, whatever
-      // the entry point was.
-      if (panel && panel.clientWidth === 0) {
+      // until the panel gets a real width. Only a user-requested open passes
+      // `reveal` (openProviders) : the boot and background refreshes must never
+      // unfold the overlay on narrow screens.
+      if (reveal && panel && panel.clientWidth === 0) {
         $("layout").classList.remove("right-collapsed");
       }
     } catch (error) {
@@ -6230,7 +6232,7 @@ function wireRole() {
 function openProviders() {
   $("layout").classList.remove("right-collapsed");
   $("providers-hint").textContent = "chargement…";
-  loadProviders().catch((error) => {
+  loadProviders({ reveal: true }).catch((error) => {
     // Keep whatever is on screen: an emptied list plus "error" reads as "you have
     // no providers", which is a different - and false - statement.
     $("providers-hint").textContent = `erreur de chargement : ${error.message}`;
