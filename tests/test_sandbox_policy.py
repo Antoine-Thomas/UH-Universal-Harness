@@ -91,11 +91,16 @@ def test_windows_appdata_is_refused_outside_the_real_temp_subtree(
     de cette racine restent refusés. Un lien qui sort de la racine est re-résolu et
     donc refusé lui aussi.
     """
-    base = Path(tmp_path.anchor) / "uh-synthetic-home" / "alice"
+    # Base inscriptible partout : sous tmp_path. L'exemption AppData/Temp est
+    # pilotée ci-dessous par tempfile.gettempdir monkeypatché, pas par
+    # l'emplacement réel de la base : viser tmp_path.anchor ("/" sur POSIX et
+    # macOS) créait /uh-synthetic-home, interdit sur les runners Linux/macOS.
+    base = tmp_path / "uh-synthetic-home" / "alice"
     monkeypatch.setattr(workspaces, "_home_dir", lambda: base.resolve())
     fake_temp = base / "AppData" / "Local" / "Temp"
     fake_temp.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(fake_temp))
+    (base / "AppData" / "Roaming").mkdir(parents=True, exist_ok=True)
 
     # 1. Le sous-arbre du vrai dossier temporaire est exempté.
     assert workspaces.secret_reason((fake_temp / "pytest-x" / "f.txt").resolve()) == ""
