@@ -1275,6 +1275,7 @@ def _chat_namespace(**overrides) -> argparse.Namespace:
         no_save=False,
         new=False,
         debug=False,
+        allow_terminal=False,
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -1324,6 +1325,13 @@ def _build_chat_session(
     stream = False if args.no_stream else bool(cfg.get("stream"))
     max_iterations = max(1, int(cfg.get("max_iterations") or DEFAULT_MAX_ITERATIONS))
     toolsets = build_toolsets(workspace)
+    # Opt-in explicite, comme le web : sans --allow-terminal le terminal n'est
+    # pas offert en console. Avec le drapeau, seul `terminal` est autorisé en
+    # plus, via `terminal_opt_in` ; la session reste sans mode (pas de profil
+    # dev, rien d'autre n'est élargi).
+    allow_terminal = bool(getattr(args, "allow_terminal", False))
+    if not allow_terminal:
+        toolsets.pop("terminal", None)
 
     store: Store | None = None
     if not args.no_save:
@@ -1346,6 +1354,7 @@ def _build_chat_session(
         stream=stream,
         store=store,
         max_iterations=max_iterations,
+        terminal_opt_in=allow_terminal,
         announce=announce,
         remote_locked=router_policy.remote_locked(),
     )
@@ -2747,6 +2756,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     chat.add_argument("--workspace", help="workspace directory for the file/terminal tools")
+    chat.add_argument(
+        "--allow-terminal",
+        action="store_true",
+        help="enable the terminal toolset in chat (dangerous, off by default)",
+    )
     chat.add_argument(
         "--max-iterations",
         type=int,

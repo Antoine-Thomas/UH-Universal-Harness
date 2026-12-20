@@ -3155,13 +3155,21 @@ ce qui est mesuré.
   hors du dossier de run → `PermissionError` ; `urllib` vers le même puits → 200
   (`uhb/tools/execute.py:350-355,403-431`).
 - **Aucun accord par commande en dev.** Il n'existe aucun approbateur dans
-  `uh/toolsets/terminal.py` ; la seule porte est un drapeau de processus,
-  `--allow-terminal` (`uh/web/app.py:346`), désactivé par défaut
-  (`allow_terminal: bool = False`, `uh/web/app.py:547`). La console `uh chat` ne passe
-  aucun mode : la porte de lecture seule reste ouverte (`uh/console.py:541-544`).
-- **Une phrase du produit est fausse et se corrige dans ce commit** :
-  `uh/toolsets/terminal.py:193` dit « le terminal reste réservé au mode dev avec
-  approbation ». Il n'y a pas d'approbation ; il y a un drapeau.
+  `uh/toolsets/terminal.py` ; la seule porte est un drapeau explicite,
+  `--allow-terminal` (`uh/web/app.py:346`, désactivé par défaut
+  `allow_terminal: bool = False`, `uh/web/app.py:547`), et `--allow-terminal` en
+  `uh chat` (opt-in explicite du seul terminal ; la session reste sans mode, aucun
+  profil `dev`, rien d'autre n'est élargi). Un mode vide (UHB muet, console sans mode)
+  retire `terminal` de l'offre (fail-closed), y compris `uh web --allow-terminal` quand
+  UHB est arrêté ; la console interactive `uh` (sans sous-commande) n'a pas de
+  drapeau et n'offre donc plus le terminal (utiliser `uh chat --allow-terminal`) ;
+  le 01/12 la console `uh chat` ne passait aucun mode et la porte de lecture seule
+  restait ouverte.
+- **Une phrase du produit était fausse, corrigée** : `uh/toolsets/terminal.py` disait
+  « le terminal reste réservé au mode dev avec approbation ». Il n'y a pas
+  d'approbation ; il y a un drapeau, et le module dit désormais opt-in explicite
+  (`--allow-terminal`, web et `uh chat`), hors mode lecture seule, aucun approbateur
+  branché en production.
 - **L'interface le montre déjà** : `/api/tools/status` publie `terminal`
   (`uh/web/app.py:989,3621`), la bande de données affiche « activé : le modèle peut
   lancer des commandes » (`uh/web/static/app.js:6298-6300`) et un bandeau
@@ -3199,6 +3207,9 @@ ou une commande que le garde ne reconnaît pas.
 **Décisions à trancher :** (a) refuser au niveau du socket, avec liste blanche par mode ;
 (b) exiger une approbation par commande en dev (l'interface a déjà son ancre : statut et
 bandeau) ; (c) exécuter dans une frontière sans réseau (conteneur, objet de tâche).
+Note phase 1 terminal (20/12) : `READ_ONLY_MODES` ne contient que `chat` ; `observe` et
+`review` offrent donc encore `terminal` avec `--allow-terminal` — décision de politique
+à poser dans UHB (hors lot courant).
 **Une approbation n'est pas une isolation** : (b) déplace la décision humaine, elle ne
 crée pas de frontière. Le choix se mesure sur le coût d'un faux positif autant que sur
 la fuite.

@@ -459,6 +459,25 @@ def _router_explainer(session: "ChatSession") -> Optional[Callable[[str], Option
     withheld_creation = set(getattr(session, "last_withheld", None) or [])
 
     def explain(name: str) -> Optional[dict]:
+        causes = list(getattr(session, "_withheld_causes", None) or [])
+        current_mode = str(getattr(session, "mode", "") or "")
+        if (
+            name == "terminal"
+            and name in withheld_creation
+            and "mode" in causes
+            and not current_mode
+        ):
+            return {
+                "error": (
+                    "`terminal` n'est pas offert tant que le mode n'est pas connu "
+                    "(mode vide : UHB n'a pas répondu, ou console sans mode explicite) ; "
+                    "fail-closed, rien n'a été exécuté."
+                ),
+                "type": "forbidden",
+                "tool": name,
+                "reason": "mode_forbidden",
+                "mode": current_mode,
+            }
         if name in withheld_creation:
             # G54/G13 : le mode n'est pas la cause, et le taire laissait le modèle
             # inventer « chat (lecture seule) » (mesuré le 06/12). Le refus porte donc
@@ -551,6 +570,7 @@ class ChatSession:
         params: Optional[dict] = None,
         role: Optional[dict] = None,
         mode: str = "",
+        terminal_opt_in: bool = False,
         allow_remote_fallback: bool = True,
         remote_locked: bool = False,
     ) -> None:
@@ -582,6 +602,11 @@ class ChatSession:
         #: "dev", …). Empty means "unknown": the mode gate then stays open, because
         #: guessing a read-only profile would withhold tools for no reason.
         self.mode: str = str(mode or "")
+        #: Opt-in explicite du terminal en console (`uh chat --allow-terminal`) :
+        #: n'ouvre QUE `terminal` quand le mode est vide, rien d'autre (pas de
+        #: bascule en profil dev : le garde-fou d'image et les autres outils
+        #: restent inchangés). Le web n'utilise jamais ce drapeau.
+        self.terminal_opt_in: bool = bool(terminal_opt_in)
         #: Tool names the mode withheld from this turn's offer (point 2).
         self.last_withheld: list[str] = []
         #: Pourquoi ces outils manquent : « mode » (lecture seule) ou « image »
@@ -847,6 +872,17 @@ class ChatSession:
         # `getattr`: a session built by hand (tests, a future caller that skips
         # __init__) has no `mode`, and an unknown mode must never break a turn.
         mode = str(getattr(self, "mode", "") or "")
+        if not mode:
+            # Fail-closed pour le terminal : un mode vide (UHB muet, console sans
+            # mode explicite) ne l'offre PLUS. Les autres outils gardent le
+            # comportement historique tant que C-2 n'est pas tranché.
+            kept = dict(toolsets)
+            if "terminal" in kept and not getattr(self, "terminal_opt_in", False):
+                kept.pop("terminal")
+                self.last_withheld = list(getattr(self, "last_withheld", None) or []) + ["terminal"]
+                self._withheld_causes.append("mode")
+            self.last_offered = uh_mode_gate.offered_names(kept)
+            return kept
         if not uh_mode_gate.is_read_only(mode):
             self.last_offered = uh_mode_gate.offered_names(toolsets)
             return toolsets
