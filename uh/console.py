@@ -1476,6 +1476,15 @@ class ChatSession:
         text = (raw or "").strip()
         if not text:
             raise ValueError("usage: /workspace <path>")
+        from . import workspaces as uh_workspaces
+
+        locked = uh_workspaces.locked_path()
+        if locked:
+            # Verrou posé depuis le panneau Projets (lot 3) : aucune bascule, ni ici ni
+            # dans le chat web, tant qu'il n'est pas levé.
+            raise ValueError(
+                f"workspace verrouillé sur {locked} : déverrouille-le dans le panneau Projets avant de basculer"
+            )
         target = Path(text).expanduser()
         if not target.exists():
             raise ValueError(f"no such directory: {target}")

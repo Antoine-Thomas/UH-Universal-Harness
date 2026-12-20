@@ -289,6 +289,32 @@
                    placeholder="Chemin d'un depot git" />
             <button id="project-add" class="ghost" type="button">Ajouter</button>
           </div>
+          <!-- Lot 3 : autorisation dossier par dossier et verrou du workspace. Le
+               registre vit dans $UH_HOME/allowed_workspaces.json ; config.toml n'est
+               jamais reecrit, et les racines du serveur MCP atelier ne bougent pas. -->
+          <div id="workspaces-box" class="workspace-box">
+            <div class="projects-head">
+              <strong>Dossier autorisé</strong>
+              <span id="workspace-hint" class="projects-hint">—</span>
+            </div>
+            <div class="projects-add">
+              <input id="workspace-path" class="projects-input" type="text" spellcheck="false"
+                     aria-label="Chemin absolu d'un dossier à autoriser"
+                     placeholder="Chemin absolu d'un sous-dossier précis" />
+              <button id="workspace-allow" class="ghost" type="button">Autoriser ce dossier</button>
+            </div>
+            <div class="workspace-row">
+              <label for="workspace-approved">Dossiers approuvés</label>
+              <select id="workspace-approved" class="projects-input" aria-label="Dossiers approuvés"></select>
+              <button id="workspace-forget" class="ghost" type="button" disabled>Retirer</button>
+            </div>
+            <div class="workspace-row">
+              <button id="workspace-lock" class="ghost" type="button" aria-pressed="false">Déverrouillé</button>
+              <code id="workspace-lock-path" class="projects-init-path"></code>
+              <span id="workspace-lock-hint" class="projects-hint"></span>
+            </div>
+            <p id="workspace-note" class="workspace-note">Les racines du serveur MCP atelier sont fixées au démarrage dans config.toml et ne sont pas modifiées à chaud.</p>
+          </div>
           <div class="runs-head">
             <strong>Runs UHB</strong>
             <span id="runs-hint" class="projects-hint">—</span>

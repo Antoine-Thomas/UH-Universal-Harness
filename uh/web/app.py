@@ -1584,7 +1584,16 @@ def create_app(
         running, and an old session keeps answering where it started.
         """
         from .. import projects as uh_projects
+        from .. import workspaces as uh_workspaces
 
+        locked = uh_workspaces.locked_path()
+        if locked:
+            # Le verrou (lot 3) fige le workspace actif quoi que demande l'appelant :
+            # ni la session ni le serveur ne bougent tant qu'il n'est pas levé.
+            raise HTTPException(
+                status_code=409,
+                detail=f"workspace verrouillé sur {locked} : déverrouille-le d'abord",
+            )
         raw = str(payload.get("path") or "").strip()
         if not raw:
             raise HTTPException(status_code=400, detail="path requis")
@@ -1614,6 +1623,74 @@ def create_app(
             session = _session_or_404(app, session_id)
             workspace = (session.get("metadata") or {}).get("workspace") or workspace
         return Path(workspace).expanduser().resolve()
+
+    # -- dossiers autorisés et verrou du workspace (lot 3) ------------------ #
+    # Le registre vit dans `$UH_HOME/allowed_workspaces.json` ; `config.toml` n'est
+    # jamais réécrit. Un chemin n'est accepté qu'après `resolve(strict=True)` et la
+    # politique `workspaces.protected_reason` (système, $UH_HOME, ~, ~/.ssh, racines de
+    # disque, dossiers personnels entiers refusés - leurs sous-dossiers passent).
+    @app.get("/api/workspaces", dependencies=[Depends(require_token)])
+    async def workspaces_list(session_id: str = "") -> dict:
+        from .. import workspaces as uh_workspaces
+
+        active = _active_workspace(app, session_id)
+        state = await asyncio.to_thread(uh_workspaces.load)
+        locked = bool(state["locked_path"])
+        return {
+            "ok": True,
+            "workspaces": state["allowed"],
+            "locked": locked,
+            "path": state["locked_path"],
+            "active": str(active),
+        }
+
+    @app.post("/api/workspaces/allow", dependencies=[Depends(require_token)])
+    async def workspaces_allow(payload: dict) -> dict:
+        from .. import workspaces as uh_workspaces
+
+        body = payload or {}
+        try:
+            result = await asyncio.to_thread(uh_workspaces.allow, str(body.get("path") or ""))
+        except uh_workspaces.WorkspacesError as exc:
+            raise HTTPException(status_code=int(exc.status), detail=str(exc)) from exc
+        return {"ok": True, **result}
+
+    @app.delete("/api/workspaces/allow", dependencies=[Depends(require_token)])
+    async def workspaces_forget(path: str = "") -> dict:
+        from .. import workspaces as uh_workspaces
+
+        try:
+            result = await asyncio.to_thread(uh_workspaces.forget, path)
+        except uh_workspaces.WorkspacesError as exc:
+            raise HTTPException(status_code=int(exc.status), detail=str(exc)) from exc
+        return {"ok": True, **result}
+
+    @app.post("/api/workspaces/lock", dependencies=[Depends(require_token)])
+    async def workspaces_lock(payload: dict) -> dict:
+        """Pose ou lève le verrou sur le workspace ACTIF de cette conversation."""
+        from .. import workspaces as uh_workspaces
+
+        body = payload or {}
+        want = body.get("locked")
+        if not isinstance(want, bool):
+            raise HTTPException(status_code=400, detail="locked doit être un booléen")
+        active = _active_workspace(app, str(body.get("session_id") or ""))
+        raw = str(body.get("path") or "").strip()
+        if want and raw:
+            try:
+                requested = Path(raw).expanduser().resolve(strict=True)
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=f"dossier introuvable : {raw}") from exc
+            if requested != active:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"ce n'est pas le workspace actif de cette conversation ({active})",
+                )
+        try:
+            state = await asyncio.to_thread(uh_workspaces.set_lock, want, active)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"écriture impossible : {exc}") from exc
+        return {"ok": True, "locked": state["locked"], "path": state["path"]}
 
     def _git_target(app, raw_path: str, session_id: str) -> Path:
         from .. import projects as uh_projects

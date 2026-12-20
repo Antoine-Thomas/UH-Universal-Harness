@@ -6391,6 +6391,16 @@ function wireProviders() {
   $("projects-refresh").addEventListener("click", () => { loadProjects(); loadRuns(); });
   $("project-add").addEventListener("click", addProject);
   $("git-init").addEventListener("click", initGit);
+  $("workspace-allow").addEventListener("click", allowWorkspace);
+  $("workspace-forget").addEventListener("click", forgetWorkspace);
+  $("workspace-lock").addEventListener("click", toggleWorkspaceLock);
+  $("workspace-approved").addEventListener("change", () => {
+    const chosen = $("workspace-approved").value || "";
+    // Un selecteur qui ne fait que montrer n'aide personne : choisir une entree
+    // pre-remplit le champ (l'utilisateur peut la retirer ou la reinscrire).
+    if (chosen) $("workspace-path").value = chosen;
+    $("workspace-forget").disabled = !chosen;
+  });
   $("runs-clean").addEventListener("click", cleanRuns);
   // One button in the topbar, next to the Dreams one: the data panel is a place,
   // not a tab you have to know about.
@@ -9184,6 +9194,7 @@ async function mountCloud(section) {
 // n'ecrit qu'une requete et on montre la reponse.
 
 const PROJECTS = { data: null, runs: null };
+const WORKSPACES = { data: null };
 
 function projectBadge(project) {
   if (!project.ok) return "hors service";
@@ -9247,7 +9258,18 @@ function renderProjects(data) {
   // accepte d'indexer, donc le seul dont les boutons peuvent dire la vérité.
   const current = projects.find((item) => item.current) || null;
   renderGitInitRow(current);
+  applyWorkspaceLock();
   if (current) renderGitChanges(current);
+}
+
+// Le verrou (lot 3) fige le workspace : les boutons de bascule le disent avant le clic,
+// et le serveur refuse de toute facon (409) tant qu'il n'est pas leve.
+function applyWorkspaceLock() {
+  const locked = Boolean(WORKSPACES.data && WORKSPACES.data.locked);
+  for (const button of document.querySelectorAll("#projects-list .project-switch")) {
+    button.disabled = locked;
+    button.title = locked ? "workspace verrouillé" : "";
+  }
 }
 
 // Le bouton « Initialiser Git » ne s'affiche que pour le workspace actif quand le
@@ -9282,9 +9304,127 @@ async function initGit() {
     hint.textContent = `dépôt créé (branche ${data.branch})`;
     await loadProjects();
     await loadGitLog();
-    say(`dépôt git initialisé : ${data.path}`, "ok");
   } catch (error) {
     hint.textContent = `refusé : ${error.message || error}`;
+  }
+}
+
+// ---- Lot 3 : dossiers autorisés et verrou du workspace -------------------- //
+
+function renderWorkspaces(data) {
+  const select = $("workspace-approved");
+  const hint = $("workspace-hint");
+  const lock = $("workspace-lock");
+  const lockPath = $("workspace-lock-path");
+  if (!select || !hint || !lock || !lockPath) return;
+  const rows = (data && data.workspaces) || [];
+  select.textContent = "";
+  const none = el("option");
+  none.value = "";
+  none.textContent = rows.length ? "—" : "Aucun dossier autorisé";
+  select.append(none);
+  for (const row of rows) {
+    const option = el("option");
+    option.value = row.path;
+    option.textContent = row.path;
+    select.append(option);
+  }
+  const locked = Boolean(data && data.locked);
+  hint.textContent = `${rows.length} dossier(s) autorise(s)${locked ? " · verrou actif" : ""}`;
+  lock.textContent = locked ? "Verrouillé" : "Déverrouillé";
+  lock.setAttribute("aria-pressed", locked ? "true" : "false");
+  lockPath.textContent = locked && data.path ? data.path : "";
+  const forget = $("workspace-forget");
+  if (forget) forget.disabled = !select.value;
+  applyWorkspaceLock();
+}
+
+async function loadWorkspaces() {
+  if (!$("workspace-approved")) return;
+  const query = state.sessionId ? `?session_id=${encodeURIComponent(state.sessionId)}` : "";
+  try {
+    const data = await api(`/api/workspaces${query}`);
+    WORKSPACES.data = data;
+    renderWorkspaces(data);
+  } catch (error) {
+    $("workspace-hint").textContent = "lecture impossible : " + (error.message || error);
+  }
+}
+
+async function allowWorkspace() {
+  const input = $("workspace-path");
+  const hint = $("workspace-hint");
+  const path = (input?.value || "").trim();
+  if (!path) {
+    if (hint) hint.textContent = "chemin requis";
+    return;
+  }
+  try {
+    const data = await api("/api/workspaces/allow", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    });
+    if (input) input.value = "";
+    const message = data.added
+      ? `dossier autorisé : ${data.path}`
+      : `déjà autorisé (couvert par ${data.covered_by || data.path})`;
+    await loadWorkspaces();
+    if (hint) hint.textContent = message;
+  } catch (error) {
+    if (hint) hint.textContent = "refusé : " + (error.message || error);
+  }
+}
+
+async function forgetWorkspace() {
+  const select = $("workspace-approved");
+  const hint = $("workspace-hint");
+  const path = (select?.value || "").trim();
+  if (!path) return;
+  const ok = window.confirm(
+    "Retirer ce dossier des dossiers autorisés ?\n" + path
+  );
+  if (!ok) return;
+  try {
+    const data = await api(`/api/workspaces/allow?path=${encodeURIComponent(path)}`, {
+      method: "DELETE",
+    });
+    await loadWorkspaces();
+    const message = data.removed ? `dossier retiré : ${path}` : `absent du registre : ${path}`;
+    if (hint) hint.textContent = message;
+  } catch (error) {
+    if (hint) hint.textContent = "refusé : " + (error.message || error);
+  }
+}
+
+async function toggleWorkspaceLock() {
+  const data = WORKSPACES.data || {};
+  const next = !data.locked;
+  const active = data.active || "";
+  const lockHint = $("workspace-lock-hint");
+  if (next) {
+    const ok = window.confirm(
+      "Verrouiller le workspace sur :\n" +
+        active +
+        "\n\nToute bascule (projet ou /workspace) sera refusée jusqu'au déverrouillage."
+    );
+    if (!ok) return;
+  }
+  const body = { locked: next };
+  if (state.sessionId) body.session_id = state.sessionId;
+  if (next) body.path = active;
+  try {
+    const result = await api("/api/workspaces/lock", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (lockHint) {
+      lockHint.textContent = result.locked
+        ? `verrouillé sur ${result.path}`
+        : "déverrouillé";
+    }
+    await loadWorkspaces();
+  } catch (error) {
+    if (lockHint) lockHint.textContent = "refusé : " + (error.message || error);
   }
 }
 
@@ -9294,6 +9434,7 @@ async function loadProjects() {
     const data = await api(`/api/projects${query}`);
     PROJECTS.data = data;
     renderProjects(data);
+    await loadWorkspaces();
     // Le journal suit la même lecture : un seul geste, deux panneaux cohérents.
     await loadGitLog();
   } catch (error) {
@@ -9314,13 +9455,12 @@ async function switchProject(path) {
   try {
     const result = await api("/api/projects/switch", {
       method: "POST",
-      body: { path, session_id: state.sessionId || "" },
+      body: JSON.stringify({ path, session_id: state.sessionId || "" }),
     });
     await loadProjects();
     await loadRuns();
-    say(`projet actif : ${result.workspace}`, "ok");
   } catch (error) {
-    say("bascule refusee : " + (error.message || error), "warn");
+    $("projects-hint").textContent = "bascule refusée : " + (error.message || error);
   }
 }
 
@@ -9329,12 +9469,11 @@ async function addProject() {
   const path = (input?.value || "").trim();
   if (!path) return;
   try {
-    await api("/api/projects/add", { method: "POST", body: { path } });
+    await api("/api/projects/add", { method: "POST", body: JSON.stringify({ path }) });
     if (input) input.value = "";
     await loadProjects();
-    say("projet ajoute", "ok");
   } catch (error) {
-    say("ajout refuse : " + (error.message || error), "warn");
+    $("projects-hint").textContent = "ajout refusé : " + (error.message || error);
   }
 }
 
@@ -9397,35 +9536,45 @@ async function loadRuns() {
 }
 
 async function runAction(runId, keep) {
+  let message = "";
   try {
     const result = await api("/api/runs", {
       method: "POST",
-      body: { action: "close", run: runId, keep },
+      body: JSON.stringify({ action: "close", run: runId, keep }),
     });
-    if (result.ok === false) say("UHB a refuse : " + (result.reason || "?"), "warn");
-    else say(keep ? `run archive : ${runId}` : `run supprime : ${runId}`, "ok");
+    if (result.ok === false) message = "UHB a refuse : " + (result.reason || "?");
+    else message = keep ? `run archive : ${runId}` : `run supprime : ${runId}`;
   } catch (error) {
-    say("action impossible : " + (error.message || error), "warn");
+    message = "action impossible : " + (error.message || error);
   }
   await loadRuns();
+  const hint = $("runs-hint");
+  if (hint && message) hint.textContent = message;
 }
 
 async function cleanRuns() {
   // Toujours en deux temps : la liste exacte d'abord, la suppression ensuite.
+  const hint = $("runs-hint");
+  const show = (text) => {
+    if (hint) hint.textContent = text;
+  };
   let preview;
   try {
-    preview = await api("/api/runs", { method: "POST", body: { action: "prune" } });
+    preview = await api("/api/runs", {
+      method: "POST",
+      body: JSON.stringify({ action: "prune" }),
+    });
   } catch (error) {
-    say("nettoyage impossible : " + (error.message || error), "warn");
+    show("nettoyage impossible : " + (error.message || error));
     return;
   }
   if (!preview || preview.ok === false) {
-    say("UHB injoignable : " + ((preview && preview.reason) || "?"), "warn");
+    show("UHB injoignable : " + ((preview && preview.reason) || "?"));
     return;
   }
   const candidates = [...(preview.expired || []), ...(preview.over_quota || [])];
   if (!candidates.length) {
-    say("rien a nettoyer", "ok");
+    show("rien a nettoyer");
     renderRuns(PROJECTS.runs);
     return;
   }
@@ -9435,13 +9584,18 @@ async function cleanRuns() {
     `${candidates.length} run(s) seraient supprimes (${preview.freed_bytes} o).\n\n${list}${more}\n\nContinuer ?`
   );
   if (!ok) return;
+  let message = "";
   try {
-    const done = await api("/api/runs", { method: "POST", body: { action: "prune", apply: true } });
-    say(`nettoyage : ${done.removed ?? 0} supprime(s)`, "ok");
+    const done = await api("/api/runs", {
+      method: "POST",
+      body: JSON.stringify({ action: "prune", apply: true }),
+    });
+    message = `nettoyage : ${done.removed ?? 0} supprime(s)`;
   } catch (error) {
-    say("nettoyage echoue : " + (error.message || error), "warn");
+    message = "nettoyage echoue : " + (error.message || error);
   }
   await loadRuns();
+  show(message);
 }
 
 // --- explorateur de fichiers (P3-16c lot 1) -------------------------------- //
