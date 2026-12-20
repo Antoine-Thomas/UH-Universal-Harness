@@ -229,6 +229,32 @@ def _under(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def restricted_reason(path: str | os.PathLike[str], *, allow_uh_home: bool = False) -> str:
+    """Refus PRIORITAIRE de cible : sous ``$UH_HOME`` ou dans un dossier de secrets.
+
+    Vrai quel que soit le workspace ou la liste d'autorisations. Si la politique ne
+    peut pas être lue, la raison n'est pas vide (fail-closed) : sans politique, pas
+    d'écriture.
+
+    ``allow_uh_home=True`` est réservé à la lecture d'une pièce jointe du tour
+    (``read_roots`` sous ``.../uploads/<session>/``) : cette exception ne fait
+    sauter QUE le volet « sous $UH_HOME », jamais le volet « dossiers de secrets ».
+    Une racine de lecture posée dans ``~/.ssh`` reste donc refusée.
+    """
+    try:
+        resolved = Path(path).expanduser().resolve()
+    except OSError:  # pragma: no cover - exotic paths only
+        return "chemin illisible"
+    if not allow_uh_home and (is_uh_home(path) or is_uh_home(resolved)):
+        return f"{resolved} est dans $UH_HOME (configuration, clés, politique) : refusé"
+    try:
+        from . import workspaces as uh_workspaces
+
+        return uh_workspaces.secret_reason(resolved)
+    except Exception:  # noqa: BLE001 - fail-closed
+        return "politique des dossiers de secrets indisponible : écriture refusée"
+
+
 def is_allowed(
     path: str | os.PathLike[str],
     workspace: str | os.PathLike[str] | None = None,
@@ -237,7 +263,9 @@ def is_allowed(
     """True when ``path`` may be written to: inside the workspace or the whitelist.
 
     A system directory is refused whatever the whitelist says: adding ``/etc``
-    to ``UH_ALLOWED_PATHS`` must not turn the sandbox into a root shell.
+    to ``UH_ALLOWED_PATHS`` must not turn the sandbox into a root shell. Same
+    priority for ``$UH_HOME`` and the secret directories: a workspace on ``~`` or
+    on ``C:\\Users`` must not open ``~/.uh/voice.toml`` or ``~/.ssh/id_rsa``.
     """
     try:
         resolved = Path(path).expanduser().resolve()
@@ -247,6 +275,13 @@ def is_allowed(
     # /etc is /private/etc - testing only the resolved form would let a symlink
     # walk around the veto.
     if is_system_directory(path) or is_system_directory(resolved):
+        return False
+    # Refus PRIORITAIRE, quel que soit le workspace ou la liste : $UH_HOME porte
+    # keys.toml, mcp-secrets.toml et voice.toml (la politique cloud de la voix), et
+    # les dossiers de secrets (~/.ssh, ~/.aws, ~/.config, AppData…) ne sont jamais
+    # des destinations d'écriture. Un workspace posé sur ~ ou sur C:\Users ne doit
+    # pas les ouvrir. Si la politique ne peut pas être lue, on refuse (fail-closed).
+    if restricted_reason(resolved):
         return False
     if workspace is not None:
         try:
@@ -296,5 +331,6 @@ __all__ = [
     "allowed_paths",
     "display_paths",
     "is_allowed",
+    "restricted_reason",
     "outside_message",
 ]

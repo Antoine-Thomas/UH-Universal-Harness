@@ -33,6 +33,7 @@ from ..sandbox import (
     default_workspace,
     is_allowed,
     outside_message,
+    restricted_reason,
 )
 
 MAX_READ_BYTES = 1_000_000
@@ -303,6 +304,21 @@ class FileToolset:
                     "is writable"
                 )
             }
+
+        # 2. Refus prioritaire ($UH_HOME, dossiers de secrets) AVANT le raccourci
+        #    « dans le workspace » : un workspace posé sur ~ ou sur C:\Users ne doit
+        #    pas ouvrir ~/.uh/voice.toml ni ~/.ssh/id_rsa.
+        #    Exception unique, réservée à la LECTURE d'une pièce jointe du tour
+        #    (`.../uploads/<session>/` dans read_roots) : elle ne lève QUE le volet
+        #    « sous $UH_HOME » du veto. Le volet « dossiers de secrets » reste
+        #    prioritaire : une read_root sous ~/.ssh/uploads/x ne lit rien.
+        upload_read = not write and any(
+            root.parent.name == "uploads" and (resolved == root or resolved.is_relative_to(root))
+            for root in self.read_roots
+        )
+        veto = restricted_reason(resolved, allow_uh_home=upload_read)
+        if veto:
+            return None, {"error": f"refused: {veto}"}
 
         if resolved == self.workspace or resolved.is_relative_to(self.workspace):
             return resolved, None

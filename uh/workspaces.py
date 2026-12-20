@@ -32,6 +32,20 @@ ALLOWED_FILE = "allowed_workspaces.json"
 #: Dossiers personnels entiers que le registre ne peut pas ouvrir : leurs sous-dossiers
 #: seulement. `uh-workspace` y figure parce que le sandbox l'autorise déjà par défaut.
 PERSONAL_ROOTS = ("Desktop", "Documents", "Downloads", "uh-workspace")
+#: Dossiers de secrets sous le dossier personnel : refusés, eux et tous leurs enfants,
+#: comme destinations d'écriture (clés cloud, gpg, ssh, config d'outils, identités
+#: Azure/Kubernetes/Docker). Mesuré par l'audit #170 : ~/.aws, ~/.gnupg, ~/.config
+#: étaient acceptés comme dossiers autorisés.
+SECRET_DIRECTORIES = (
+    ".aws",
+    ".gnupg",
+    ".config",
+    ".ssh",
+    "AppData",
+    ".azure",
+    ".kube",
+    ".docker",
+)
 
 
 class WorkspacesError(RuntimeError):
@@ -111,6 +125,42 @@ def save(data: dict[str, Any]) -> None:
     tmp.replace(target)
 
 
+def _in_os_temp(path: Path) -> bool:
+    """Vrai quand ``path`` RÉSOLU vit sous le dossier temporaire réel de l'OS.
+
+    Sous Windows, ``tempfile.gettempdir()`` est ``C:\\Users\\<user>\\AppData\\Local\\Temp`` :
+    refuser tout AppData couperait pytest (tmp_path) et les workspaces temporaires
+    légitimes. Seul le sous-arbre du dossier temporaire résolu est exempté pour le
+    nom ``AppData`` : un dossier nommé ``Temp`` ailleurs, ou un lien/jonction qui
+    en sort, est résolu puis refusé. Le reste de AppData (Roaming, Local hors Temp)
+    reste refusé.
+    """
+    try:
+        import tempfile
+
+        resolved = Path(path).expanduser().resolve()
+        root = Path(tempfile.gettempdir()).expanduser().resolve()
+    except OSError:  # pragma: no cover - exotic paths only
+        return False
+    return resolved == root or root in resolved.parents
+
+
+def secret_reason(resolved: Path) -> str:
+    """Pourquoi ``resolved`` est un dossier de secrets (ou dedans), ou ``""``.
+
+    Partagée avec ``sandbox.is_allowed`` : le refus est prioritaire sur toute
+    autorisation (workspace, ``UH_ALLOWED_PATHS``, registre).
+    """
+    home_dir = _home_dir()
+    for name in SECRET_DIRECTORIES:
+        if name == "AppData" and _in_os_temp(resolved):
+            continue
+        secret = home_dir / name
+        if resolved == secret or secret in resolved.parents:
+            return f"{resolved} est un dossier de secrets ({name}) : UH ne l'autorise jamais"
+    return ""
+
+
 def protected_reason(resolved: Path) -> str:
     """Pourquoi ``resolved`` ne peut jamais être un dossier autorisé, ou ``""``.
 
@@ -123,9 +173,17 @@ def protected_reason(resolved: Path) -> str:
     home_dir = _home_dir()
     if resolved == home_dir:
         return "le dossier personnel entier ne peut pas être autorisé : choisis un sous-dossier"
-    ssh = home_dir / ".ssh"
-    if resolved == ssh or ssh in resolved.parents:
-        return f"{resolved} est dans ~/.ssh"
+    if resolved in home_dir.parents:
+        return f"{resolved} est un ancêtre du dossier personnel : UH ne l'autorise jamais"
+    try:
+        uh_home = home().expanduser().resolve()
+    except OSError:  # pragma: no cover - exotic paths only
+        uh_home = home().expanduser()
+    if resolved in uh_home.parents:
+        return f"{resolved} est un ancêtre de $UH_HOME : UH ne l'autorise jamais"
+    secret = secret_reason(resolved)
+    if secret:
+        return secret
     if resolved.parent == resolved:
         return f"{resolved} est une racine de disque"
     for name in PERSONAL_ROOTS:
@@ -238,6 +296,7 @@ def set_lock(locked: bool, active: Path) -> dict[str, Any]:
 __all__ = [
     "ALLOWED_FILE",
     "PERSONAL_ROOTS",
+    "SECRET_DIRECTORIES",
     "WorkspacesError",
     "allow",
     "allowed_file",
@@ -249,5 +308,6 @@ __all__ = [
     "locked_path",
     "protected_reason",
     "save",
+    "secret_reason",
     "set_lock",
 ]
