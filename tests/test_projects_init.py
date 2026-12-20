@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from uh import projects
+from uh import projects, workspaces
 
 pytestmark = pytest.mark.skipif(
     subprocess.run(("git", "--version"), capture_output=True, check=False).returncode != 0,
@@ -119,7 +119,7 @@ def test_home_and_its_whole_folders_are_refused_but_subfolders_pass(
     fake_home = tmp_path / "fakehome"
     (fake_home / "Desktop" / "projet").mkdir(parents=True)
     (fake_home / ".ssh").mkdir()
-    monkeypatch.setattr(projects, "_home_dir", lambda: fake_home.resolve())
+    monkeypatch.setattr(workspaces, "_home_dir", lambda: fake_home.resolve())
 
     for forbidden in (fake_home, fake_home / "Desktop", fake_home / ".ssh"):
         with pytest.raises(projects.ProjectsError) as refused:

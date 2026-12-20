@@ -140,13 +140,15 @@ def home_directories(home: Path | None = None) -> list[Path]:
 
 
 def configured_paths() -> list[Path]:
-    """Extra allowed paths: ``UH_ALLOWED_PATHS``, then ``[providers.file]``.
+    """Extra allowed paths: ``UH_ALLOWED_PATHS``, ``[providers.file]``, then the registry.
 
     The environment variable is the supported way to make the list persistent:
     UH's config writer is flat (``config.toml`` holds scalars only), so a nested
     table can be *read* but never written by ``uh config set``. A hand-written
     ``[providers.file] allowed_paths = [...]`` is honoured on read - that is the
-    documented escape hatch, not a limitation to work around.
+    documented escape hatch, not a limitation to work around. The folder-by-folder
+    registry (``$UH_HOME/allowed_workspaces.json``, written by the Projets panel)
+    comes last; its roots are revalidated on read by ``workspaces.allowed_roots()``.
     """
     paths: list[Path] = []
     raw = os.environ.get(ENV_ALLOWED_PATHS, "")
@@ -159,6 +161,12 @@ def configured_paths() -> list[Path]:
 
         paths.extend(uh_config.load().file_allowed_paths())
     except Exception:  # noqa: BLE001 - a broken config must not lock the toolsets
+        pass
+    try:
+        from . import workspaces as uh_workspaces
+
+        paths.extend(uh_workspaces.allowed_roots())
+    except Exception:  # noqa: BLE001 - a broken registry must not lock the toolsets
         pass
     return paths
 

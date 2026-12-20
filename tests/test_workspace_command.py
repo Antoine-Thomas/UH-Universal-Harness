@@ -123,6 +123,28 @@ def test_a_system_directory_is_refused(session: console.ChatSession) -> None:
     assert session.workspace == before
 
 
+def test_a_locked_workspace_refuses_the_command(
+    session: console.ChatSession, tmp_path: Path
+) -> None:
+    from uh import workspaces
+
+    target = tmp_path / "autre-projet"
+    target.mkdir()
+    before = session.workspace
+    workspaces.set_lock(True, before)
+
+    refused = commands.dispatch(session, f"/workspace {target}")
+
+    assert "verrouillé" in refused.err
+    assert session.workspace == before
+    shown = commands.dispatch(session, "/workspace")
+    assert shown.err == "" and str(before) in shown.out, "afficher reste permis"
+
+    workspaces.set_lock(False, before)
+    moved = commands.dispatch(session, f"/workspace {target}")
+    assert moved.err == "" and session.workspace == target.resolve()
+
+
 def test_help_and_completion_know_the_command(session: console.ChatSession) -> None:
     assert commands.resolve("workspace") is not None
     assert "workspace" in commands.completion_candidates("work")

@@ -40,11 +40,6 @@ class ProjectsError(RuntimeError):
         self.status = status
 
 
-def _home_dir() -> Path:
-    """The user's home, resolved. A seam: tests point it at a throwaway directory."""
-    return Path.home().resolve()
-
-
 def home() -> Path:
     return Path(os.environ.get("UH_HOME") or (Path.home() / ".uh"))
 
@@ -502,28 +497,16 @@ def commit(path: str | Path, message: str) -> Dict[str, Any]:
 def _init_forbidden_reason(resolved: Path) -> str:
     """Pourquoi ``resolved`` ne doit jamais devenir un dépôt, ou ``""``.
 
-    La même philosophie que ``sandbox.is_allowed`` : un dossier système ou ``$UH_HOME``
-    est refusé, et les racines personnelles (dossier personnel, Bureau, Documents,
-    Téléchargements, ``~/.ssh``, racine de lecteur) aussi - leurs SOUS-dossiers restent
-    permis. ``git init`` écrit un dossier .git : l'accepter sur tout le Bureau créerait
-    un dépôt par accident au-dessus de tout ce que l'utilisateur y range.
+    La politique vit dans ``workspaces.protected_reason`` (partagée avec le registre
+    des dossiers autorisés) : un dossier système ou ``$UH_HOME`` est refusé, et les
+    racines personnelles (dossier personnel, Bureau, Documents, Téléchargements,
+    ``~/uh-workspace``, ``~/.ssh``, racine de lecteur) aussi - leurs SOUS-dossiers
+    restent permis. ``git init`` écrit un dossier .git : l'accepter sur tout le Bureau
+    créerait un dépôt par accident au-dessus de tout ce que l'utilisateur y range.
     """
-    from . import sandbox
+    from . import workspaces as uh_workspaces
 
-    if sandbox.is_system_directory(resolved) or sandbox.is_uh_home(resolved):
-        return f"{resolved} est un dossier protégé : UH n'y initialise jamais de dépôt"
-    home = _home_dir()
-    if resolved == home:
-        return "le dossier personnel ne peut pas être initialisé comme dépôt"
-    ssh = home / ".ssh"
-    if resolved == ssh or ssh in resolved.parents:
-        return f"{resolved} est dans ~/.ssh"
-    if resolved.parent == resolved:
-        return f"{resolved} est une racine de disque"
-    for name in ("Desktop", "Documents", "Downloads"):
-        if resolved == home / name:
-            return f"{resolved} est un dossier personnel entier : choisis un sous-dossier"
-    return ""
+    return uh_workspaces.protected_reason(resolved)
 
 
 def init(path: str | Path, *, workspace: str | Path | None = None) -> Dict[str, Any]:
