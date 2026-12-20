@@ -275,6 +275,14 @@
             <span id="projects-hint" class="projects-hint">chargement…</span>
             <button id="projects-refresh" class="ghost" type="button">Actualiser</button>
           </div>
+          <!-- Lot 2 git-init : visible seulement quand le workspace courant n'est pas
+               encore un depot git. La confirmation nomme le chemin exact avant d'agir. -->
+          <div id="git-init-row" class="projects-init" hidden>
+            <span id="git-init-label" class="projects-hint">Dossier hors dépôt Git :</span>
+            <code id="git-init-path" class="projects-init-path"></code>
+            <button id="git-init" class="ghost" type="button">Initialiser Git</button>
+            <span id="git-init-hint" class="projects-hint"></span>
+          </div>
           <div id="projects-list" class="projects-list" aria-busy="false"></div>
           <div class="projects-add">
             <input id="project-path" class="projects-input" type="text" spellcheck="false"
