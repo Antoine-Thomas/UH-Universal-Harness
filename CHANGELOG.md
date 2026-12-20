@@ -98,6 +98,7 @@ Conventions worth knowing:
   Envoyer passent dessous : le composer ne déborde plus à 390, 360 ni 320 px et
   Envoyer n'est jamais tronqué. Desktop inchangé (champ 318/644 × 44, Envoyer
   91 × 34, boutons 38 × 34). 5 tests e2e neufs (`tests/e2e/test_ux_lot1.py`) ;
+  le badge de confidentialité se replie au lieu d'être rogné à 360 px et moins ;
   limite connue : avec le bandeau de configuration et le cockpit vocal ancré, le
   transcript reste très court sur mobile (lot suivant).
 

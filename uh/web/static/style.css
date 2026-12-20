@@ -2421,6 +2421,10 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
 .topbar { flex-wrap: wrap; row-gap: 8px; }
 .topbar .title { flex: 1 1 140px; }
 .topbar > :not(.title) { flex-shrink: 0; }
+/* Le badge de confidentialité est le seul élément large du bandeau qui porte
+   une phrase : il doit pouvoir se replier dans la largeur restante (340 px à
+   360 px, 300 px à 320 px de viewport) au lieu de déborder de 10 à 50 px. */
+.topbar > .privacy-badge { flex-shrink: 1; min-width: 0; max-width: min(360px, 100%); }
 
 /* En-têtes de colonne : sept contrôles ne tiennent pas sur 220 px de sidebar ni
    sur 360 px de panneau. Ils se replient au lieu de sortir du cadre. */

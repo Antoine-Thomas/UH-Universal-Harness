@@ -186,8 +186,15 @@ def test_composer_icon_buttons_are_centered_and_the_mic_wave_is_visible(browser,
             )
         assert "#attach" in icons and "#voice-open" in icons, icons
         desk = _composer_geometry(page)
-        assert abs(desk["input"]["w"] - 318.2) <= 1.0 and desk["input"]["h"] == 44, (
-            f"champ desktop déplacé : {desk['input']}"
+        # Référence desktop : microphone visible seulement si un moteur de dictée
+        # est installé (faster-whisper local, absent des runners CI). Sans #mic,
+        # le champ récupère sa largeur (38 px) et un espacement (8 px) : 364,2 px,
+        # puis 690,2 px panneau fermé. Les deux états sont des références exactes.
+        mic_visible = page.locator("#mic").is_visible()
+        open_input_w = 318.2 if mic_visible else 364.2
+        closed_input_w = 644.2 if mic_visible else 690.2
+        assert abs(desk["input"]["w"] - open_input_w) <= 1.0 and desk["input"]["h"] == 44, (
+            f"champ desktop déplacé (mic={'visible' if mic_visible else 'absent'}) : {desk['input']}"
         )
         assert abs(desk["send"]["w"] - 90.6) <= 1.0 and desk["send"]["h"] == 34, (
             f"Envoyer desktop déplacé : {desk['send']}"
@@ -209,8 +216,9 @@ def test_composer_icon_buttons_are_centered_and_the_mic_wave_is_visible(browser,
             timeout=5000,
         )
         closed = _composer_geometry(page)
-        assert abs(closed["input"]["w"] - 644.2) <= 1.0 and closed["input"]["h"] == 44, (
-            f"champ desktop panneau fermé déplacé : {closed['input']}"
+        assert abs(closed["input"]["w"] - closed_input_w) <= 1.0 and closed["input"]["h"] == 44, (
+            f"champ desktop panneau fermé déplacé (mic={'visible' if mic_visible else 'absent'}) : "
+            f"{closed['input']}"
         )
         assert abs(closed["send"]["w"] - 90.6) <= 1.0 and closed["send"]["h"] == 34, (
             f"Envoyer desktop panneau fermé déplacé : {closed['send']}"
