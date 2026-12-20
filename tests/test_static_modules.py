@@ -24,6 +24,7 @@ MODULES = {
     "machine.js": "createMachinePanel",
     "decision.js": "createDecisionView",
     "voice.js": "createVoiceCockpit",
+    "midi.js": "createMidiPanel",
 }
 
 

@@ -252,6 +252,7 @@
         <button id="tab-role" class="panel-subtab" role="tab" aria-selected="false" aria-controls="role-view">Caractère</button>
         <button id="tab-tools" class="panel-subtab" role="tab" aria-selected="false" aria-controls="tools-view">Outils</button>
         <button id="tab-conn" class="panel-subtab" role="tab" aria-selected="false" aria-controls="conn-view" title="Serveurs MCP">MCP<span id="conn-badge" class="tab-badge" hidden>Nouveau</span></button>
+        <button id="tab-midi" class="panel-subtab" role="tab" aria-selected="false" aria-controls="midi-view" title="Contrôleur MIDI (WebMIDI)">MIDI</button>
         <button id="tab-uhb" class="panel-subtab" role="tab" aria-selected="false" aria-controls="uhb-view">UHB</button>
         <button id="tab-infra" class="panel-subtab" role="tab" aria-selected="false" aria-controls="infra-view">Infra</button>
         <button id="tab-tasks" class="panel-subtab" role="tab" aria-selected="false" aria-controls="tasks-view">Tâches</button>
@@ -502,6 +503,28 @@
           <div id="telemetry-panel" class="telemetry-panel"></div>
         </div>
         <div id="conn-view" class="panel-view" role="tabpanel" aria-labelledby="tab-conn" hidden></div>
+        <div id="midi-view" class="panel-view" role="tabpanel" aria-labelledby="tab-midi" hidden>
+          <!-- Lot 4 (P2) : WebMIDI dans le navigateur seulement. SysEx désactivé,
+               aucune dépendance, aucun serveur : seules des actions réversibles
+               sont mappables (miroir de ALLOWED_ACTIONS dans midi.js). -->
+          <div class="midi-head">
+            <strong>Contrôleur MIDI</strong>
+            <span id="midi-status" class="projects-hint">WebMIDI non demandé</span>
+          </div>
+          <div class="midi-row">
+            <button id="midi-enable" class="ghost" type="button">Autoriser MIDI</button>
+            <label for="midi-input">Entrée</label>
+            <select id="midi-input" class="projects-input" aria-label="Périphérique MIDI d'entrée">
+              <option value="all">Tous les périphériques</option>
+            </select>
+            <span id="midi-activity" class="midi-activity" aria-live="polite">—</span>
+          </div>
+          <p class="midi-note">Les pads ne déclenchent que des actions réversibles : Parler, ancrer le dock vocal, arrêter le flux, insérer un texte, verrouiller le workspace. Jamais une approbation, un consentement, un changement de mode ni un envoi à un outil. SysEx désactivé ; rien ne quitte la machine.</p>
+          <div id="midi-learn-list" class="midi-learn-list"></div>
+          <div class="midi-row">
+            <button id="midi-export" class="ghost" type="button">Exporter le mapping JSON</button>
+          </div>
+        </div>
         <div id="data-view" class="panel-view" role="tabpanel" aria-labelledby="tab-data" hidden>
           <div id="data-panel" class="data-panel"></div>
         </div>
