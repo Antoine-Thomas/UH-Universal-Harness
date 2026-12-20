@@ -103,26 +103,26 @@ def open_voice_app(browser, server, *, width: int = 1280, height: int = 800):
     context = browser.new_context(viewport={"width": width, "height": height})
     context.add_init_script(f"({FAKE_ENGINE})();")
     page = context.new_page()
-    setup_answers: list[str] = []
-    page.on(
-        "response",
-        lambda r: setup_answers.append(r.url) if "/api/setup" in r.url else None,
-    )
     page.goto(server.url, wait_until="domcontentloaded")
     page.wait_for_selector("#input", timeout=30000)
     # `#splash` couvre l'écran au démarrage et intercepte les clics : sur un runner
     # lent il est encore là après 1,5 s (même garde que test_p5_ui_point2).
     page.wait_for_selector("#splash", state="hidden", timeout=30000)
     page.wait_for_timeout(1500)
-    # showSetupBanner() n'est pas attendu par boot (app.js:8104) : sur un runner
-    # lent, #setup-banner (142 px à 390 px) apparaît APRÈS la fin du boot et
-    # retire de la hauteur à #messages. On attend la réponse /api/setup pour que
-    # toute mesure de #messages parte d'une mise en page stable.
-    for _ in range(100):
-        if setup_answers:
-            break
-        page.wait_for_timeout(100)
-    page.wait_for_timeout(150)
+    # showSetupBanner() n'est pas attendu par boot (app.js:8142) : sur un runner
+    # lent, #setup-banner apparaît APRÈS la fin du boot et retire sa hauteur
+    # (66 px + 8 px de marge à 1280 px, ~134 + 8 à 390 px) à #messages.
+    # Guetter la réponse /api/setup ne suffit pas : elle est demandée DEUX fois
+    # (ensureHfModels() app.js:6363 puis showSetupBanner() app.js:8142) et la
+    # première réponse ne prouve rien sur le rendu de la bannière (mesuré CI
+    # PR #171 : écart 233 px pour un bandeau de 159 -> 74 px = la bannière).
+    # Ce fixture démarre un UH_HOME vierge (aucun modèle) : la bannière doit être
+    # visible et remplie avant toute mesure de #messages.
+    page.wait_for_function(
+        "() => { const b = document.getElementById('setup-banner');"
+        " return Boolean(b) && !b.hidden && b.textContent.trim().length > 0; }",
+        timeout=30000,
+    )
     if width <= 1200:
         # En dessous de 1200 px le panneau de configuration est un tiroir overlay
         # qui s'ouvre seul au premier lancement (aucun fournisseur). À 390 px il
