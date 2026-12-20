@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -204,3 +205,99 @@ def test_an_unknown_action_is_a_400(app) -> None:
     response = call(app, "POST", "/api/runs", {"action": "explode"})
     assert response.status_code == 400
     assert "close" in json.dumps(response.json())
+
+
+# --------------------------------------------------------------------------- #
+# git-init (lot 2)
+# --------------------------------------------------------------------------- #
+def make_plain_app(workspace: Path):
+    return create_app(
+        token=TOKEN,
+        port=8765,
+        host="127.0.0.1",
+        workspace=workspace,
+        provider_factory=lambda kind, model: StubProvider(),
+        kind="stub",
+        model="stub:1b",
+    )
+
+
+def test_git_init_requires_the_token(app) -> None:
+    assert call(app, "POST", "/api/git/init", {}, headers={}).status_code == 401
+
+
+def test_git_init_creates_a_main_repository_in_the_active_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("uh.projects.allowed_root", lambda: tmp_path / "atelier")
+    plain = tmp_path / "atelier" / "plain"
+    plain.mkdir(parents=True)
+    plain_app = make_plain_app(plain)
+
+    response = call(plain_app, "POST", "/api/git/init", {"path": str(plain)})
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["ok"] is True and payload["branch"] == "main"
+    assert payload["created"] is True and payload["committed"] is False
+    assert payload["project"]["ok"] is True
+    assert (plain / ".git").is_dir()
+    branch = subprocess.run(
+        ("git", "-C", str(plain), "symbolic-ref", "--short", "HEAD"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert branch.stdout.strip() == "main"
+    head = subprocess.run(
+        ("git", "-C", str(plain), "rev-parse", "--verify", "HEAD"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert head.returncode != 0, "aucun commit attendu"
+
+
+def test_git_init_refuses_a_path_other_than_the_active_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("uh.projects.allowed_root", lambda: tmp_path / "atelier")
+    plain = tmp_path / "atelier" / "plain"
+    other = tmp_path / "atelier" / "autre"
+    plain.mkdir(parents=True)
+    other.mkdir()
+    plain_app = make_plain_app(plain)
+
+    response = call(plain_app, "POST", "/api/git/init", {"path": str(other)})
+
+    assert response.status_code == 403
+    assert not (other / ".git").exists()
+
+
+def test_git_init_missing_path_is_a_400(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("uh.projects.allowed_root", lambda: tmp_path / "atelier")
+    plain = tmp_path / "atelier" / "plain"
+    plain.mkdir(parents=True)
+    plain_app = make_plain_app(plain)
+
+    response = call(plain_app, "POST", "/api/git/init", {"path": str(plain / "absent")})
+
+    assert response.status_code == 400
+
+
+def test_git_init_an_existing_repository_is_a_409(app) -> None:
+    response = call(app, "POST", "/api/git/init", {})
+    assert response.status_code == 409
+
+
+def test_git_init_on_uh_home_is_a_403(monkeypatch: pytest.MonkeyPatch) -> None:
+    uh_home = Path(os.environ["UH_HOME"]).resolve()
+    uh_home.mkdir(parents=True, exist_ok=True)
+    uh_home_app = make_plain_app(uh_home)
+
+    response = call(uh_home_app, "POST", "/api/git/init", {})
+
+    assert response.status_code == 403
+    assert not (uh_home / ".git").exists()

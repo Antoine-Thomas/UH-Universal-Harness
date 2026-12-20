@@ -29,7 +29,20 @@ GIT_TIMEOUT = 8.0
 
 
 class ProjectsError(RuntimeError):
-    """A refusal the interface can show: nothing was changed."""
+    """A refusal the interface can show: nothing was changed.
+
+    ``status`` is the HTTP code the route should answer with (400 when unset): 403 for
+    a policy refusal, 409 when the folder is already a repository or inside one.
+    """
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _home_dir() -> Path:
+    """The user's home, resolved. A seam: tests point it at a throwaway directory."""
+    return Path.home().resolve()
 
 
 def home() -> Path:
@@ -126,6 +139,7 @@ def describe(path: str | Path) -> Dict[str, Any]:
             "path": str(folder),
             "ok": False,
             "reason": "ce dossier n'est pas un dépôt git",
+            "reason_code": "not_a_repo",
             "branch": "",
             "porcelain": "",
             "dirty": 0,
@@ -143,6 +157,7 @@ def describe(path: str | Path) -> Dict[str, Any]:
             "path": str(root),
             "ok": False,
             "reason": f"git status a échoué : {type(exc).__name__}",
+            "reason_code": "git_failed",
             "porcelain": "",
             "branch": "",
             "dirty": 0,
@@ -161,6 +176,7 @@ def describe(path: str | Path) -> Dict[str, Any]:
         "name": root.name,
         "ok": status.returncode == 0,
         "reason": "" if status.returncode == 0 else (status.stderr or "").strip()[:200],
+        "reason_code": "" if status.returncode == 0 else "git_failed",
         # The raw text is the evidence: D-4 compares it to a terminal's output.
         "porcelain": raw,
         "branch": facts["branch"],
@@ -483,6 +499,122 @@ def commit(path: str | Path, message: str) -> Dict[str, Any]:
     }
 
 
+def _init_forbidden_reason(resolved: Path) -> str:
+    """Pourquoi ``resolved`` ne doit jamais devenir un dépôt, ou ``""``.
+
+    La même philosophie que ``sandbox.is_allowed`` : un dossier système ou ``$UH_HOME``
+    est refusé, et les racines personnelles (dossier personnel, Bureau, Documents,
+    Téléchargements, ``~/.ssh``, racine de lecteur) aussi - leurs SOUS-dossiers restent
+    permis. ``git init`` écrit un dossier .git : l'accepter sur tout le Bureau créerait
+    un dépôt par accident au-dessus de tout ce que l'utilisateur y range.
+    """
+    from . import sandbox
+
+    if sandbox.is_system_directory(resolved) or sandbox.is_uh_home(resolved):
+        return f"{resolved} est un dossier protégé : UH n'y initialise jamais de dépôt"
+    home = _home_dir()
+    if resolved == home:
+        return "le dossier personnel ne peut pas être initialisé comme dépôt"
+    ssh = home / ".ssh"
+    if resolved == ssh or ssh in resolved.parents:
+        return f"{resolved} est dans ~/.ssh"
+    if resolved.parent == resolved:
+        return f"{resolved} est une racine de disque"
+    for name in ("Desktop", "Documents", "Downloads"):
+        if resolved == home / name:
+            return f"{resolved} est un dossier personnel entier : choisis un sous-dossier"
+    return ""
+
+
+def init(path: str | Path, *, workspace: str | Path | None = None) -> Dict[str, Any]:
+    """``git init -b main`` dans un dossier autorisé qui n'est encore aucun dépôt.
+
+    Rien de plus : aucun commit, aucun remote, aucun push. Le dossier est validé avant
+    que git ne tourne (existence, racines autorisées, dossiers protégés) et refusé s'il
+    est déjà un dépôt ou s'il se trouve dans un dépôt existant - la marche des parents
+    couvre le cas où git refuse de répondre (« dubious ownership ») et où
+    ``repo_root`` rendrait None à tort. En cas de succès, le dépôt est enregistré dans
+    ``projects.json`` pour que les gestes suivants (indexer, commiter) le connaissent.
+
+    Repli git < 2.28 : ``git init`` puis ``git symbolic-ref HEAD refs/heads/main``.
+    """
+    from . import sandbox
+
+    raw = str(path or "").strip()
+    if not raw:
+        raise ProjectsError("chemin requis")
+    try:
+        resolved = Path(raw).expanduser().resolve(strict=True)
+    except OSError as exc:
+        raise ProjectsError(f"dossier introuvable : {raw}") from exc
+    if not resolved.is_dir():
+        raise ProjectsError(f"pas un dossier : {resolved}")
+
+    forbidden = _init_forbidden_reason(resolved)
+    if forbidden:
+        raise ProjectsError(forbidden, status=403)
+    if not sandbox.is_allowed(resolved, workspace=workspace):
+        raise ProjectsError(sandbox.outside_message(str(resolved), workspace=workspace), status=403)
+
+    existing = repo_root(resolved)
+    if existing is not None:
+        if Path(existing) == resolved:
+            raise ProjectsError(f"{resolved} est déjà un dépôt git", status=409)
+        raise ProjectsError(f"{resolved} est déjà dans le dépôt {existing}", status=409)
+    for parent in (resolved, *resolved.parents):
+        if (parent / ".git").exists():
+            raise ProjectsError(f"un dépôt .git existe déjà dans {parent}", status=409)
+
+    try:
+        proc = _git(resolved, "init", "-b", "main")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProjectsError(f"git init a échoué : {type(exc).__name__}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        if "unknown" not in detail.lower() and "usage:" not in detail.lower():
+            raise ProjectsError(f"git init a refusé : {detail[:400]}")
+        # git < 2.28 ne connaît pas `-b` : init nu, puis HEAD forcé sur main.
+        try:
+            plain = _git(resolved, "init")
+            ref = (
+                _git(resolved, "symbolic-ref", "HEAD", "refs/heads/main")
+                if plain.returncode == 0
+                else plain
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ProjectsError(f"git init a échoué : {type(exc).__name__}") from exc
+        if plain.returncode != 0 or ref.returncode != 0:
+            failed = (plain.stderr if plain.returncode != 0 else ref.stderr) or ""
+            raise ProjectsError(f"git init a refusé : {failed.strip()[:400]}")
+
+    branch = _git(resolved, "symbolic-ref", "--short", "HEAD").stdout.strip()
+    if branch != "main":
+        raise ProjectsError(f"branche inattendue après init : {branch or 'aucune'}")
+    if _git(resolved, "rev-parse", "--verify", "HEAD").returncode == 0:
+        raise ProjectsError("un commit existe déjà dans ce dépôt")
+    if _git(resolved, "remote").stdout.strip():
+        raise ProjectsError("un remote existe déjà dans ce dépôt")
+
+    rows = [row for row in load_registry() if Path(str(row["path"])) != resolved]
+    rows.insert(
+        0,
+        {
+            "path": str(resolved),
+            "label": (resolved.name or str(resolved))[:80],
+            "added": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        },
+    )
+    save_registry(rows[:200])
+    return {
+        "ok": True,
+        "path": str(resolved),
+        "branch": "main",
+        "created": True,
+        "committed": False,
+        "project": describe(resolved),
+    }
+
+
 __all__ = [
     "GIT_TIMEOUT",
     "REGISTRY",
@@ -492,6 +624,7 @@ __all__ = [
     "commit",
     "describe",
     "diff",
+    "init",
     "listing",
     "load_registry",
     "log",

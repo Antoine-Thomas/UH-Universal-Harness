@@ -1707,6 +1707,39 @@ def create_app(
         except uh_projects.ProjectsError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/git/init", dependencies=[Depends(require_token)])
+    async def git_init(payload: dict) -> dict:
+        """Initialise un dépôt Git dans le workspace ACTIF, et rien de plus.
+
+        Aucun commit, aucun remote, aucun push. Le chemin accepté est le workspace de
+        cette session seulement ; ``projects.init`` refait les validations (racines
+        autorisées, dossiers protégés, déjà un dépôt ou dans un dépôt) avant de lancer
+        git, et enregistre le dépôt dans ``projects.json`` en cas de succès.
+        """
+        from .. import projects as uh_projects
+
+        body = payload or {}
+        active = _active_workspace(app, str(body.get("session_id") or ""))
+        raw = str(body.get("path") or "").strip()
+        requested = Path(raw).expanduser() if raw else active
+        try:
+            requested = requested.resolve(strict=True)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"dossier introuvable : {raw or active}"
+            ) from exc
+        if requested != active:
+            raise HTTPException(
+                status_code=403,
+                detail=f"ce n'est pas le dépôt actif de cette conversation ({active})",
+            )
+        try:
+            return await asyncio.to_thread(uh_projects.init, requested, workspace=active)
+        except uh_projects.ProjectsError as exc:
+            raise HTTPException(
+                status_code=int(getattr(exc, "status", 400)), detail=str(exc)
+            ) from exc
+
     # -- infra (P3-16c lot 3) ---------------------------------------------- #
     # Lecture seule, par construction : `uh/infra.py` n'a aucune action, et cette route
     # ne fait que composer un instantané. Aucun arrêt, aucun redémarrage, aucun kill.

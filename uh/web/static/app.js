@@ -6390,6 +6390,7 @@ function wireProviders() {
   renderSubtabs(startGroup);
   $("projects-refresh").addEventListener("click", () => { loadProjects(); loadRuns(); });
   $("project-add").addEventListener("click", addProject);
+  $("git-init").addEventListener("click", initGit);
   $("runs-clean").addEventListener("click", cleanRuns);
   // One button in the topbar, next to the Dreams one: the data panel is a place,
   // not a tab you have to know about.
@@ -9205,6 +9206,7 @@ function renderProjects(data) {
     const empty = el("div", "projects-empty");
     empty.textContent = "Aucun projet enregistre. Ajoute le chemin d'un depot git ci-dessous.";
     list.append(empty);
+    renderGitInitRow(null);
     return;
   }
   for (const project of projects) {
@@ -9244,7 +9246,46 @@ function renderProjects(data) {
   // Les modifications affichées sont celles du dépôt ACTIF : c'est le seul où le serveur
   // accepte d'indexer, donc le seul dont les boutons peuvent dire la vérité.
   const current = projects.find((item) => item.current) || null;
+  renderGitInitRow(current);
   if (current) renderGitChanges(current);
+}
+
+// Le bouton « Initialiser Git » ne s'affiche que pour le workspace actif quand le
+// serveur le dit hors dépôt (reason_code, pas une comparaison de phrase).
+function renderGitInitRow(current) {
+  const row = $("git-init-row");
+  if (!row) return;
+  const need = Boolean(current && !current.ok && current.reason_code === "not_a_repo");
+  row.hidden = !need;
+  if (!need) return;
+  const path = $("git-init-path");
+  if (path) path.textContent = current.path || "";
+  const hint = $("git-init-hint");
+  if (hint) hint.textContent = "";
+}
+
+async function initGit() {
+  const project = (PROJECTS.data?.projects || []).find((item) => item.current);
+  const hint = $("git-init-hint");
+  if (!project || !hint) return;
+  const ok = window.confirm(
+    "Initialiser un dépôt Git dans :\n" +
+      project.path +
+      "\n\nCrée le dossier .git et la branche main. Aucun commit, aucun remote, aucun push."
+  );
+  if (!ok) return;
+  hint.textContent = "initialisation…";
+  const body = { path: project.path };
+  if (state.sessionId) body.session_id = state.sessionId;
+  try {
+    const data = await api("/api/git/init", { method: "POST", body: JSON.stringify(body) });
+    hint.textContent = `dépôt créé (branche ${data.branch})`;
+    await loadProjects();
+    await loadGitLog();
+    say(`dépôt git initialisé : ${data.path}`, "ok");
+  } catch (error) {
+    hint.textContent = `refusé : ${error.message || error}`;
+  }
 }
 
 async function loadProjects() {
