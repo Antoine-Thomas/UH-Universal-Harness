@@ -198,8 +198,10 @@ def check_config_folder(command: str) -> dict | None:
     sans raison : un simple ``cat ~/.uh/keys.toml`` sortait les secrets.
 
     C'est une ceinture, pas un bac à sable : un chemin encodé à la main
-    (``printf '%s' …``, variable construite morceau par morceau) passe encore, et
-    le terminal reste réservé au mode dev avec approbation.
+    (``printf '%s' …``, variable construite morceau par morceau) passe encore.
+    Le terminal n'est offert que sur opt-in explicite (``--allow-terminal``,
+    web et ``uh chat``) et seulement hors mode lecture seule ; aucun
+    approbateur n'est branché en production.
     """
     lowered = command.replace("\\", "/").lower()
     needles = []

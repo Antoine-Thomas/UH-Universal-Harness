@@ -89,6 +89,19 @@ Conventions worth knowing:
   `_card_reading_off_loop` → `asyncio.to_thread` ; le cockpit `127.0.0.1` reste
   réactif pendant ce calcul.
 
+### Changed
+
+- **Terminal opt-in en `uh chat`, fail-closed sur mode vide** (phase 1 terminal) :
+  `uh chat` n'offre plus `terminal` par défaut ; il faut `--allow-terminal` (comme
+  `uh web`). Ce drapeau n'ouvre que le terminal (la session reste sans mode, aucun
+  profil `dev`, rien d'autre n'est élargi). Un mode vide (UHB muet, session sans
+  mode) retire `terminal` de l'offre — y compris `uh web --allow-terminal` quand
+  UHB est arrêté — et refuse un appel rejoué en `mode_forbidden`. Changement de
+  comportement pour les utilisateurs du terminal en console. La console interactive
+  `uh` (sans sous-commande) perd aussi le terminal, sans drapeau : utiliser
+  `uh chat --allow-terminal`. Le commentaire de `uh/toolsets/terminal.py` ne promet
+  plus une approbation inexistante.
+
 ## [1.10.1] — 2026-12-09 (*PyPI*)
 
 Version de contenu : les six lots entrés depuis `v1.10.0` n'avaient pas touché

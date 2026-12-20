@@ -367,6 +367,62 @@ def test_terminal_can_be_enabled_explicitly(
     run(scenario())
 
 
+def test_web_terminal_is_withheld_when_the_mode_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Même avec --allow-terminal, UHB muet (mode vide) ne propose pas le shell.
+
+    Fail-closed de la phase 1 : `uh web --allow-terminal` sans mode connu (UHB
+    arrêté) retire `terminal` de l'offre et rend un refus typé `mode_forbidden`.
+    """
+    monkeypatch.setenv("UH_UHB_URL", "")
+
+    class RecordingProvider:
+        model = "stub:1b"
+
+        def __init__(self) -> None:
+            self.offered: list[set[str]] = []
+            self.calls = 0
+
+        def chat(self, messages, tools, *, on_token=None):
+            self.calls += 1
+            self.offered.append(
+                {str((spec.get("function") or {}).get("name") or "") for spec in (tools or [])}
+            )
+            if self.calls == 1:
+                return {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": "terminal", "arguments": {"command": "echo hi"}}}
+                    ],
+                }
+            return {"role": "assistant", "content": "ok", "tool_calls": []}
+
+    provider = RecordingProvider()
+    app = make_app(tmp_path, monkeypatch, provider=provider, allow_terminal=True)
+
+    async def scenario():
+        async with client(app) as http:
+            status = (await http.get("/api/status", headers=AUTH)).json()
+            assert status["terminal"] is True, "le drapeau de processus reste visible"
+            session_id = (await http.post("/api/sessions", json={}, headers=AUTH)).json()[
+                "session"
+            ]["id"]
+            response = await http.post(
+                f"/api/sessions/{session_id}/chat",
+                json={"message": "ls"},
+                headers=AUTH,
+            )
+            frames = dict(parse_frames(response.text))
+            assert "terminal" not in provider.offered[0]
+            refusal = json.loads(frames["tool_result"]["content"])
+            assert refusal["reason"] == "mode_forbidden"
+            assert refusal["tool"] == "terminal"
+
+    run(scenario())
+
+
 def test_stop_without_a_running_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     app = make_app(tmp_path, monkeypatch)
 

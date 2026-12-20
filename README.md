@@ -189,14 +189,15 @@ checked; `UNVERIFIED` ones stay out of the automatic chain ([docs/ROUTER.md](doc
 accepted once as `?token=` then kept in an `HttpOnly; SameSite=Strict` cookie; every `/api` route
 answers 401 without it; `Host` and `Origin` are checked (no CORS); strict CSP without
 `unsafe-inline`; `X-Frame-Options: DENY`; the terminal toolset is disabled unless
-`--allow-terminal`; no provider key is ever returned by the API.
+`--allow-terminal` (in the cockpit and in `uh chat`); the bare `uh` console offers no
+terminal — use `uh chat --allow-terminal`; no provider key is ever returned by the API.
 
 ## Tools
 
 | Toolset | Tools | Notes |
 | --- | --- | --- |
 | `file` | `read_file`, `write_file`, `patch`, `search_files`, `read_pdf` | confined to the workspace. `read_pdf` appears only when `pypdf` is installed |
-| `terminal` | `run_command` | blacklist plus timeout, **not** a sandbox; off in the cockpit unless `--allow-terminal` |
+| `terminal` | `run_command` | blacklist plus timeout, **not** a sandbox; off in the cockpit and in `uh chat` unless `--allow-terminal`; never offered in an unknown or read-only mode (the bare `uh` console never offers it) |
 | `memory` | `memory_read`, `memory_write` | one flat file, sections |
 | `web_search` | `web_search(query, max_results)` | DuckDuckGo HTML, no key, up to 5 results |
 | `uhb` | `uhb_status`, `uhb_modes`, `uhb_route` | control plane, loopback only; none of them spends a token (`uhb_route` returns the plan without running it) |
@@ -222,9 +223,9 @@ enforced path; the shell stops accidents, not a determined author. Full rules:
 ## CLI surface
 
 ```
-uh                      console (piped: help, unchanged)
+uh                      console (piped: help, unchanged; no terminal — use `uh chat --allow-terminal`)
 uh doctor               environment report (python, httpx, git, ollama, store, disk, keys)
-uh chat [prompt]        agent loop with file/terminal/memory tools (--once, --session, --no-stream)
+uh chat [prompt]        agent loop with file/terminal/memory tools (--once, --session, --no-stream, --allow-terminal)
 uh web [--app]          cockpit on 127.0.0.1:8765 (--port, --allow-terminal, --no-uhb)
 uh sessions list|show|search|resume|delete
 uh model list|pull      local models          uh providers list|add|test|remove
