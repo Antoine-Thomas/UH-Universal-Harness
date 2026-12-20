@@ -71,7 +71,15 @@ def test_a_group_opens_its_sections(browser, server) -> None:
     try:
         open_panel(page)
         page.click("#group-tools")
-        assert visible_subtabs(page) == ["Outils", "MCP", "UHB", "Infra", "Tâches", "Extensions"]
+        assert visible_subtabs(page) == [
+            "Outils",
+            "MCP",
+            "MIDI",
+            "UHB",
+            "Infra",
+            "Tâches",
+            "Extensions",
+        ], "le panneau MIDI (lot 4) vit entre MCP et UHB"
         page.click("#tab-conn")
         assert shown_views(page) == ["conn-view"], f"une section à la fois : {shown_views(page)}"
         page.click("#tab-uhb")

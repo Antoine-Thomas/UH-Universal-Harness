@@ -902,6 +902,10 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     syncControls();
   }
 
+  function toggleDock() {
+    setDocked(!view.docked);
+  }
+
   function setFull(next) {
     view.full = Boolean(next);
     if (view.full && view.docked) setDocked(false);
@@ -1206,6 +1210,7 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     // ces gestes-la : Parler, ancrer, muet, stop).
     toggleTalk,
     setDocked,
+    toggleDock,
     onToken,
     onAnswerDone,
     onTurnEnd,

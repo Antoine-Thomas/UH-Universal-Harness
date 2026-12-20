@@ -258,6 +258,8 @@ project-add  project-path  projects-hint  projects-list  projects-refresh  proje
 runs-clean  runs-hint  runs-list  tab-projects
 workspaces-box  workspace-hint  workspace-path  workspace-allow  workspace-approved
 workspace-forget  workspace-lock  workspace-lock-path  workspace-lock-hint  workspace-note
+midi-activity  midi-enable  midi-export  midi-input  midi-learn-list
+midi-status  midi-view  tab-midi
 plus-backdrop  plus-close  plus-empty  plus-filters  plus-import  plus-title
 plus-menu  plus-dictate  media-warning
 voice-open  voice-backdrop  voice-cockpit  voice-title  voice-dock  voice-fullscreen  voice-close

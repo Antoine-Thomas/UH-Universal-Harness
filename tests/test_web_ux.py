@@ -139,7 +139,9 @@ def test_the_tabs_separate_keys_local_ai_and_connections() -> None:
         assert f"{group}: {{" in script, f"groupe {group} absent de TAB_GROUPS"
     assert 'leaves: ["projects", "files"]' in script
     assert 'leaves: ["decision", "role"]' in script
-    assert 'leaves: ["tools", "conn", "uhb", "infra", "tasks", "extensions"]' in script
+    assert 'leaves: ["tools", "conn", "midi", "uhb", "infra", "tasks", "extensions"]' in script, (
+        "le MIDI vit avec les Connexions et les Extensions (lot 4)"
+    )
     assert 'leaves: ["memory", "telemetry", "data"]' in script
     # La voix vit avec les modèles : c'est la même question (quel moteur, sur
     # quelle machine), et le panneau Voix y répond.

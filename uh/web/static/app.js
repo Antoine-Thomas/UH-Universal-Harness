@@ -6,6 +6,7 @@ import { drawCards, drawToolCardsInMessage, maybeVideoCard } from "./cards.js";
 import { linkCards } from "./links.js";
 import { createAudio } from "./audio.js";
 import { createVoiceCockpit } from "./voice.js";
+import { createMidiPanel } from "./midi.js";
 import { createDecisionView } from "./decision.js";
 import { createTransport } from "./transport.js";
 import { createEnginePanel, createMachinePanel } from "./machine.js";
@@ -326,6 +327,28 @@ const voiceCockpit = createVoiceCockpit({
   },
   stopTurn: () => {
     if (state.streaming) stopTurn().catch(() => {});
+  },
+});
+
+// --- Lot 4 (P2) : panneau WebMIDI --------------------------------------- #
+// Le module ne connait que ces cinq actions reversibles ; il n'a aucun acces a
+// l'etat ni aux outils. Un pad appelle un geste de l'interface, jamais une
+// approbation, un consentement, un changement de mode ni un envoi a un outil
+// (tests/test_midi_source.py garde la liste blanche).
+const midiPanel = createMidiPanel({
+  $,
+  el,
+  actions: {
+    "voice:talk": () => {
+      voiceCockpit.open($("voice-open"));
+      voiceCockpit.toggleTalk();
+    },
+    "voice:dock": () => voiceCockpit.toggleDock(),
+    "chat:stop": () => {
+      if (state.streaming) stopTurn().catch(() => {});
+    },
+    "composer:insert": (text) => insertComposerText(text),
+    "workspace:lock-toggle": () => flipWorkspaceLock(),
   },
 });
 
@@ -5926,7 +5949,7 @@ function loadToolCatalog() {
 const TAB_GROUPS = {
   projects: { label: "Projets", leaves: ["projects", "files"] },
   decision: { label: "Décision", leaves: ["decision", "role"] },
-  tools: { label: "Outils & Connexions", leaves: ["tools", "conn", "uhb", "infra", "tasks", "extensions"] },
+  tools: { label: "Outils & Connexions", leaves: ["tools", "conn", "midi", "uhb", "infra", "tasks", "extensions"] },
   brain: { label: "Cerveau & Mémoire", leaves: ["memory", "telemetry", "data"] },
   models: { label: "Modèles & Fournisseurs", leaves: ["keys", "models", "local", "voice", "machine"] },
 };
@@ -5996,6 +6019,7 @@ function showPanelTab(name) {
     ["role", "role-view"],
     ["telemetry", "telemetry-view"],
     ["conn", "conn-view"],
+    ["midi", "midi-view"],
     ["data", "data-view"],
     ["tools", "tools-view"],
     ["projects", "projects-view"],
@@ -6060,6 +6084,7 @@ function showPanelTab(name) {
     stopTelemetryPolling();
   }
   if (name === "conn") loadConnections().catch(() => {});
+  if (name === "midi") midiPanel.load();
   if (name === "local") loadLocalPanel().catch(() => {});
   if (name === "voice") loadVoicePanel().catch(() => {});
   if (name === "data") loadData().catch(() => {});
@@ -6323,7 +6348,7 @@ const PANEL_ALIASES = {
   modeles: "keys",
 };
 const PANEL_TABS = new Set([
-  "projects", "keys", "local", "conn", "models", "uhb", "memory", "decision", "role", "telemetry", "data", "tools",
+  "projects", "keys", "local", "conn", "midi", "models", "uhb", "memory", "decision", "role", "telemetry", "data", "tools",
 ]);
 
 function openPanelFromUrl() {
@@ -6357,6 +6382,7 @@ function wireProviders() {
   $("tab-role").addEventListener("click", () => showPanelTab("role"));
   $("tab-telemetry").addEventListener("click", () => showPanelTab("telemetry"));
   $("tab-conn").addEventListener("click", () => showPanelTab("conn"));
+  $("tab-midi").addEventListener("click", () => showPanelTab("midi"));
   $("help-open").addEventListener("click", openHelpModal);
   $("quit-uh").addEventListener("click", quitUh);
   $("tab-data").addEventListener("click", () => showPanelTab("data"));
@@ -8081,6 +8107,7 @@ async function boot() {
   wireAttachments();
   wireMic();
   voiceCockpit.wire();
+  midiPanel.wire();
   wireChips();
   wireComposer();
   wireViewStale();
@@ -9396,18 +9423,33 @@ async function forgetWorkspace() {
   }
 }
 
-async function toggleWorkspaceLock() {
+// Un texte vient d'un pad MIDI (composer:insert) : il s'insere au curseur, sans
+// ecraser le brouillon, et passe par l'evenement input pour que le champ grandisse.
+function insertComposerText(text) {
+  const input = $("input");
+  const value = String(text || "");
+  if (!input || !value) return;
+  const start =
+    typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
+  const end = typeof input.selectionEnd === "number" ? input.selectionEnd : input.value.length;
+  input.value = input.value.slice(0, start) + value + input.value.slice(end);
+  const caret = start + value.length;
+  if (typeof input.setSelectionRange === "function") input.setSelectionRange(caret, caret);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+}
+
+// Bascule directe du verrou, sans dialogue : le pad MIDI n'a pas de souris. Le geste
+// reste reversible et passe par la meme route que le bouton du panneau Projets.
+async function flipWorkspaceLock() {
+  if (!WORKSPACES.data) await loadWorkspaces();
   const data = WORKSPACES.data || {};
   const next = !data.locked;
   const active = data.active || "";
   const lockHint = $("workspace-lock-hint");
-  if (next) {
-    const ok = window.confirm(
-      "Verrouiller le workspace sur :\n" +
-        active +
-        "\n\nToute bascule (projet ou /workspace) sera refusée jusqu'au déverrouillage."
-    );
-    if (!ok) return;
+  if (next && !active) {
+    if (lockHint) lockHint.textContent = "refusé : aucun workspace actif";
+    return;
   }
   const body = { locked: next };
   if (state.sessionId) body.session_id = state.sessionId;
@@ -9426,6 +9468,21 @@ async function toggleWorkspaceLock() {
   } catch (error) {
     if (lockHint) lockHint.textContent = "refusé : " + (error.message || error);
   }
+}
+
+async function toggleWorkspaceLock() {
+  const data = WORKSPACES.data || {};
+  const next = !data.locked;
+  const active = data.active || "";
+  if (next) {
+    const ok = window.confirm(
+      "Verrouiller le workspace sur :\n" +
+        active +
+        "\n\nToute bascule (projet ou /workspace) sera refusée jusqu'au déverrouillage."
+    );
+    if (!ok) return;
+  }
+  await flipWorkspaceLock();
 }
 
 async function loadProjects() {

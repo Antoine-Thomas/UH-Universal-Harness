@@ -87,16 +87,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Le plafond couvre l'installation (checkout, Python, dépendances, Chromium) PLUS la
     # suite, et il dépend de l'OS — c'est mesuré, pas supposé :
-    #   * ubuntu-latest : suite complète en ~6 min pour 105 tests (CI du 24/11) ;
-    #   * windows-latest : la même suite était encore à **61 % après 25 min 29 s**
-    #     quand le plafond l'a coupée (PR #275). 25,5 / 0,61 -> ~42 min pour la suite
-    #     entière sur ce runner, soit trois fois ce poste (105 tests en 14 min).
-    # 60 minutes laissent ~1,4x de marge à Windows ; Linux garde 20 minutes, qui
-    # suffisent largement et ne changent donc rien pour lui.
+    #   * ubuntu-latest : 227 tests en 19 min 17 s de pytest + ~40 s d'install
+    #     (PR #170, run 50575004899) — 20 min ne laissaient que 43 s de marge ;
+    #     233 tests avec le panneau MIDI (PR #171, run 50583950541) ont été coupés
+    #     à 20 min 14 s alors que pytest était à 92 % ;
+    #   * windows-latest : 227 tests en 29 min 42 s sur la PR #170, la même suite
+    #     avait déjà dépassé 25 min 29 s à 61 % sur un run antérieur (PR #275).
+    # 60 minutes couvrent Windows ; 35 minutes donnent ~1,6x de marge à Linux pour
+    # 233 tests (le double de la suite de novembre).
     # Ce n'est pas un délai de test allongé : c'est le budget du job. Les délais des
     # tests eux-mêmes (30 s, etc.) ne sont pas touchés.
     # `matrix` est autorisé dans `timeout-minutes` (référence des contextes GitHub).
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 20 }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
