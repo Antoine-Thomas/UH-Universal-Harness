@@ -8019,6 +8019,48 @@ function wirePanes() {
 }
 
 // -------------------------------------------------------------------- boot --
+function wireTopbarMore() {
+  const bar = document.querySelector(".topbar");
+  const button = document.querySelector(".topbar-more-btn");
+  const extra = document.querySelector(".topbar-extra");
+  if (!bar || !button || !extra) return;
+  const setOpen = (open) => {
+    bar.classList.toggle("more-open", open);
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setOpen(!bar.classList.contains("more-open"));
+  });
+  document.addEventListener("click", (event) => {
+    if (!bar.classList.contains("more-open")) return;
+    if (extra.contains(event.target) || button.contains(event.target)) return;
+    setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && bar.classList.contains("more-open")) setOpen(false);
+  });
+  // Un état (#view-stale, #model-note) rangé dans le menu ⋯ se signale par une
+  // pastille sur le bouton : sans ouvrir le menu, l'utilisateur voit qu'il y a
+  // quelque chose à lire. Le point disparaît dès que les deux sont hidden.
+  const attentionSources = ["view-stale", "model-note"]
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  const syncAttention = () => {
+    button.classList.toggle(
+      "has-attention",
+      attentionSources.some((source) => !source.hidden)
+    );
+  };
+  if (attentionSources.length) {
+    const observer = new MutationObserver(syncAttention);
+    for (const source of attentionSources) {
+      observer.observe(source, { attributes: true, attributeFilter: ["hidden"] });
+    }
+  }
+  syncAttention();
+}
+
 function wireComposer() {
   const input = $("input");
   $("skill-open").addEventListener("click", openSkillMenu);
@@ -8112,6 +8154,7 @@ async function boot() {
   midiPanel.wire();
   wireChips();
   wireComposer();
+  wireTopbarMore();
   wireViewStale();
   wirePalette();
   wireSearch();

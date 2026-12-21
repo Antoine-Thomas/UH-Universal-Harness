@@ -249,7 +249,13 @@ async function toggleDaemon() {
 function mountDreams() {
   try {
     if (document.getElementById("dreams-open")) return;
-    const target = document.querySelector(".topbar, header, #topbar") || document.body;
+    // Sur mobile les contrôles secondaires du bandeau vivent dans le menu ⋯ ;
+    // sur desktop `.topbar-extra` est en `display: contents` et l'ordre visuel
+    // reste celui de la barre (les règles d'ordre sont dans style.css).
+    const target =
+      document.querySelector(".topbar-extra") ||
+      document.querySelector(".topbar, header, #topbar") ||
+      document.body;
     const button = dreamsEl("button", "ghost dreams-open", "☾ Rêves");
     button.id = "dreams-open";
     button.title = "Rêves : lire les passes, en lancer une à la main, décider (Stocker / Exaucer)";
