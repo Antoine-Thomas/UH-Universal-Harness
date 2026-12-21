@@ -104,6 +104,20 @@ Conventions worth knowing:
 
 ### Changed
 
+- **Densité mobile et bureau du bandeau, du transcript et du cockpit vocal** : sous
+  768 px, la barre supérieure tient sur deux rangées (contrôles secondaires accessibles
+  par un menu ⋯, badge de confidentialité entier sur sa propre ligne, « Arrêter »
+  visible hors du menu dès qu'un tour est en cours), les états de désynchronisation et
+  de modèle se signalent par une pastille sur le menu ⋯ sans ajouter de texte, les
+  textes du badge de mode et du bandeau de configuration restent à 12 px ou plus, le
+  bandeau de configuration garde ses trois boutons sur une seule ligne, les puces de
+  commande défilent sur une seule ligne et le cockpit vocal ancré est plus bas sans
+  perdre ses cibles tactiles de 44 px. Le composer reste entier dans la fenêtre à
+  320 px avec ou sans bandeau. Sur desktop, la barre supérieure tient sur deux rangées
+  au plus à 1280 px panneau ouvert, sans retirer de contrôle, et le sélecteur de modèle
+  s'ajuste à son libellé jusqu'à 250 px pour garder le nom lisible. 30 tests e2e neufs,
+  pilotés par routes pour ne dépendre ni du micro, ni d'OmniRoute, ni du dossier
+  personnel.
 - **Terminal opt-in en `uh chat`, fail-closed sur mode vide** (phase 1 terminal) :
   `uh chat` n'offre plus `terminal` par défaut ; il faut `--allow-terminal` (comme
   `uh web`). Ce drapeau n'ouvre que le terminal (la session reste sans mode, aucun

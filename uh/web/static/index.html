@@ -59,27 +59,33 @@
           <span class="mode-badge-dot" aria-hidden="true"></span>
           <span id="mode-badge-label">Second cerveau : vérification…</span>
         </button>
-        <span id="privacy-badge" class="privacy-badge" role="status" aria-live="polite" hidden></span>
-        <select id="model-select" name="model" class="model-select" aria-label="Modèle"></select>
-        <button id="model-advanced" class="ghost model-advanced" title="Voir tous les modèles installés">Avancé</button>
-        <!-- Character & role (P3-14): the posture of the answer, per conversation.
-             A session-level choice, like the model, so it sits next to it. -->
-        <select id="role-select" class="role-select" aria-label="Caractère et rôle"
-                title="Caractère / rôle : la posture et le ton de la réponse. Ne change ni les skills ni les outils.">
-          <option value="">Aucun rôle</option>
-        </select>
-        <span id="model-note" class="model-note" role="status" hidden></span>
-        <!-- A desynchronised view is a state, not an event: it shows up here, out of
-             the conversation, and never as a card between two messages (P1-12). -->
-        <button id="view-stale" class="ghost view-stale" type="button" hidden
-                title="L'écran et l'enregistrement ne s'accordent pas : rien n'est effacé. Ce bouton recharge l'affichage depuis la base.">Actualiser la vue</button>
-        <div class="gauge" title="Context estimate (characters / 4)">
-          <div class="gauge-fill" id="gauge-fill"></div>
-          <span id="gauge-label">contexte ~0 tok</span>
+        <div class="topbar-status">
+          <span id="privacy-badge" class="privacy-badge" role="status" aria-live="polite" hidden></span>
+          <button id="stop" class="stop" disabled>Arrêter</button>
         </div>
         <button id="panel-toggle" class="icon-button" title="Configuration" aria-label="Configuration">⚙</button>
-        <button id="data-open" class="ghost data-open" title="Données, skills et outils">Données</button>
-        <button id="stop" class="stop" disabled>Arrêter</button>
+        <div class="topbar-extra">
+          <select id="model-select" name="model" class="model-select" aria-label="Modèle"></select>
+          <button id="model-advanced" class="ghost model-advanced" title="Voir tous les modèles installés">Avancé</button>
+          <!-- Character & role (P3-14): the posture of the answer, per conversation.
+               A session-level choice, like the model, so it sits next to it. -->
+          <select id="role-select" class="role-select" aria-label="Caractère et rôle"
+                  title="Caractère / rôle : la posture et le ton de la réponse. Ne change ni les skills ni les outils.">
+            <option value="">Aucun rôle</option>
+          </select>
+          <span id="model-note" class="model-note" role="status" hidden></span>
+          <!-- A desynchronised view is a state, not an event: it shows up here, out of
+               the conversation, and never as a card between two messages (P1-12). -->
+          <button id="view-stale" class="ghost view-stale" type="button" hidden
+                  title="L'écran et l'enregistrement ne s'accordent pas : rien n'est effacé. Ce bouton recharge l'affichage depuis la base.">Actualiser la vue</button>
+          <div class="gauge" title="Context estimate (characters / 4)">
+            <div class="gauge-fill" id="gauge-fill"></div>
+            <span id="gauge-label">contexte ~0 tok</span>
+          </div>
+          <button id="data-open" class="ghost data-open" title="Données, skills et outils">Données</button>
+        </div>
+        <button type="button" class="ghost topbar-more-btn" aria-label="Plus d'options" title="Plus d'options"
+                aria-expanded="false">⋯</button>
       </header>
 
       <div id="remote-banner" class="warning remote" role="status" aria-live="polite" hidden></div>

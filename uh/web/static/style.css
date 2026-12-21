@@ -2424,7 +2424,7 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
 /* Le badge de confidentialité est le seul élément large du bandeau qui porte
    une phrase : il doit pouvoir se replier dans la largeur restante (340 px à
    360 px, 300 px à 320 px de viewport) au lieu de déborder de 10 à 50 px. */
-.topbar > .privacy-badge { flex-shrink: 1; min-width: 0; max-width: min(360px, 100%); }
+.topbar .privacy-badge { flex-shrink: 1; min-width: 0; max-width: min(360px, 100%); }
 
 /* En-têtes de colonne : sept contrôles ne tiennent pas sur 220 px de sidebar ni
    sur 360 px de panneau. Ils se replient au lieu de sortir du cadre. */
@@ -3132,4 +3132,114 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
   .voice-cockpit .voice-switch,
   .voice-cockpit .voice-mode,
   .voice-cockpit .voice-head-btn { transition: none; }
+}
+
+/* ---------- Lot UX 2A : densité et mise en page (aucun texte modifié) ---------- */
+/* Desktop : topbar plus dense, 2 rangées, sans retirer un contrôle. Les contrôles
+   secondaires restent des enfants flex via `display: contents`. */
+.topbar { position: relative; padding: 4px 10px; gap: 6px; row-gap: 4px; align-items: center; }
+.topbar .title { flex: 1 1 70px; font-size: 13px; }
+.topbar-extra, .topbar-status { display: contents; }
+.topbar-more-btn { display: none; position: relative; }
+#panel-toggle { order: 20; }
+#data-open { order: 21; }
+#stop { order: 22; }
+#dreams-open { order: 23; }
+.topbar .privacy-badge { max-width: min(300px, 100%); }
+.topbar .model-select { max-width: 250px; width: auto; }
+.topbar .role-select { max-width: 100px; width: 100px; margin-left: 0; }
+.topbar .gauge { width: 80px; }
+.topbar .data-open, .topbar .stop, .topbar .dreams-open { padding: 4px 5px; font-size: 11px; }
+.topbar .model-advanced { padding: 4px 6px; }
+
+@media (max-width: 768px) {
+  .topbar { gap: 4px; padding: 6px 10px; row-gap: 4px; flex-wrap: wrap; }
+  .topbar > #menu-toggle { order: 1; }
+  .topbar > .title { order: 2; flex: 1 1 0; min-width: 0; font-size: 13px; }
+  .topbar > #mode-badge {
+    order: 3; max-width: 130px; min-height: 44px; padding: 3px 6px;
+    font-size: 12px; gap: 4px;
+  }
+  .topbar > #panel-toggle { order: 4; }
+  .topbar > .topbar-more-btn {
+    order: 5; display: inline-flex; align-items: center; justify-content: center;
+    min-width: 44px; min-height: 44px; padding: 0; font-size: 18px;
+  }
+  /* Pastille d'attention, sans nouveau texte : un état caché dans le menu ⋯
+     (#view-stale ou #model-note) se signale dès qu'il n'est plus hidden. */
+  .topbar-more-btn.has-attention::after {
+    content: ""; position: absolute; top: 6px; right: 6px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--highlight); border: 2px solid var(--panel);
+    box-sizing: border-box;
+  }
+  .topbar > .topbar-status {
+    order: 6; flex: 1 0 100%; display: flex; align-items: center;
+    gap: 4px; min-width: 0;
+  }
+  .topbar-status .privacy-badge { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .topbar-status > #stop {
+    display: none; flex: 0 0 auto; align-items: center; justify-content: center;
+    min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 12px;
+  }
+  .topbar-status > #stop:not(:disabled) { display: inline-flex; }
+  .topbar > .topbar-extra { display: none; }
+  .topbar.more-open > .topbar-extra {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    position: absolute; top: calc(100% + 4px); left: 10px; right: 10px; z-index: 45;
+    padding: 10px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--ctl-radius); box-shadow: 0 12px 28px rgba(0, 0, 0, .25);
+  }
+  .topbar.more-open > .topbar-extra > * { order: 0; }
+  .topbar.more-open > .topbar-extra #model-select,
+  .topbar.more-open > .topbar-extra #role-select {
+    width: auto; max-width: 100%; min-height: 44px;
+  }
+  .topbar.more-open > .topbar-extra .model-advanced,
+  .topbar.more-open > .topbar-extra .data-open,
+  .topbar.more-open > .topbar-extra .stop,
+  .topbar.more-open > .topbar-extra .dreams-open {
+    min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 12px;
+  }
+  .topbar.more-open > .topbar-extra .gauge { display: none; }
+
+  /* Bandeau de configuration : texte puis les trois boutons sur une seule ligne.
+     Le contenu est élargi (marges, padding et écart resserrés) pour que les trois
+     libellés à 12 px tiennent sur une ligne à 320 px avec une marge confortable,
+     avec les polices et environnements testés. */
+  .setup-banner {
+    margin: 6px 4px 0; padding: 6px 4px; gap: 2px;
+    font-size: 12px; line-height: 1.2;
+  }
+  .setup-banner .setup-text { flex: 1 1 100%; }
+  .setup-banner button { min-height: 44px; padding: 0 3px; font-size: 12px; }
+
+  /* Puces de commande : une seule ligne qui défile horizontalement. */
+  .command-chips {
+    flex-wrap: nowrap; overflow-x: auto; gap: 4px; padding: 0 10px 6px;
+    scrollbar-width: none;
+  }
+  .command-chips::-webkit-scrollbar { display: none; }
+  .chip { flex: 0 0 auto; white-space: nowrap; padding: 4px 8px; font-size: 11px; }
+
+  /* Cockpit ancré : en-tête en surimpression de la vague, contrôles sur deux lignes
+     compactes ; les cibles tactiles restent à 44 px. Desktop inchangé. */
+  .voice-cockpit.voice-docked { position: relative; }
+  .voice-cockpit.voice-docked .voice-head {
+    position: absolute; top: 2px; right: 6px; z-index: 2;
+    padding: 0; border: 0; gap: 4px; align-items: center;
+  }
+  .voice-cockpit.voice-docked .voice-titles { display: none; }
+  .voice-cockpit.voice-docked .voice-stage { height: 48px; }
+  .voice-cockpit.voice-docked .voice-controls { padding: 2px 8px 4px; gap: 2px 4px; }
+  .voice-cockpit.voice-docked .voice-controls .voice-btn,
+  .voice-cockpit.voice-docked .voice-controls .voice-switch {
+    min-height: 44px; padding: 0 8px; font-size: 11px;
+  }
+  .voice-cockpit.voice-docked .voice-head-btn { padding: 0 8px; font-size: 11px; }
+  .voice-cockpit.voice-docked .voice-close { padding: 0; }
+}
+
+@media (max-width: 340px) {
+  .topbar > #mode-badge { max-width: 105px; }
 }
