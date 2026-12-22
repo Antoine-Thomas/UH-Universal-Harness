@@ -340,7 +340,7 @@ def test_export_downloads_the_mapping_as_json(browser, make_server) -> None:
             "() => document.getElementById('midi-status').textContent.includes('1 périphérique')",
             timeout=10000,
         )
-        learn(page, "Arrêter le flux (Stop)", [0x90, 66, 127])
+        learn(page, "Arrêter le flux", [0x90, 66, 127])
         with page.expect_download(timeout=10000) as info:
             page.click("#midi-export")
         download = info.value

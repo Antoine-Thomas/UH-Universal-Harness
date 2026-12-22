@@ -152,7 +152,7 @@ function offerActivation(body, link, session) {
   const explain = node(
     "p",
     "link-card-consent",
-    "UH ira lire la page à ta place ; seul le domaine est journalisé."
+    "UH ira lire la page à votre place ; seul le domaine est journalisé."
   );
   const activate = node("button", "link-card-activate", "Activer les aperçus");
   activate.type = "button";

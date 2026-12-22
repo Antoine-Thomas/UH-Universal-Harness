@@ -65,7 +65,15 @@ def test_every_entry_has_a_handler_and_help() -> None:
     for command in commands.REGISTRY:
         assert callable(command.handler)
         assert command.help
+        assert command.help_fr
         assert command.name == command.name.lower()
+
+
+def test_help_fr_defaults_to_empty_outside_the_registry() -> None:
+    command = commands.SlashCommand(
+        "demo", "Demo help", lambda session, args: commands.CommandResult()
+    )
+    assert command.help_fr == ""
 
 
 def test_aliases_resolve() -> None:

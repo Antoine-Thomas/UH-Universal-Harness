@@ -49,6 +49,7 @@ class SlashCommand:
     args_hint: str = ""
     group: str = "Session"
     completion: tuple[str, ...] = ()
+    help_fr: str = ""
 
     @property
     def signature(self) -> str:
@@ -699,6 +700,7 @@ REGISTRY: tuple[SlashCommand, ...] = (
         aliases=("h", "?"),
         args_hint="[command]",
         group="Info",
+        help_fr="Lister les commandes, ou en expliquer une (/help model)",
     ),
     SlashCommand(
         "model",
@@ -706,6 +708,7 @@ REGISTRY: tuple[SlashCommand, ...] = (
         _cmd_model,
         args_hint="[name]",
         group="Model",
+        help_fr="Lister les modèles, ou changer de modèle dans cette session",
     ),
     SlashCommand(
         "provider",
@@ -713,6 +716,7 @@ REGISTRY: tuple[SlashCommand, ...] = (
         _cmd_provider,
         args_hint="[name|add <name>|test <name>]",
         group="Model",
+        help_fr="Afficher, changer, ajouter ou tester un fournisseur",
     ),
     SlashCommand(
         "key",
@@ -720,6 +724,7 @@ REGISTRY: tuple[SlashCommand, ...] = (
         _cmd_key,
         args_hint="[list|add <p>|remove <p> <n>]",
         group="Model",
+        help_fr="Clés : lister, ajouter (masquée), supprimer par index",
     ),
     SlashCommand(
         "router",
@@ -727,6 +732,7 @@ REGISTRY: tuple[SlashCommand, ...] = (
         _cmd_router,
         args_hint="[reset]",
         group="Model",
+        help_fr="État du routeur ; reset efface les temps de refroidissement",
     ),
     SlashCommand(
         "local-only",
@@ -734,41 +740,91 @@ REGISTRY: tuple[SlashCommand, ...] = (
         _cmd_local_only,
         args_hint="[on|off]",
         group="Model",
+        help_fr="Rien ne quitte la machine ; désactiver demande un accord",
     ),
-    SlashCommand("tools", "List active toolsets and their tools", _cmd_tools, group="Info"),
+    SlashCommand(
+        "tools",
+        "List active toolsets and their tools",
+        _cmd_tools,
+        group="Info",
+        help_fr="Lister les outils actifs et leurs outils",
+    ),
     SlashCommand(
         "web",
         "Search the web (image <query> for images), or start the browser UI",
         _cmd_web,
         args_hint="[query | image <query>]",
         group="Info",
+        help_fr="Chercher sur le web (image <requête> pour les images), ou lancer l'interface navigateur",
     ),
-    SlashCommand("clear", "Clear the conversation, keep the session", _cmd_clear, group="Session"),
+    SlashCommand(
+        "clear",
+        "Clear the conversation, keep the session",
+        _cmd_clear,
+        group="Session",
+        help_fr="Effacer la conversation, conserver la session",
+    ),
     SlashCommand(
         "workspace",
         "Show the workspace and the writable paths, or switch workspace",
         _cmd_workspace,
         args_hint="<path>",
         group="Session",
-    ),
-    SlashCommand("new", "Start a new session", _cmd_new, aliases=("reset",), group="Session"),
-    SlashCommand("sessions", "List stored sessions", _cmd_sessions, group="Session"),
-    SlashCommand(
-        "resume", "Reload a stored session", _cmd_resume, args_hint="<id>", group="Session"
+        help_fr="Afficher l'espace de travail et les chemins accessibles en écriture, ou changer d'espace de travail",
     ),
     SlashCommand(
-        "history", "Show the conversation so far", _cmd_history, args_hint="[N]", group="Session"
+        "new",
+        "Start a new session",
+        _cmd_new,
+        aliases=("reset",),
+        group="Session",
+        help_fr="Démarrer une nouvelle session",
     ),
-    SlashCommand("retry", "Resend the last prompt", _cmd_retry, group="Session"),
+    SlashCommand(
+        "sessions",
+        "List stored sessions",
+        _cmd_sessions,
+        group="Session",
+        help_fr="Lister les sessions enregistrées",
+    ),
+    SlashCommand(
+        "resume",
+        "Reload a stored session",
+        _cmd_resume,
+        args_hint="<id>",
+        group="Session",
+        help_fr="Recharger une session enregistrée",
+    ),
+    SlashCommand(
+        "history",
+        "Show the conversation so far",
+        _cmd_history,
+        args_hint="[N]",
+        group="Session",
+        help_fr="Afficher la conversation jusqu'ici",
+    ),
+    SlashCommand(
+        "retry",
+        "Resend the last prompt",
+        _cmd_retry,
+        group="Session",
+        help_fr="Renvoyer le dernier message",
+    ),
     SlashCommand(
         "title",
         "Set the title of the stored session",
         _cmd_title,
         args_hint="<text>",
         group="Session",
+        help_fr="Définir le titre de la session enregistrée",
     ),
     SlashCommand(
-        "save", "Save this session as Markdown", _cmd_save, args_hint="[file]", group="Session"
+        "save",
+        "Save this session as Markdown",
+        _cmd_save,
+        args_hint="[file]",
+        group="Session",
+        help_fr="Enregistrer cette session en Markdown",
     ),
     SlashCommand(
         "export",
@@ -776,13 +832,52 @@ REGISTRY: tuple[SlashCommand, ...] = (
         _cmd_export,
         args_hint="[md|json]",
         group="Session",
+        help_fr="Exporter cette session (md ou json)",
     ),
-    SlashCommand("status", "Provider, model, session, context size", _cmd_status, group="Info"),
-    SlashCommand("config", "Effective configuration and its sources", _cmd_config, group="Info"),
-    SlashCommand("doctor", "Environment report", _cmd_doctor, group="Info"),
-    SlashCommand("memory", "Show the flat memory file", _cmd_memory, group="Info"),
-    SlashCommand("version", "Print the UH version", _cmd_version, aliases=("v",), group="Info"),
-    SlashCommand("exit", "Leave the console", _cmd_exit, aliases=("quit", "q"), group="Exit"),
+    SlashCommand(
+        "status",
+        "Provider, model, session, context size",
+        _cmd_status,
+        group="Info",
+        help_fr="Fournisseur, modèle, session, taille du contexte",
+    ),
+    SlashCommand(
+        "config",
+        "Effective configuration and its sources",
+        _cmd_config,
+        group="Info",
+        help_fr="Configuration effective et ses sources",
+    ),
+    SlashCommand(
+        "doctor",
+        "Environment report",
+        _cmd_doctor,
+        group="Info",
+        help_fr="Rapport d'environnement",
+    ),
+    SlashCommand(
+        "memory",
+        "Show the flat memory file",
+        _cmd_memory,
+        group="Info",
+        help_fr="Afficher le fichier mémoire plat",
+    ),
+    SlashCommand(
+        "version",
+        "Print the UH version",
+        _cmd_version,
+        aliases=("v",),
+        group="Info",
+        help_fr="Afficher la version d'UH",
+    ),
+    SlashCommand(
+        "exit",
+        "Leave the console",
+        _cmd_exit,
+        aliases=("quit", "q"),
+        group="Exit",
+        help_fr="Quitter la console",
+    ),
 )
 
 REGISTRY_BY_NAME: dict[str, SlashCommand] = {command.name: command for command in REGISTRY}

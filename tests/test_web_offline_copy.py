@@ -87,5 +87,5 @@ console.log(JSON.stringify(out));
     assert out["dev"] == {"hidden": True, "text": ""}
     assert out["stale"]["hidden"] is False and "occupa" not in out["stale"]["text"]
     assert "ancienne instance" in out["stale"]["text"]
-    assert "recharge la page" in out["bundle"]["text"]
+    assert "rechargez la page" in out["bundle"]["text"]
     assert out["aligned"] == {"hidden": True, "text": ""}

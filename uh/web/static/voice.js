@@ -975,7 +975,7 @@ export function createVoiceCockpit({ send, stopTurn, canSend }) {
     const text = (preview ? preview.textContent : "").trim();
     if (!text) return;
     if (!canSend()) {
-      setStatus("Un tour est déjà en cours : attendez la fin ou cliquez Stop.");
+      setStatus("Un tour est déjà en cours : attendez la fin ou cliquez sur Arrêter.");
       return;
     }
     setPreview("");

@@ -176,7 +176,7 @@ def test_the_local_ai_panel_installs_nothing_behind_your_back() -> None:
     end = APP_JS.index("// cloud connections")
     body = APP_JS[start:end]
     assert "OLLAMA_DOWNLOAD" in body, "the guide links to the official installer"
-    assert "UH n'installe pas Ollama à ta place" in body
+    assert "UH n'installe pas Ollama à votre place" in body
     assert "127.0.0.1:8080" in body, "TGI local is detected, not installed"
     assert "/api/models/pull" in body
     assert 'showPanelTab("keys")' in body
@@ -187,7 +187,7 @@ def first_call_present() -> bool:
 
 
 def test_the_stale_server_message_says_what_to_do() -> None:
-    assert "relance `uh web`" in APP_JS
+    assert "relancez `uh web`" in APP_JS
     # And the dev loop exists, so that message is rare while working on the UI.
     dev = (ROOT / "uh" / "web" / "dev.py").read_text(encoding="utf-8")
     assert "def app()" in dev and "UH_WEB_TOKEN" in dev

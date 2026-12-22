@@ -17,7 +17,7 @@
   <!-- First paint: the mark pulses while the shell wires itself and the first API
        calls land, then app.js fades it out. Static markup, no inline script, no
        inline style (the CSP allows neither), and no click to dismiss it. -->
-  <div id="splash" class="splash" role="status" aria-live="polite" aria-label="Loading Universal Harness">
+  <div id="splash" class="splash" role="status" aria-live="polite" aria-label="Chargement de l'interface">
     <div class="splash-mark">UH</div>
     <div class="splash-word">Universal Harness</div>
     <div class="splash-track"><span></span></div>
@@ -78,7 +78,7 @@
                the conversation, and never as a card between two messages (P1-12). -->
           <button id="view-stale" class="ghost view-stale" type="button" hidden
                   title="L'écran et l'enregistrement ne s'accordent pas : rien n'est effacé. Ce bouton recharge l'affichage depuis la base.">Actualiser la vue</button>
-          <div class="gauge" title="Context estimate (characters / 4)">
+          <div class="gauge" title="Estimation du contexte (caractères / 4)">
             <div class="gauge-fill" id="gauge-fill"></div>
             <span id="gauge-label">contexte ~0 tok</span>
           </div>
@@ -105,7 +105,7 @@
 
       <section id="messages" class="messages" aria-live="polite"></section>
 
-      <div id="command-chips" class="command-chips" role="toolbar" aria-label="Commands"></div>
+      <div id="command-chips" class="command-chips" role="toolbar" aria-label="Commandes"></div>
 
       <div id="skill-badge" class="skill-badge" aria-live="polite" hidden></div>
       <div id="llm-badge" class="skill-badge llm-badge" aria-live="polite" hidden></div>
@@ -133,7 +133,7 @@
             <div class="plus-head">
               <div class="plus-titles">
                 <strong id="plus-title">Joindre des fichiers</strong>
-                <span class="plus-sub">Choisis un type, ou glisse-dépose tes fichiers sur la conversation.</span>
+                <span class="plus-sub">Choisissez un type, ou glissez-déposez vos fichiers sur la conversation.</span>
               </div>
               <button type="button" id="plus-close" class="plus-close" aria-label="Fermer">×</button>
             </div>
@@ -238,7 +238,7 @@
         <button id="panel-float" class="icon-button" title="Détacher le panneau" aria-label="Détacher le panneau">⧉</button>
         <button id="panel-dock" class="icon-button" title="Réancrer le panneau" aria-label="Réancrer le panneau" hidden>⇲</button>
         <button id="help-open" class="icon-button" aria-label="Aide">?</button>
-        <button id="quit-uh" class="icon-button quit-button" title="Quitter UH (arrête aussi le second brain)" aria-label="Quitter UH">⏻</button>
+        <button id="quit-uh" class="icon-button quit-button" title="Quitter UH (arrête aussi le second cerveau)" aria-label="Quitter UH">⏻</button>
         <button id="providers-close" class="icon-button" aria-label="Fermer">×</button>
       </header>
       <nav class="panel-tabs" id="panel-groups" role="tablist" aria-label="Groupes de réglages">
@@ -252,7 +252,7 @@
         <button id="group-models" class="panel-tab" role="tab" aria-selected="false" aria-controls="keys-view" data-group="models">Modèles &amp; Fournisseurs</button>
       </nav>
       <div id="panel-pool" hidden>
-        <button id="tab-projects" class="panel-subtab" role="tab" aria-selected="false" aria-controls="projects-view">Git &amp; runs</button>
+        <button id="tab-projects" class="panel-subtab" role="tab" aria-selected="false" aria-controls="projects-view">Git &amp; exécutions</button>
         <button id="tab-files" class="panel-subtab" role="tab" aria-selected="false" aria-controls="files-view">Fichiers</button>
         <button id="tab-decision" class="panel-subtab" role="tab" aria-selected="false" aria-controls="decision-view">Modes</button>
         <button id="tab-role" class="panel-subtab" role="tab" aria-selected="false" aria-controls="role-view">Caractère</button>
@@ -293,7 +293,7 @@
           <div id="projects-list" class="projects-list" aria-busy="false"></div>
           <div class="projects-add">
             <input id="project-path" class="projects-input" type="text" spellcheck="false"
-                   placeholder="Chemin d'un depot git" />
+                   placeholder="Chemin d'un dépôt Git" />
             <button id="project-add" class="ghost" type="button">Ajouter</button>
           </div>
           <!-- Lot 3 : autorisation dossier par dossier et verrou du workspace. Le
@@ -501,7 +501,7 @@
             <input id="role-label" type="text" maxlength="60" placeholder="Ex. Architecte de la maison">
             <label for="role-posture">Ce que l'IA doit être, en une ou deux phrases</label>
             <textarea id="role-posture" rows="3" maxlength="800"
-                      placeholder="Ex. Réponds comme un architecte du bâtiment : surfaces, orientation, budget, et dis ce qui ne passe pas au permis."></textarea>
+                      placeholder="Ex. Répondez comme un architecte du bâtiment : surfaces, orientation, budget, et dites ce qui ne passe pas au permis."></textarea>
             <button id="role-custom-save" class="ghost-button" type="button">Utiliser ce rôle</button>
           </div>
         </div>
@@ -574,7 +574,7 @@
       <button type="button" id="voice-mute" class="voice-btn" aria-pressed="false">Muet</button>
       <button type="button" id="voice-tts" class="voice-switch" role="switch" aria-checked="true">Voix de l'IA : oui</button>
       <button type="button" id="voice-caption-toggle" class="voice-switch" role="switch" aria-checked="true">Sous-titre : oui</button>
-      <button type="button" id="voice-stop" class="voice-btn voice-danger">Stop</button>
+      <button type="button" id="voice-stop" class="voice-btn voice-danger">Arrêter</button>
     </div>
     <button type="button" id="voice-consent-reset" class="voice-link" hidden>Retirer mon accord de reconnaissance vocale</button>
     <div id="voice-consent" class="voice-stt-consent" role="alertdialog"
@@ -590,7 +590,7 @@
   </div>
 
   <div id="palette" class="palette" hidden>
-    <input id="palette-input" name="command" placeholder="Command…" autocomplete="off" aria-label="Command">
+    <input id="palette-input" name="command" placeholder="Commande…" autocomplete="off" aria-label="Commande">
     <ul id="palette-list"></ul>
   </div>
 

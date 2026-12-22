@@ -64,7 +64,7 @@ def status(configured: bool, binary: str = "", model: str = "") -> dict:
         "sentence": (
             "Aucun moteur local ne répond : UH peut démarrer le modèle choisi."
             if configured
-            else "Aucun moteur local ne répond, et aucun n'est choisi : choisis le binaire "
+            else "Aucun moteur local ne répond, et aucun n'est choisi : choisissez le binaire "
             "llama-server et le fichier .gguf dans cette page."
         ),
     }

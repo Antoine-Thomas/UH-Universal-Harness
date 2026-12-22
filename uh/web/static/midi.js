@@ -21,7 +21,7 @@ const ALL_INPUTS = "all";
 export const ALLOWED_ACTIONS = [
   { id: "voice:talk", label: "Parler (micro on/off)" },
   { id: "voice:dock", label: "Ancrer / détacher le dock vocal" },
-  { id: "chat:stop", label: "Arrêter le flux (Stop)" },
+  { id: "chat:stop", label: "Arrêter le flux" },
   { id: "composer:insert", label: "Insérer un texte prédéfini", hasText: true },
   { id: "workspace:lock-toggle", label: "Verrouiller / déverrouiller le workspace" },
 ];

@@ -76,8 +76,8 @@ function showSessionBanner() {
   box.appendChild(
     document.createTextNode(
       "Cette page n'est plus authentifiée : UH a redémarré, ou une autre instance a " +
-        "pris le cookie. Ton brouillon est gardé. Ouvre l'URL imprimée par `uh web` " +
-        "dans un autre onglet, ou relance `uh web` : cette page n'est plus reliée."
+        "pris le cookie. Votre brouillon est conservé. Ouvrez l'URL imprimée par `uh web` " +
+        "dans un autre onglet, ou relancez `uh web` : cette page n'est plus reliée."
     )
   );
   box.hidden = false;
@@ -477,7 +477,7 @@ function versionWarning(pageVersion, bundleBuild, servedVersion, editable) {
       hidden: false,
       text:
         `UH a été mis à jour (interface ${bundleBuild}, serveur ${servedVersion}) : ` +
-        "recharge la page pour charger le code du serveur.",
+        "rechargez la page pour charger le code du serveur.",
     };
   }
   return { hidden: true, text: "" };
@@ -707,7 +707,7 @@ function decorateError(box, raw, info, retryText = "") {
           remote
             ? "Autoriser les fournisseurs distants (enregistré dans la configuration)"
             : "Autoriser la bascule cloud (enregistré dans la configuration)",
-          "Ouvre une confirmation qui affiche l'avertissement : l'accord est écrit dans la configuration et s'applique à chaque conversation",
+          "Cette action ouvre une confirmation qui affiche l'avertissement : l'accord est écrit dans la configuration et s'applique à chaque conversation",
           (event) =>
             askCloudConsent(
               box,
@@ -3005,7 +3005,7 @@ function submitComposer() {
   const text = input.value.trim();
   if (!text) return;
   if (!canSend()) {
-    modelNote("un tour est déjà en cours : attends sa fin ou clique Stop", "warn");
+    modelNote("un tour est déjà en cours : attendez sa fin ou cliquez sur Arrêter", "warn");
     return;  // the text stays in the field, where the user left it
   }
   sendMessage(text);
@@ -3065,7 +3065,7 @@ async function sendMessage(text, options = {}) {
       assistant.classList.add("failed");
       assistantContent.textContent =
         `Pas de réponse depuis ${Math.round(STALL_MS / 1000)} s. ` +
-        "Le tour est abandonné côté navigateur : tu peux réessayer (le texte est gardé).";
+        "Le tour est abandonné côté navigateur : vous pouvez réessayer (le texte est gardé).";
       restoreDraft(text);
       if (state.abort) state.abort.abort();
     }, STALL_MS);
@@ -3339,7 +3339,7 @@ async function sendMessage(text, options = {}) {
               // A bubble that disappears looks like the app ate the question.
               markFailed(assistant);
               assistantContent.textContent =
-                "Le modèle n'a rien renvoyé. Réessaie, ou choisis un autre modèle avec « ⋯ ».";
+                "Le modèle n'a rien renvoyé. Réessayez, ou choisissez un autre modèle avec « ⋯ ».";
             } else {
               // The stream was appended as plain text; swap in the Markdown
               // rendering now that the answer is complete.
@@ -3363,7 +3363,7 @@ async function sendMessage(text, options = {}) {
       // This catch wraps the browser's own request to /api: a 401 raised here (the
       // stream was refused before it opened) is a stale page token, so "ui".
       const info = humanizeError(failed, "ui");
-      assistantContent.textContent = `Erreur du modèle : ${info.text} Réessaie, ou choisis un autre modèle avec « ⋯ ».`;
+      assistantContent.textContent = `Erreur du modèle : ${info.text} Réessayez, ou choisissez un autre modèle avec « ⋯ ».`;
       decorateError(
         assistant,
         failed,
@@ -3396,7 +3396,7 @@ async function quitUh() {
   // only gesture that actually stops UH, so it asks once and says what it does.
   const go = await confirmModal({
     title: "Quitter UH ?",
-    body: "Le serveur s'arrête, le moteur local aussi. Le second brain (UHB) est arrêté proprement. La page ne répondra plus.",
+    body: "Le serveur s'arrête, le moteur local aussi. Le second cerveau (UHB) est arrêté proprement. La page ne répondra plus.",
     confirm: "Quitter",
   });
   if (!go) return;
@@ -3408,7 +3408,7 @@ async function quitUh() {
     });
     showAppError(
       result.uhb_stopped
-        ? "UH est arrêté, second brain compris. Tu peux fermer cet onglet."
+        ? "UH est arrêté, second cerveau compris. Vous pouvez fermer cet onglet."
         : "UH est arrêté. Relance-le avec le raccourci ou `uh web`."
     );
   } catch (error) {
@@ -3469,7 +3469,7 @@ function renderPalette(query) {
   state.filtered.forEach((command, index) => {
     const item = el("li", index === 0 ? "active" : null);
     item.appendChild(document.createTextNode(`/${command.name} ${command.args || ""}`.trim()));
-    item.appendChild(el("span", "alias", command.help));
+    item.appendChild(el("span", "alias", command.help_fr || command.help));
     item.addEventListener("click", () => runCommand(command));
     list.appendChild(item);
   });
@@ -4246,10 +4246,10 @@ function omnirouteCard(section) {
     button.type = "button";
     const result = el("span", "test-result", "");
     button.addEventListener("click", async () => {
-      result.textContent = "importing…";
+      result.textContent = "importation…";
       try {
         const imported = await api("/api/providers/omniroute/import", { method: "POST" });
-        result.textContent = `imported ${imported.name}`;
+        result.textContent = `importé : ${imported.name}`;
         result.className = "test-result ok";
         await loadProviders();
       } catch (error) {
@@ -4379,7 +4379,7 @@ function presetCard(data) {
     inputs.key.value = ""; // cleared before sending: never re-displayed
     try {
       await api(target, { method: "POST", body: JSON.stringify(payload) });
-      result.textContent = `saved ${savedName}`;
+      result.textContent = `enregistré : ${savedName}`;
       result.className = "test-result ok";
       await loadProviders();
     } catch (error) {
@@ -4423,16 +4423,16 @@ async function loadCapabilities() {
         el(
           "span",
           "hardware-model-meta",
-          `context ${Math.round(data.recommended_budget / 1000)}k · ${installed.includes(
+          `contexte ${Math.round(data.recommended_budget / 1000)}k · ${installed.includes(
             data.recommended_model
-          ) ? "installed" : pulling.includes(data.recommended_model) ? "téléchargement…" : "pas installé"}`
+          ) ? "installé" : pulling.includes(data.recommended_model) ? "téléchargement…" : "pas installé"}`
         )
       );
       if (!installed.includes(data.recommended_model) && !pulling.includes(data.recommended_model)) {
-        const pull = el("button", "hardware-pull", "Download");
+        const pull = el("button", "hardware-pull", "Télécharger");
         pull.addEventListener("click", async () => {
           pull.disabled = true;
-          pull.textContent = "starting…";
+          pull.textContent = "démarrage…";
           await api("/api/models/pull", {
             method: "POST",
             body: JSON.stringify({ name: data.recommended_model }),
@@ -4481,7 +4481,7 @@ async function loadCapabilities() {
         el(
           "p",
           "boost-sentence",
-          "Ollama est optionnel. UH ne le telecharge ni ne l'exige - il accelere et reduit le cout quand il est deja installe."
+          "Ollama est optionnel. UH ne le télécharge ni ne l'exige — il accélère et réduit le coût quand il est déjà installé."
         )
       );
     }
@@ -4680,11 +4680,11 @@ async function loadUhb() {
 // Clicking inserts the command, it does not run it: the user may want to add an
 // argument, and a web composer that fires on one click is a way to lose a draft.
 const CHIPS = [
-  ["🔧", "/tools", "List active toolsets"],
+  ["🔧", "/tools", "Lister les outils actifs"],
   ["🌐", "/web", "Chercher sur le web, ou ouvrir l'interface"],
   ["➕", "/new", "Démarrer une nouvelle session"],
   ["🧹", "/clear", "Effacer cette conversation"],
-  ["❓", "/help", "List commands"],
+  ["❓", "/help", "Lister les commandes"],
 ];
 
 function wireChips() {
@@ -4747,7 +4747,7 @@ function stateBlock(pairs, note) {
 }
 
 async function runMemorySearch(query, results) {
-  results.textContent = "searching…";
+  results.textContent = "recherche…";
   try {
     const data = await api(`/api/memory/search?q=${encodeURIComponent(query)}`);
     results.textContent = "";
@@ -4830,7 +4830,7 @@ async function loadMemory() {
       wiki.appendChild(el("p", "panel-hint", `wiki: ${error.message}`));
     }
     const reader = el("pre", "memory-reader");
-    reader.textContent = "select a note";
+    reader.textContent = "sélectionnez une note";
     wiki.appendChild(el("p", "memory-state-note", data.wiki.path || ""));
     wiki.appendChild(memoryNoteList(listing.notes || [], reader));
     wiki.appendChild(reader);
@@ -4876,10 +4876,10 @@ async function loadMemory() {
     stateBlock(
       [
         ["index", ragBuilt ? `indexé (${ragState.source || ragState.via || "disque"})` : "pas indexé"],
-        ["size", size],
-        ["chunks", ragState.chunks],
+        ["taille", size],
+        ["segments", ragState.chunks],
         ["documents", ragState.documents],
-        ["modified", ragState.modified || ragState.last_indexed],
+        ["modifié", ragState.modified || ragState.last_indexed],
       ],
       ragState.reason
     )
@@ -4895,7 +4895,7 @@ async function loadMemory() {
   }
   // The only real action that exists: ask the running service to re-read the
   // index it already has. The button says reload because that is what happens.
-  const reload = el("button", "hardware-pull", "Reload RAG");
+  const reload = el("button", "hardware-pull", "Recharger le RAG");
   const reloadState = el("p", "memory-state-note", "");
   reload.addEventListener("click", async () => {
     reload.disabled = true;
@@ -4904,7 +4904,7 @@ async function loadMemory() {
     reloadState.textContent = "";
     const answer = await apiResult("/api/memory/rag/reload", { method: "POST" });
     reload.disabled = false;
-    reload.textContent = "Reload RAG";
+    reload.textContent = "Recharger le RAG";
     if (answer.ok) {
       const chunks = (answer.body.service && answer.body.service.fragments) || "?";
       const when = new Date(answer.body.at).toLocaleTimeString();
@@ -4938,8 +4938,8 @@ async function loadMemory() {
   siyuan.appendChild(
     stateBlock(
       [
-        ["configured", siyuanState.configured ? "yes" : "no"],
-        ["url", siyuanState.url || ""],
+        ["configuré", siyuanState.configured ? "oui" : "non"],
+        ["adresse", siyuanState.url || ""],
       ],
       siyuanState.reason
     )
@@ -4950,9 +4950,9 @@ async function loadMemory() {
   pathInput.id = "memory-path";
   pathInput.name = "memory-path";
   pathInput.value = "veille";
-  pathInput.placeholder = "path (hpath filter)";
-  pathInput.setAttribute("aria-label", "SiYuan path filter");
-  const load = el("button", "hardware-pull", "Load blocks");
+  pathInput.placeholder = "chemin (filtre hpath)";
+  pathInput.setAttribute("aria-label", "Filtre de chemin SiYuan");
+  const load = el("button", "hardware-pull", "Charger les blocs");
   const list = el("div", "memory-blocks");
   const note = el("p", "memory-state-note", "");
   load.addEventListener("click", async () => {
@@ -4965,10 +4965,10 @@ async function loadMemory() {
     const query = path ? `?path=${encodeURIComponent(path)}&limit=20` : "?limit=20";
     const answer = await apiResult(`/api/memory/siyuan/blocks${query}`);
     load.disabled = false;
-    load.textContent = "Load blocks";
+    load.textContent = "Charger les blocs";
     if (answer.ok) {
       const blocks = answer.body.blocks || [];
-      note.textContent = `${answer.body.count || 0} block(s)${path ? ` in ${path}` : ""}`;
+      note.textContent = `${answer.body.count || 0} bloc(s)${path ? ` dans ${path}` : ""}`;
       for (const block of blocks) {
         const row = el("div", "memory-block");
         row.appendChild(el("span", "memory-block-type", String(block.type || "?")));
@@ -5092,7 +5092,7 @@ async function switchExecutionMode(mode, card) {
       body: JSON.stringify({ mode }),
     });
     hint.textContent = answer.changed
-      ? `mode ${MODE_LABELS[mode][0]} actif : renvoie ton message, l'outil est maintenant proposé.`
+      ? `mode ${MODE_LABELS[mode][0]} actif : renvoyez votre message, l'outil est maintenant proposé.`
       : "déjà dans ce mode.";
     await renderExecutionMode();
   } catch (error) {
@@ -5654,7 +5654,7 @@ function skillRow(skill) {
     edit.type = "button";
     if (broken) {
       edit.disabled = true;
-      edit.title = "fichier illisible : corrige-le dans ton éditeur";
+      edit.title = "fichier illisible : corrigez-le dans votre éditeur";
     }
     edit.addEventListener("click", (event) => {
       event.preventDefault();
@@ -6191,7 +6191,7 @@ async function patchRole(role) {
   // et on garde son choix à l'écran pour qu'il puisse réessayer. Mesuré en CI Windows,
   // où cette réponse est arrivée sans que rien ne soit affiché.
   if (asked && (!applied || String(applied.id) !== asked)) {
-    modelNote("rôle non enregistré par le serveur — réessaie ou recharge la page", "warn");
+    modelNote("rôle non enregistré par le serveur — réessayez ou rechargez la page", "warn");
     paintRoleSelection();
     return;
   }
@@ -6813,7 +6813,7 @@ function dataStatus(section) {
 }
 
 async function backupSection() {
-  const section = dataSection("Sauvegarde", "un fichier, toute ta vie UH");
+  const section = dataSection("Sauvegarde", "un fichier, toute votre vie UH");
   const actions = el("div", "data-actions");
   const exportButton = el("button", "data-button primary", "⬇ Exporter");
   exportButton.type = "button";
@@ -6916,7 +6916,7 @@ async function backupSection() {
 }
 
 async function skillsSection() {
-  const section = dataSection("Skills", "des .md que tu ouvres dans ton éditeur");
+  const section = dataSection("Skills", "des .md que vous ouvrez dans votre éditeur");
   const actions = el("div", "data-actions");
   const create = el("button", "data-button", "+ Nouveau skill");
   create.type = "button";
@@ -7380,7 +7380,7 @@ function memoryGraph(data) {
     el(
       "p",
       "data-note",
-      "Légende — trait plein : UH consulte cette source pour un tour ; pointillés : il ne peut pas encore (pas d'outil pour le wiki, pas de route pour le RAG, SiYuan passe par UHB) ; nœud plein : source effectivement lue ; nœud creux : joignable mais non lue pour ce tour. Le détail est aussi écrit sous le graphe quand tu survoles un nœud : rien ne dépend de la couleur seule."
+      "Légende — trait plein : UH consulte cette source pour un tour ; pointillés : il ne peut pas encore (pas d'outil pour le wiki, pas de route pour le RAG, SiYuan passe par UHB) ; nœud plein : source effectivement lue ; nœud creux : joignable mais non lue pour ce tour. Le détail est aussi écrit sous le graphe quand vous survolez un nœud : rien ne dépend de la couleur seule."
     )
   );
   return wrapper;
@@ -8173,7 +8173,7 @@ async function boot() {
   if (bootFailures.length) {
     showAppError(
       `UH a démarré partiellement (${bootFailures.join(", ")}). Le chat reste utilisable ; ` +
-        "recharge la page (Ctrl+F5) si un panneau est vide."
+        "rechargez la page (Ctrl+F5) si un panneau est vide."
     );
   }
   // ?panel=conn opens the right tab: a chat answer can hand the user a link
@@ -8227,7 +8227,7 @@ function firstRunHint() {
   ai.href = "/?panel=local";
   ai.textContent = "Configurer une IA";
   content.appendChild(ai);
-  content.appendChild(document.createTextNode(" (Ollama, TGI ou clé API), ou brancher ce que tu utilises : "));
+  content.appendChild(document.createTextNode(" (Ollama, TGI ou clé API), ou brancher ce que vous utilisez : "));
   const conn = document.createElement("a");
   conn.href = "/?panel=conn";
   conn.textContent = "ouvrir Connexions";
@@ -8418,7 +8418,7 @@ function mcpSection(servers, note) {
       "p",
       "data-note",
       note ||
-        "Un outil que UH peut appeler : un serveur lancé comme un programme, un IDE, un service. Chaque appel d'un serveur distant te demande ton accord."
+        "Un outil que UH peut appeler : un serveur lancé comme un programme, un IDE, un service. Chaque appel d'un serveur distant vous demande votre accord."
     )
   );
   const rows = el("div", "tool-rows");
@@ -8487,7 +8487,7 @@ function mcpConnectModal(initial) {
   file.accept = ".json,.yaml,.yml,application/json";
   file.className = "cloud-input";
   importRow.appendChild(file);
-  importRow.appendChild(el("span", "panel-hint", "ou dépose le fichier sur cette fenêtre"));
+  importRow.appendChild(el("span", "panel-hint", "ou déposez le fichier sur cette fenêtre"));
   form.appendChild(importRow);
 
   const transport = document.createElement("select");
@@ -8802,7 +8802,7 @@ function mountFix(section) {
     el(
       "p",
       "data-note",
-      "L'IA propose un correctif sur son propre code. Rien n'est écrit avant ton accord, et le patch doit s'appliquer : il est vérifié avec git apply --check."
+      "L'IA propose un correctif sur son propre code. Rien n'est écrit avant votre accord, et le patch doit s'appliquer : il est vérifié avec git apply --check."
     )
   );
   const area = document.createElement("textarea");
@@ -8889,7 +8889,7 @@ function openDiffModal(proposal) {
         method: "POST",
       });
       if (outcome.applied) {
-        error.textContent = `Appliqué sur ${outcome.branch}. Rien n'est commité ni poussé : relis le diff, puis commit toi-même.`;
+        error.textContent = `Appliqué sur ${outcome.branch}. Rien n'est commité ni poussé : relisez le diff, puis committez vous-même.`;
         applyBtn.textContent = "Appliqué";
       } else {
         error.textContent = `Appliqué puis annulé : un contrôle a échoué (${(outcome.failed || []).join(" ; ")})`;
@@ -9031,7 +9031,7 @@ async function loadLocalPanel() {
       el(
         "p",
         "data-note",
-        "UH n'installe pas Ollama à ta place : c'est un installeur système. Le bouton ouvre le site officiel ; reviens ensuite ici et clique sur « Vérifier à nouveau »."
+        "UH n'installe pas Ollama à votre place : c'est un installeur système. Le bouton ouvre le site officiel ; revenez ensuite ici et cliquez sur « Vérifier à nouveau »."
       )
     );
   } else if (!ollama.running) {
@@ -9039,7 +9039,7 @@ async function loadLocalPanel() {
       el(
         "p",
         "data-note",
-        "Ouvre Ollama depuis le menu Démarrer (ou son icône dans la barre), puis clique sur « Vérifier à nouveau »."
+        "Ouvrez Ollama depuis le menu Démarrer (ou son icône dans la barre), puis cliquez sur « Vérifier à nouveau »."
       )
     );
   }
@@ -9052,7 +9052,7 @@ async function loadLocalPanel() {
         el(
           "p",
           "data-note",
-          "Aucun modèle téléchargé : prends le plus petit pour démarrer tout de suite."
+          "Aucun modèle téléchargé : prenez le plus petit pour démarrer tout de suite."
         )
       );
       const pull = el("button", "data-button primary", `Télécharger ${SMALL_LOCAL_MODEL} (~400 Mo)`);
@@ -9065,7 +9065,7 @@ async function loadLocalPanel() {
             method: "POST",
             body: JSON.stringify({ name: SMALL_LOCAL_MODEL }),
           });
-          pull.textContent = "téléchargé (regarde l'onglet Models)";
+          pull.textContent = "téléchargé (regardez l'onglet Modèles)";
         } catch (error) {
           pull.textContent = `refusé : ${error.message}`;
           pull.disabled = false;
@@ -9102,7 +9102,7 @@ async function loadLocalPanel() {
             // Ollama answers 500 when it cannot put the model in memory. The raw
             // code tells a person nothing: say what happened and what to do.
             note.textContent = /HTTP\s*5\d\d|\b500\b/.test(error.message)
-              ? `${name} : non chargé. Ollama n'a pas pu le mettre en mémoire (VRAM ou délai). Réessaie, ou choisis un modèle plus petit.`
+              ? `${name} : non chargé. Ollama n'a pas pu le mettre en mémoire (VRAM ou délai). Réessayez, ou choisissez un modèle plus petit.`
               : `${name} : ${error.message}`;
             note.className = "panel-hint warn";
           } finally {
@@ -9145,7 +9145,7 @@ async function loadLocalPanel() {
       "Une clé gratuite (OpenRouter, Google AI Studio, Hugging Face…) suffit aussi, et rien ne s'installe."
     )
   );
-  const goKeys = el("button", "data-button", "Ouvrir l'onglet Clé API");
+  const goKeys = el("button", "data-button", "Ouvrir l'onglet Fournisseurs");
   goKeys.type = "button";
   goKeys.addEventListener("click", () => showPanelTab("keys"));
   keysHint.appendChild(goKeys);
@@ -9176,7 +9176,7 @@ async function mountCloud(section) {
     el(
       "p",
       "data-note",
-      "Un compte de stockage (S3, Google Drive) pour trier, sauvegarder et retrouver des fichiers. Ce n'est pas une clé de modèle : celles-ci vivent dans l'onglet « Clé API ». Le serveur tourne chez toi (npx) et parle à ton compte ; les clés vont dans mcp-secrets.toml, jamais dans config.toml."
+      "Un compte de stockage (S3, Google Drive) pour trier, sauvegarder et retrouver des fichiers. Ce n'est pas une clé de modèle : celles-ci vivent dans l'onglet « Fournisseurs ». Le serveur tourne chez vous (npx) et parle à votre compte ; les clés vont dans mcp-secrets.toml, jamais dans config.toml."
     )
   );
 
@@ -9242,7 +9242,7 @@ async function mountCloud(section) {
         body: JSON.stringify(payload),
       });
       status.textContent = result.parsed
-        ? `Connecté : ${result.name} (${result.label}). Clique « Tester ${result.name} » ci-dessus.`
+        ? `Connecté : ${result.name} (${result.label}). Cliquez sur « Tester ${result.name} » ci-dessus.`
         : `Écrit, mais illisible par UH : ${(result.problems || []).join(" ; ")}`;
       inputs.forEach((input) => {
         if (input.type === "password") input.value = "";
@@ -9287,7 +9287,7 @@ function renderProjects(data) {
     : `${projects.length} projet(s)`;
   if (!projects.length) {
     const empty = el("div", "projects-empty");
-    empty.textContent = "Aucun projet enregistre. Ajoute le chemin d'un depot git ci-dessous.";
+    empty.textContent = "Aucun projet enregistré. Ajoutez le chemin d'un dépôt Git ci-dessous.";
     list.append(empty);
     renderGitInitRow(null);
     return;
@@ -10180,7 +10180,7 @@ function renderTasks(data) {
   list.textContent = "";
   const tasks = data.tasks || [];
   if (!tasks.length) {
-    list.appendChild(el("li", "tasks-empty", "Aucune tâche. Choisis une commande du catalogue ci-dessus."));
+    list.appendChild(el("li", "tasks-empty", "Aucune tâche. Choisissez une commande du catalogue ci-dessus."));
     return;
   }
   for (const task of tasks) {
