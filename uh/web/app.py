@@ -1221,6 +1221,7 @@ def create_app(
                     "name": command.name,
                     "aliases": list(command.aliases),
                     "help": command.help,
+                    "help_fr": command.help_fr,
                     "args": command.args_hint,
                     "group": command.group,
                 }

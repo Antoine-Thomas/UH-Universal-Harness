@@ -362,9 +362,9 @@ export function createEnginePanel({ apiResult }) {
         // Plus de renvoi vers UH_LLAMA_BINARY : le choix se fait ici (U6b).
         // La raison est AUSSI écrite à l'écran : une infobulle seule est
         // invisible au clavier, au tactile et au lecteur d'écran.
-        start.title = "Choisis d'abord le binaire et le modèle ci-dessous.";
+        start.title = "Choisissez d'abord le binaire et le modèle ci-dessous.";
         startHint = line(
-          "Choisis d'abord le binaire et le modèle ci-dessous.",
+          "Choisissez d'abord le binaire et le modèle ci-dessous.",
           "machine-entry-meta engine-hint",
         );
         startHint.id = `engine-start-hint-${++hintSeq}`;
@@ -470,7 +470,7 @@ export function createEnginePanel({ apiResult }) {
     form.className = "engine-picker";
     form.appendChild(
       line(
-        "Choisis le binaire llama-server et le fichier .gguf : UH les enregistre, " +
+        "Choisissez le binaire llama-server et le fichier .gguf : UH les enregistre, " +
           "plus besoin de variables d'environnement.",
         "machine-entry-meta",
       ),

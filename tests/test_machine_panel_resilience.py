@@ -95,6 +95,6 @@ def test_t4_load_tag_shares_the_global_lock_and_reports_the_detail() -> None:
 def test_t7_the_disabled_start_button_has_a_visible_reason() -> None:
     source = _source()
 
-    assert "Choisis d'abord le binaire et le modèle ci-dessous." in source
+    assert "Choisissez d'abord le binaire et le modèle ci-dessous." in source
     assert 'start.setAttribute("aria-describedby", startHint.id)' in source
     assert "startHint.id = `engine-start-hint-${++hintSeq}`" in source

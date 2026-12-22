@@ -50,7 +50,7 @@ come back", which nothing else in the product could.
 | GET | `/apple-touch-icon.png` | — | `204`, empty — same rule as `/favicon.ico` |
 | GET | `/apple-touch-icon-precomposed.png` | — | `204`, empty — same rule as `/favicon.ico` |
 | GET | `/api/status?session_id=` | — | `{version, provider, model, provider_error, sessions, store, schema_version, terminal, workspace, remote_locked}` — le couple `provider`/`model` est celui de la **session** quand `session_id` est fourni, sinon le défaut global (Porte B : l'en-tête annonçait le défaut pendant qu'une session tournait sur un autre modèle) ; `remote_locked` est l'interrupteur global `--local-only` / `UH_ALLOW_REMOTE=0` (relu à chaque appel) |
-| GET | `/api/commands` | — | `{commands: [{name, aliases, help, args, group}]}` |
+| GET | `/api/commands` | — | `{commands: [{name, aliases, help, help_fr, args, group}]}` |
 | GET | `/api/sessions` | `?limit=` | `{sessions: [{…, short_id}]}` |
 | POST | `/api/sessions` | `{title?}` | `{session: {…, short_id}}` |
 | DELETE | `/api/sessions/{session_id}` | — | `{deleted, id, files_removed}` — messages cascade, uploads are removed from disk · `404` |

@@ -517,6 +517,7 @@ def test_models_and_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             commands = (await http.get("/api/commands", headers=AUTH)).json()["commands"]
             names = {command["name"] for command in commands}
             assert {"help", "model", "sessions", "exit"} <= names
+            assert all(command["help_fr"] for command in commands)
 
             switched = (
                 await http.post("/api/model", json={"model": "autre:7b"}, headers=AUTH)

@@ -135,14 +135,14 @@ def test_t7_the_disabled_start_button_names_its_reason_in_text(browser, server) 
         open_panel(page)
         hint = page.locator("#machine-panel .engine-hint")
         hint.wait_for(state="visible", timeout=20000)
-        assert hint.inner_text() == "Choisis d'abord le binaire et le modèle ci-dessous."
+        assert hint.inner_text() == "Choisissez d'abord le binaire et le modèle ci-dessous."
 
         start = page.locator("#machine-panel button", has_text="Démarrer le moteur local")
         assert start.is_disabled()
         described = start.get_attribute("aria-describedby")
         assert described, "le bouton doit pointer vers sa raison par aria-describedby"
         assert page.eval_on_selector(f"#{described}", "el => el.textContent") == (
-            "Choisis d'abord le binaire et le modèle ci-dessous."
+            "Choisissez d'abord le binaire et le modèle ci-dessous."
         )
     finally:
         context.close()

@@ -100,7 +100,7 @@ def test_the_projects_group_opens_git_and_files(browser, server) -> None:
         open_panel(page)
         page.click("#group-projects")
         assert page.eval_on_selector("#panel-subtabs", "el => el.hidden") is False
-        assert visible_subtabs(page) == ["Git & runs", "Fichiers"]
+        assert visible_subtabs(page) == ["Git & exécutions", "Fichiers"]
         page.click("#tab-files")
         assert shown_views(page) == ["files-view"]
         page.click("#tab-projects")

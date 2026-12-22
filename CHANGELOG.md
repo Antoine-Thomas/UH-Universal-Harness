@@ -128,6 +128,15 @@ Conventions worth knowing:
   `uh` (sans sous-commande) perd aussi le terminal, sans drapeau : utiliser
   `uh chat --allow-terminal`. Le commentaire de `uh/toolsets/terminal.py` ne promet
   plus une approbation inexistante.
+- **Langue de l'interface : vouvoiement, libellés français et palette traduite** :
+  les textes visibles de l'interface web passent au vouvoiement et les restes
+  d'anglais (palette, états des panneaux, infobulles) sont traduits, avec les
+  noms techniques conservés (UH, UHB, MCP, Skills, Git,
+  Ollama, RAG, SiYuan, MEMORY.md). `/api/commands` expose `help_fr` pour les
+  commandes du registre ; le `help` anglais du CLI reste inchangé et la palette
+  retombe sur `help` pour une commande ajoutée hors registre. Un garde linguistique
+  couvre tous les modules statiques servis, ignore les commentaires et les
+  littéraux internes, et vérifie les formes tutoyantes recensées.
 
 ## [1.10.1] — 2026-12-09 (*PyPI*)
 

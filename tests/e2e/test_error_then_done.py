@@ -2,7 +2,7 @@
 
 Le flux peut envoyer `error` puis `done` (c'est écrit dans app.js:2948). La trame
 `error` affiche la vraie raison ; le `done`, lui, réécrivait la bulle vide avec
-« Le modèle n'a rien renvoyé. Réessaie, ou choisis un autre modèle… ». Mesuré le
+« Le modèle n'a rien renvoyé. Réessayez, ou choisissez un autre modèle… ». Mesuré le
 09/12 : deux bulles contradictoires dans le fil, la fausse au-dessus de la vraie.
 
 Ce test canne le tour au niveau réseau (comme tests/e2e/test_p1_13_charts.py) :
