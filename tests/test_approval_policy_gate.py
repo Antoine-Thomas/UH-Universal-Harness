@@ -16,7 +16,7 @@ Ce que la porte fixe :
   `/status` lu plus tôt ;
 * refus si le GET échoue, si la clé manque, si la valeur n'est pas un entier (un
   booléen n'est pas une version, ``isinstance(True, int)`` est vrai en Python) ou si
-  elle est < 1 ;
+  elle est < APPROVAL_POLICY ;
 * la phrase rendue au modèle est **fixe** et vient de ``_REFUSAL_PHRASES`` : ni chemin,
   ni variable d'environnement — le détail va au journal ;
 * un refus n'envoie **aucune** demande de nonce : c'est un refus, pas un essai.
@@ -87,7 +87,7 @@ def test_the_reader_looks_beside_contract_not_inside_it() -> None:
     inside = {"contract": {"name": "uh-uhb", "version": 1, "approval_policy": 1}}
 
     assert uh_contract.approval_policy(inside) is None
-    assert uh_contract.approval_policy(uhb_status()) == 1
+    assert uh_contract.approval_policy(uhb_status()) == uh_contract.APPROVAL_POLICY
 
 
 # --------------------------------------------------------------------------- #
@@ -147,12 +147,12 @@ def test_the_published_policy_lets_the_mint_through() -> None:
 
 
 def test_a_newer_policy_is_accepted() -> None:
-    """Politique 2 : UHB est devant UH, et c'est le serveur qui reste l'autorité.
+    """Politique 3 : UHB est devant UH, et c'est le serveur qui reste l'autorité.
 
     `>=` est un choix, pas un oubli. Une politique supérieure dit qu'UHB vérifie au
-    moins ce que v1 vérifiait ; si une version future changeait ce que couvre
-    l'empreinte, c'est UHB qui refuserait l'exécution — UH n'a pas à deviner à la
-    place du serveur, il doit seulement refuser ce qu'il ne sait pas lire.
+    moins ce que la version courante vérifiait ; si une version future changeait ce
+    que couvre l'empreinte, c'est UHB qui refuserait l'exécution — UH n'a pas à
+    deviner à la place du serveur, il doit seulement refuser ce qu'il ne sait pas lire.
     """
     fake = _FakeUHB(uhb_status(approval_policy=uh_contract.APPROVAL_POLICY + 1))
     tools = fake.toolset()

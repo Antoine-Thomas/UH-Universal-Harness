@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, Iterator, List
 
 import pytest
 
+from uh import contract as uh_contract
 from uh.toolsets import uhb as uhb_mod
 from uh.toolsets.uhb import Uhbtoolset
 
@@ -41,6 +42,15 @@ DESKTOP_TOOLS = [
     "desktop_open_url",
 ]
 GATED_TOOLS = DESKTOP_TOOLS + ["execute_code"]
+
+DESKTOP_CALLS: Dict[str, Dict[str, Any]] = {
+    "desktop_windows": {},
+    "desktop_snapshot": {"max_nodes": 5},
+    "desktop_find": {"text": "ok"},
+    "desktop_click": {"ref": "snapshot:0"},
+    "desktop_type": {"text": "bonjour"},
+    "desktop_open_url": {"url": "https://example.invalid"},
+}
 
 CATALOGUE: Dict[str, Any] = {
     "tools": [
@@ -74,6 +84,7 @@ class _Handler(BaseHTTPRequestHandler):
     """A simulated UHB: it records every request the gate lets through."""
 
     calls: List[tuple[str, Dict[str, Any]]] = []
+    seen_headers: List[tuple[str, str | None]] = []
 
     def log_message(self, *args: Any) -> None:
         pass
@@ -92,6 +103,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "harness": "sim",
                     "providers": ["p"],
                     "modes": ["dev"],
+                    "contract": {"name": "uh-uhb", "version": 1, "minor": 0},
+                    "approval_policy": uh_contract.APPROVAL_POLICY,
                 },
             )
         elif path == "/modes":
@@ -108,6 +121,7 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             body = {}
         _Handler.calls.append((path, body))
+        _Handler.seen_headers.append((path, self.headers.get("X-UHB-Token")))
         if path == "/route":
             self._answer(
                 200,
@@ -120,7 +134,12 @@ class _Handler(BaseHTTPRequestHandler):
             )
         elif path == "/tools/approvals":
             self._answer(
-                200, {"approval_id": "nonce-from-uhb", "tool": "execute_code", "expires_in": 120}
+                200,
+                {
+                    "approval_id": "nonce-from-uhb",
+                    "tool": body.get("tool", "execute_code"),
+                    "expires_in": 120,
+                },
             )
         else:
             self._answer(200, {"ok": True, "simulated": path})
@@ -141,6 +160,7 @@ class _Handler(BaseHTTPRequestHandler):
 def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Uhbtoolset]]:
     """A simulated UHB on a free port; ask the fixture for a toolset."""
     _Handler.calls = []
+    _Handler.seen_headers = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -188,6 +208,7 @@ def test_without_a_stream_every_gated_tool_is_refused(served) -> None:
         assert result["tool"] == name, "the refusal names the tool actually asked for"
 
     assert actions() == [], "not one action reached UHB"
+    assert posts() == [], "no mint request either when nobody can answer"
 
 
 # --------------------------------------------------------------------------- #
@@ -209,19 +230,69 @@ def test_a_refused_approval_sends_nothing(served) -> None:
     assert result["tool"] == "desktop_click"
     assert asked == [("desktop_click", {"ref": "x:0"})], "the question was asked once"
     assert actions() == []
+    assert posts() == [], "a refusal sends neither a mint nor an action"
 
 
 # --------------------------------------------------------------------------- #
 # 3. the operator says yes
 # --------------------------------------------------------------------------- #
-def test_an_approved_action_reaches_the_simulated_client(served) -> None:
+def test_an_approved_action_reaches_the_simulated_client(
+    served, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Approval is transport, not permission: UHB still decides what it runs."""
+    monkeypatch.setenv("UHB_OPERATOR_TOKEN", "operator-secret")
     toolset = served(lambda _tool, _arguments: True)
 
     result = toolset.call("desktop_open_url", {"url": "https://example.invalid"})
 
     assert result == {"ok": True, "simulated": "/tools/desktop_open_url"}
-    assert actions() == [("/tools/desktop_open_url", {"url": "https://example.invalid"})]
+    assert posts()[-2:] == [
+        (
+            "/tools/approvals",
+            {"tool": "desktop_open_url", "params": {"url": "https://example.invalid"}},
+        ),
+        (
+            "/tools/desktop_open_url",
+            {"url": "https://example.invalid", "approval_id": "nonce-from-uhb"},
+        ),
+    ]
+    assert actions() == [
+        (
+            "/tools/desktop_open_url",
+            {"url": "https://example.invalid", "approval_id": "nonce-from-uhb"},
+        )
+    ]
+    assert ("/tools/approvals", "operator-secret") in _Handler.seen_headers
+    assert ("/tools/desktop_open_url", "operator-secret") in _Handler.seen_headers
+
+
+@pytest.mark.parametrize("name,arguments", sorted(DESKTOP_CALLS.items()))
+def test_each_desktop_tool_mints_then_acts_with_the_nonce(
+    served, monkeypatch: pytest.MonkeyPatch, name: str, arguments: Dict[str, Any]
+) -> None:
+    monkeypatch.setenv("UHB_OPERATOR_TOKEN", "operator-secret")
+    toolset = served(lambda _tool, _arguments: True)
+
+    result = toolset.call(name, arguments)
+
+    assert result == {"ok": True, "simulated": f"/tools/{name}"}
+    assert posts()[-2:] == [
+        ("/tools/approvals", {"tool": name, "params": arguments}),
+        (f"/tools/{name}", {**arguments, "approval_id": "nonce-from-uhb"}),
+    ]
+    assert ("/tools/approvals", "operator-secret") in _Handler.seen_headers
+    assert (f"/tools/{name}", "operator-secret") in _Handler.seen_headers
+
+
+def test_a_desktop_target_path_is_refused_before_any_post(served) -> None:
+    toolset = served(lambda _tool, _arguments: True)
+
+    result = toolset.call("desktop_type", {"text": "x", "target_path": "C:/tmp/x"})
+
+    assert result["type"] == "forbidden"
+    assert result["status"] == 400
+    assert result["reason"] == "invalid_request"
+    assert posts() == []
 
 
 # --------------------------------------------------------------------------- #

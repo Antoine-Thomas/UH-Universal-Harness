@@ -28,7 +28,7 @@ WIRE_VERSION = 1
 #: dedans : la mettre dans WIRE ferait d'un changement de politique une rupture de
 #: forme. Sans elle, un nonce ne couvre pas le corps de l'appel, et UH ne peut pas
 #: dire « approuvé pour ce code » sans mentir sur ce qu'il a vérifié.
-APPROVAL_POLICY = 1
+APPROVAL_POLICY = 2
 
 STATE_OK = "ok"
 STATE_UNKNOWN = "inconnu"

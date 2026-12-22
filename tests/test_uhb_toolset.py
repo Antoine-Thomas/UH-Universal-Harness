@@ -217,8 +217,11 @@ def test_an_unknown_tool_is_reported() -> None:
     assert result["type"] == "forbidden", "one vocabulary with the agent loop"
 
 
-def test_the_catalogue_adds_the_tools_this_file_does_not_name() -> None:
+def test_the_catalogue_adds_the_tools_this_file_does_not_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """UH transports what UHB catalogs: no second list of tool names here."""
+    monkeypatch.setenv("UHB_OPERATOR_TOKEN", "operator-secret")
     catalogue = {
         "tools": [
             {
@@ -239,12 +242,24 @@ def test_the_catalogue_adds_the_tools_this_file_does_not_name() -> None:
             },
         ]
     }
-    posted: list[tuple[str, dict]] = []
+    posted: list[tuple[str, dict, str | None]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if request.url.path == "/status":
+                return httpx.Response(200, json=uhb_status())
             return httpx.Response(200, json=catalogue)
-        posted.append((str(request.url), json.loads(request.content or b"{}")))
+        body = json.loads(request.content or b"{}")
+        posted.append((str(request.url), body, request.headers.get("X-UHB-Token")))
+        if request.url.path == "/tools/approvals":
+            return httpx.Response(
+                200,
+                json={
+                    "approval_id": "nonce-desktop",
+                    "tool": body.get("tool", ""),
+                    "expires_in": 120,
+                },
+            )
         return httpx.Response(200, json={"ok": True, "url": "https://x", "request_id": "r1"})
 
     asked: list[str] = []
@@ -262,8 +277,22 @@ def test_the_catalogue_adds_the_tools_this_file_does_not_name() -> None:
     result = toolset.call("desktop_open_url", {"url": "https://x"})
     assert result["ok"] is True
     assert asked == ["desktop_open_url"], "a desktop_* tool asks before it acts (P3-15)"
-    assert posted and posted[0][0].endswith("/tools/desktop_open_url")
-    assert posted[0][1] == {"url": "https://x"}
+    approvals = [item for item in posted if item[0].endswith("/tools/approvals")]
+    calls = [item for item in posted if item[0].endswith("/tools/desktop_open_url")]
+    assert approvals == [
+        (
+            f"{URL}/tools/approvals",
+            {"tool": "desktop_open_url", "params": {"url": "https://x"}},
+            "operator-secret",
+        )
+    ]
+    assert calls == [
+        (
+            f"{URL}/tools/desktop_open_url",
+            {"url": "https://x", "approval_id": "nonce-desktop"},
+            "operator-secret",
+        )
+    ]
 
 
 # --------------------------------------------------------------------------- #
