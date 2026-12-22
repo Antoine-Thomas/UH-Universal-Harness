@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 
+from uh import contract as uh_contract
+
 
 def _closed_url() -> str:
     """A loopback URL nothing listens on: a stray probe is refused instantly."""
@@ -229,7 +231,7 @@ def no_real_store():
 APPROVAL_POLICY_ABSENT = object()
 
 
-def uhb_status(*, approval_policy: object = 1, mode: str = "dev") -> dict:
+def uhb_status(*, approval_policy: object = uh_contract.APPROVAL_POLICY, mode: str = "dev") -> dict:
     """Le `GET /status` minimal, avec `approval_policy` **à côté** de `contract`.
 
     UHB publie cette clé hors de WIRE (``uhb/entrypoints/panel.py:452``) : un faux qui

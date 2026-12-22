@@ -579,7 +579,7 @@ def _mode_from_detail(detail: str) -> str:
 # transport
 # --------------------------------------------------------------------------- #
 def _operator_headers() -> Dict[str, str]:
-    """The operator secret UHB expects on the two routes that run code (P0-3A).
+    """The operator secret UHB expects on execution and desktop routes (P0-3A).
 
     Imported lazily: a module-level import of `uh.uhb_spawn` here would close the cycle
     `mcp_http` -> `toolsets.uhb` -> `uhb_spawn`. Empty when UH holds no secret — the
@@ -848,9 +848,12 @@ class Uhbtoolset:
         }
 
     def _mint_approval(
-        self, params: Optional[Dict[str, Any]] = None, target_path: Optional[str] = None
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        target_path: Optional[str] = None,
+        tool: str = EXECUTE_TOOL,
     ) -> Optional[str]:
-        """Ask UHB for the nonce one run is allowed to carry; `None` on any doubt.
+        """Ask UHB for the nonce one call is allowed to carry; `None` on any doubt.
 
         ``params`` est l'action que le nonce couvre. Le champ est additif : un UHB qui
         ne le lit pas ignore un paramètre inconnu et mint comme avant — c'est ce qui
@@ -866,8 +869,18 @@ class Uhbtoolset:
         a2 : avant de demander le nonce, la politique d'approbation est relue (un GET).
         Un UHB qui ne la publie pas — ou pas à la version que UH sait lire — n'en reçoit
         aucune : ce n'est pas un essai, c'est un refus.
+
+        ``tool`` est ``execute_code`` ou l'un des outils desktop_* : le nom est lié à
+        l'empreinte côté UHB, et le mint desktop n'accepte pas de ``target_path``
+        (cette cible est une notion de fichier propre à execute_code).
         """
         self._approval_error = ""
+        if tool != EXECUTE_TOOL and not tool.startswith(DESKTOP_PREFIX):
+            self._approval_error = f"{tool} does not take an approval"
+            return None
+        if tool != EXECUTE_TOOL and target_path is not None:
+            self._approval_error = "target_path is not supported for desktop tools"
+            return None
         if target_path is not None and not os.path.isabs(target_path):
             self._approval_error = TARGET_NOT_ABSOLUTE
             return None
@@ -875,7 +888,7 @@ class Uhbtoolset:
         if policy_refusal:
             self._approval_error = policy_refusal
             return None
-        body: Dict[str, Any] = {"tool": EXECUTE_TOOL}
+        body: Dict[str, Any] = {"tool": tool}
         if params is not None:
             body["params"] = params
         if target_path is not None:
@@ -1013,6 +1026,7 @@ class Uhbtoolset:
             nonce = self._mint_approval(
                 {"code": body.get("code")},
                 target_path=str(declared) if declared else None,
+                tool=EXECUTE_TOOL,
             )
             if nonce is None:
                 return {
@@ -1028,12 +1042,37 @@ class Uhbtoolset:
                     "reason": "approval_required",
                 }
             body["approval_id"] = nonce
+        elif is_gated(name):
+            if body.get("target_path") is not None:
+                return {
+                    "error": f"{name} does not accept target_path: nothing was run",
+                    "type": "forbidden",
+                    "kind": "forbidden",
+                    "status": 400,
+                    "tool": name,
+                    "reason": "invalid_request",
+                }
+            nonce = self._mint_approval(dict(body), tool=name)
+            if nonce is None:
+                return {
+                    "error": (
+                        f"{name} needs an approval nonce and UHB did not issue one — "
+                        f"{self._approval_error or 'no reason given'}. "
+                        "Nothing was executed."
+                    ),
+                    "type": "forbidden",
+                    "kind": "forbidden",
+                    "status": 403,
+                    "tool": name,
+                    "reason": "approval_required",
+                }
+            body["approval_id"] = nonce
         try:
             with _client(self._call_timeout(name, arguments), self.client) as http:
-                # Le secret opérateur n'accompagne que la route qui exécute du code :
-                # l'envoyer sur les routes de lecture élargirait son exposition sans rien
-                # protéger (P0-3A).
-                headers = _operator_headers() if path == "/tools/execute" else None
+                # Le secret opérateur n'accompagne que les routes qui exécutent du
+                # code ou des outils desktop (is_gated) : l'envoyer sur les routes
+                # de lecture élargirait son exposition sans rien protéger (P0-3A).
+                headers = _operator_headers() if is_gated(name) else None
                 response = http.post(f"{self.url}{path}", json=body, headers=headers)
         except Exception:  # noqa: BLE001 - transport failure is a tool result
             return _unreachable()
