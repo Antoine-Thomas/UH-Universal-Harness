@@ -23,11 +23,13 @@ Two ways the references reach the script, and they are not equivalent:
 
 * **stdin** — a real ``.git/hooks/pre-push``, one line per reference, all of them
   checked;
-* **``PRE_COMMIT_TO_REF`` / ``PRE_COMMIT_FROM_REF``** — the pre-commit hook of this
-  repository reads stdin itself and exports only the *first* non-deleted reference.
-  A push carrying several references is therefore covered for its first one only;
-  closing that needs the gate wired as a real ``pre-push`` hook instead of a
-  pre-commit stage.
+* **``PRE_COMMIT_TO_REF`` / ``PRE_COMMIT_FROM_REF`` / ``PRE_COMMIT_LOCAL_BRANCH``** —
+  the pre-commit hook of this repository reads stdin itself and exports only the
+  *first* non-deleted reference. A push carrying several references is therefore
+  covered for its first one only; closing that needs the gate wired as a real
+  ``pre-push`` hook instead of a pre-commit stage. ``PRE_COMMIT_LOCAL_BRANCH``
+  carries the local ref name (``refs/heads/...`` or ``refs/tags/...``), which is
+  what lets an annotated tag be peeled instead of refused on its tag object sha.
 """
 
 from __future__ import annotations
@@ -78,11 +80,18 @@ def parse_refs(text: str) -> list[PushRef]:
 
 
 def refs_from_environment(env: Mapping[str, str]) -> list[PushRef]:
-    """The single reference pre-commit exports for a pre-push stage, if any."""
+    """The single reference pre-commit exports for a pre-push stage, if any.
+
+    ``PRE_COMMIT_LOCAL_BRANCH`` carries the pushed ref name (``refs/heads/...`` or
+    ``refs/tags/...``). Without it an annotated tag's object sha looked like a
+    foreign branch sha and the release tag was refused; with it ``is_tag`` peels
+    the tag down to the commit it points at.
+    """
     to_ref = (env.get("PRE_COMMIT_TO_REF") or "").strip()
     if not to_ref:
         return []
-    return [PushRef("", to_ref, "", (env.get("PRE_COMMIT_FROM_REF") or "").strip())]
+    local_ref = (env.get("PRE_COMMIT_LOCAL_BRANCH") or "").strip()
+    return [PushRef(local_ref, to_ref, "", (env.get("PRE_COMMIT_FROM_REF") or "").strip())]
 
 
 def check_refs(
