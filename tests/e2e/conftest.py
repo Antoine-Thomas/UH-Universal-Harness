@@ -16,7 +16,6 @@ import os
 import re
 import socket
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -25,6 +24,7 @@ from typing import Callable
 import httpx
 import pytest
 
+from ._interpreter import choose_interpreter
 from .fake_openai import FAKE_KEY
 from .page_guard import guard_context
 
@@ -33,12 +33,9 @@ ROOT = Path(__file__).resolve().parents[2]
 #: started inside the checkout (an editable install). A release check points them at
 #: a fresh venv and a neutral folder, so the wheel - not the checkout - is under test:
 #:   UH_E2E_PYTHON=/tmp/v/bin/python UH_E2E_CWD=/tmp pytest -m e2e
-_CANDIDATES = [
-    Path(os.environ["UH_E2E_PYTHON"]) if os.environ.get("UH_E2E_PYTHON") else None,
-    ROOT / ".venv" / "Scripts" / "python.exe",  # Windows
-    ROOT / ".venv" / "bin" / "python",  # POSIX
-]
-PYTHON = next((path for path in _CANDIDATES if path and path.is_file()), Path(sys.executable))
+#: The venv path follows the platform running the tests: on Linux the Windows venv of
+#: a bind-mounted checkout is visible and is not executable (`_interpreter.py`).
+PYTHON = choose_interpreter(ROOT)
 CWD = Path(os.environ.get("UH_E2E_CWD") or ROOT)
 
 pw_api = pytest.importorskip("playwright.sync_api", reason="e2e needs the test-only playwright")
