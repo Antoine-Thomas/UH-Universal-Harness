@@ -11,6 +11,23 @@ Two details that matter on this project:
   spawn ``python -m uh`` which inherits it (that mistake once made a green test
   look red).
 * nothing here prints or logs a key: the three commands never echo secrets.
+
+The gate also checks **which tree it is about to validate** (G25). Git hands a
+``pre-push`` hook one line per pushed reference, ``local_ref local_sha remote_ref
+remote_sha``; the gate runs "ruff, mypy, pytest" in ``ROOT``, so a push of another
+branch from this folder validated an unrelated tree. It now refuses when a pushed
+commit is not ``HEAD``, when the working tree is dirty, or when a tag does not
+point at ``HEAD``.
+
+Two ways the references reach the script, and they are not equivalent:
+
+* **stdin** — a real ``.git/hooks/pre-push``, one line per reference, all of them
+  checked;
+* **``PRE_COMMIT_TO_REF`` / ``PRE_COMMIT_FROM_REF``** — the pre-commit hook of this
+  repository reads stdin itself and exports only the *first* non-deleted reference.
+  A push carrying several references is therefore covered for its first one only;
+  closing that needs the gate wired as a real ``pre-push`` hook instead of a
+  pre-commit stage.
 """
 
 from __future__ import annotations
@@ -18,9 +35,92 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable, Iterable, Mapping, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+#: The all-zero object name git uses for "no such reference" (a created or deleted
+#: branch). Forty zeros, never abbreviated.
+ZERO_SHA = "0" * 40
+
+
+@dataclass(frozen=True)
+class PushRef:
+    """One line of the pre-push protocol."""
+
+    local_ref: str
+    local_sha: str
+    remote_ref: str
+    remote_sha: str
+
+    @property
+    def is_deleted(self) -> bool:
+        """A deleted reference has no tree to test, so it is not ours to refuse."""
+        return self.local_sha == ZERO_SHA
+
+    @property
+    def is_tag(self) -> bool:
+        return self.local_ref.startswith("refs/tags/") or self.remote_ref.startswith("refs/tags/")
+
+
+def parse_refs(text: str) -> list[PushRef]:
+    """The references git wrote on stdin; an unreadable line is no reference."""
+    refs: list[PushRef] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) != 4:
+            continue
+        refs.append(PushRef(*parts))
+    return refs
+
+
+def refs_from_environment(env: Mapping[str, str]) -> list[PushRef]:
+    """The single reference pre-commit exports for a pre-push stage, if any."""
+    to_ref = (env.get("PRE_COMMIT_TO_REF") or "").strip()
+    if not to_ref:
+        return []
+    return [PushRef("", to_ref, "", (env.get("PRE_COMMIT_FROM_REF") or "").strip())]
+
+
+def check_refs(
+    refs: Iterable[PushRef],
+    *,
+    head: str,
+    dirty: bool,
+    peel: Optional[Callable[[str], str]] = None,
+) -> Optional[str]:
+    """Why this push must not be validated here, or ``None`` when it may.
+
+    Pure on purpose: the caller supplies ``head``, the working-tree state and how a
+    tag is peeled, so the rule is tested without a repository.
+    """
+    live = [ref for ref in refs if not ref.is_deleted]
+    if not live:
+        return None
+    if dirty:
+        return (
+            "push_gate: working tree is not clean — this gate validates the folder it "
+            f"runs in, not HEAD ({head}). Commit or stash first; refusing."
+        )
+    for ref in live:
+        if ref.local_sha == head:
+            continue
+        if ref.is_tag:
+            target = peel(ref.local_sha) if peel is not None else ""
+            if target == head:
+                continue
+            return (
+                f"push_gate: tag {ref.local_ref or ref.local_sha} points at "
+                f"{target or 'an unknown commit'}, not at HEAD {head}; refusing."
+            )
+        return (
+            f"push_gate: tu testes un arbre, tu pousses un autre : HEAD={head}, "
+            f"pousse={ref.local_sha} ({ref.local_ref or ref.remote_ref or 'refus'}); refusing."
+        )
+    return None
 
 
 #: Tools the gate could not find inside the project venv. A non-empty list means
@@ -135,6 +235,69 @@ def _child_env() -> dict[str, str]:
     } | {"PYTHONPATH": str(ROOT)}
 
 
+def _git(args: list[str]) -> str:
+    """One read-only git query in this checkout; empty when git says no."""
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _incoming_refs() -> tuple[list[PushRef], str]:
+    """The references git is pushing, and where they came from.
+
+    stdin is the real hook (one line per reference); ``PRE_COMMIT_TO_REF`` is the
+    pre-commit stage, which already consumed stdin and exports one reference.
+    """
+    text = ""
+    if not sys.stdin.isatty():
+        try:
+            text = sys.stdin.read()
+        except (OSError, ValueError):  # pytest's captured stdin, a closed pipe
+            text = ""
+    refs = parse_refs(text)
+    if refs:
+        return refs, "stdin"
+    from_env = refs_from_environment(os.environ)
+    if from_env:
+        return from_env, "pre-commit"
+    return [], ""
+
+
+def _peel(sha: str) -> str:
+    """The commit a tag points at, or empty when nothing can be resolved."""
+    return _git(["rev-parse", f"{sha}^{{commit}}"])
+
+
+def _refusal_from_refs() -> tuple[Optional[str], str]:
+    """Check the pushed references against this tree; ``(message, origin)``."""
+    interactive = sys.stdin.isatty()
+    refs, origin = _incoming_refs()
+    if not refs:
+        if interactive:
+            print(
+                "[push-gate] no reference received (manual run): the tree check is skipped",
+                flush=True,
+            )
+            return None, "manual"
+        return (
+            "push_gate: no pushed reference received (empty stdin, no PRE_COMMIT_TO_REF): "
+            "refusing to validate a tree nobody named.",
+            "",
+        )
+    head = _git(["rev-parse", "HEAD"])
+    dirty = bool(_git(["status", "--porcelain"]))
+    return check_refs(refs, head=head, dirty=dirty, peel=_peel), origin
+
+
 def main() -> int:
     if _MISSING:
         names = ", ".join(dict.fromkeys(_MISSING))
@@ -143,6 +306,10 @@ def main() -> int:
             f"refusing to run with PATH {names}",
             file=sys.stderr,
         )
+        return 1
+    refusal, _origin = _refusal_from_refs()
+    if refusal:
+        print(refusal, file=sys.stderr)
         return 1
     env = _child_env()
     for name, command in COMMANDS:
