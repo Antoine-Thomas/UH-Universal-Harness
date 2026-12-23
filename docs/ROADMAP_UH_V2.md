@@ -3907,3 +3907,99 @@ Contrat du lot :
   sans `UH_PUSH_OK=1` posé par l'opérateur.
 - **Reste avant fusion** : PR brouillon ouverte (push opérateur), relecture, CI verte,
   GO explicite, puis release 1.12.0.
+
+---
+
+## VS — UH Visual Studio, moteur de création visuelle (chantier architectural, ouvert 2026-12-23)
+
+**Statut : PLANNED — spécification technique finalisée, audit d'intégration VS-0 réalisé
+(lecture seule, 2026-12-23). Aucun code écrit, aucun lot ouvert.** Ce n'est pas une petite
+fonctionnalité : c'est un sous-système de production visuelle, indépendant de P0-5 et des
+lots UX, qui touche UH et UHB et se livre lot par lot.
+
+**Objectif.** Un atelier complet de création visuelle dans UH : génération locale et
+distante, retouche, conservation persistante des productions, et affichage synchronisé avec
+la voix du cockpit (VS-7). L'opérateur décrit une image ; UH pilote, UHB autorise et
+orchestre, un moteur externe exécute, les productions vivent dans une bibliothèque.
+
+### Décisions validées
+
+- **Moteur BOTH** : local et distant, routage automatique fail-closed.
+- **Matériel MIXED** : détection CPU / NVIDIA / AMD / capacité distante, sans dépendre d'un GPU.
+- **Fournisseurs MULTIPLE** : ComfyUI local en référence, AUTOMATIC1111 en compatibilité,
+  fal et Replicate candidats distants, derrière un contrat `ImageProvider` unique.
+- **Stockage CUSTOM** : bibliothèque configurable, indépendante de `$UH_HOME` et de
+  `~/.uhb/runs` ; déplacement transactionnel.
+- **Fonctionnalités FULL** : créer, retoucher (img2img, inpainting, outpainting, upscale,
+  variantes), galerie.
+- **Matplotlib reste indépendant** : moteur des graphiques et visualisations techniques,
+  jamais détourné en illustration photoréaliste.
+
+### Ce que VS-0 a établi (à réutiliser, pas à réinventer)
+
+| Besoin VS | Base existante |
+| --- | --- |
+| Détection matérielle | `uh/hardware.py` (RAM, cœurs, GPU, VRAM, `detect`, `classify`) + `uhb/core/memory_envelope.py` (`detect_free_vram_mb`, `estimate_required_vram_mb`, calibré RTX 3070 Ti 8 Go) |
+| Patron « choix + raison » | `uh/voice_plan.py` (`choose_voice_engines`, `plan_for_home`) |
+| Artefacts image | `uh/images.py` (MIME sniffé, SSRF, bornes **2 Mio / 4 images / 1600 px**), `uh/artifacts.py` (provenance serveur, keep/trash) |
+| Cycle de vie des runs | `uhb/runs.py` (manifeste, archive `brain-runs.git`, `index.jsonl`, restore, prune) + proxy `uh/uhb_runs.py` |
+| Permissions | un seul axe côté UHB : la liste `tools` du mode (`uhb/tools/catalog.py`) ; `uh/effects.py` côté UH |
+| Événements | SSE existant (`tool_call`, `tool_result`, `approval`, `artifacts`, `answer`…) |
+| Voix | `/api/audio/*`, `/api/voice/*`, cockpit vocal déjà en validation sur branche dédiée |
+| Secrets | `uh/keys.py` |
+
+Quatre composants neufs seulement : **registre de fournisseurs**, **adaptateurs**,
+**bibliothèque/registre visuel**, et le **gestionnaire de jobs visuels** (`visual_jobs`,
+distinct de `uhb/runs.py` ; ce dernier reste le cycle de vie de `execute_code`). Les
+images circulent par **référence d'artefact et URL
+d'aperçu locale**, pas par data URL : les bornes actuelles de `uh/images.py` (2 Mio) ne
+tiennent pas un PNG 1536×1024 ni un upscale ×4.
+
+### Lots
+
+| Lot | Contenu | Estimation |
+| --- | --- | --- |
+| **VS-0** | Audit d'intégration UH/UHB, lecture seule — **réalisé 2026-12-23** | 1–2 j |
+| **VS-1** | Socle local : extension de `uh/hardware.py` (et de `uhb/core/memory_envelope.py` côté UHB — pas de second détecteur), contrat `ImageProvider`, adaptateur ComfyUI, premier job asynchrone, artefact PNG par référence | 3–5 j |
+| **VS-2** | Fournisseurs multiples : fal, Replicate, secrets (`credential_ref`), routage local/cloud, quotas et budget | 4–6 j |
+| **VS-3** | Stockage CUSTOM : bibliothèque, index, SHA-256, intégrité, déplacement transactionnel, reprise | 3–5 j |
+| **VS-4** | Interface Visual Studio : Créer / Galerie / Moteurs / Stockage, progression des jobs, carte d'image unique par production (lien `tool_call_id ↔ job_id ↔ artifact_id`) | 4–6 j |
+| **VS-5** | Retouche FULL : img2img, inpainting, outpainting, upscale, variantes, filiation | 5–8 j |
+| **VS-6** | Durcissement : AUTOMATIC1111, tests sécurité/charge/reprise, doc d'installation et de diagnostic, Windows + Linux | 3–5 j |
+| **VS-7** | Voice & Visual Cockpit Synchronization : la voix et l'écran consomment le **même** flux d'événements ; identifiants communs `turn_id / message_id / tool_call_id / artifact_id / audio_segment_id` ; images, graphiques et documents affichés pendant la parole ; interruption et reprise ; non-régression du mode texte | à chiffrer après VS-4 |
+
+**Estimation : 23–37 jours de développement (VS-0 à VS-6), + VS-7 ; jalon calendaire
+nettement supérieur** (revues, CI, attentes de runners, corrections de PR, merges).
+
+### Amendements VS-0 à trancher avant de figer les contrats
+
+1. **Permissions** : UHB n'a qu'un axe (liste `tools` du mode). Choisir modes seuls
+   (recommandé), ou second axe `required_permissions` assumé et documenté — avant VS-2.
+2. **Jobs longs** : `visual_jobs` distinct de `uhb/runs.py` (recommandé), ou état
+   supplémentaire dans le manifeste de run.
+3. **Stockage** : bibliothèque visuelle distincte de `~/.uh/memory`, de `brain-runs.git` et
+   de `uh.db` ; `uh/artifacts.py` garde son rôle (action keep/trash sur une image de run).
+4. **Images** : références d'artefacts à URL locale, pas de data URL au-delà des bornes.
+5. **Faits externes à vérifier** avant les contrats : API Stability (date de retrait),
+   ComfyUI / Comfy API v2, fal, Replicate, licences des modèles. Non vérifiés à ce jour.
+6. **Matériel de référence** : RTX 3070 Ti 8 Go → premier profil `local_limited`
+   (SDXL 1024² avec offload ou modèle léger), pas 1536×1024 d'emblée.
+
+### Position dans la roadmap
+
+| Chantier | Position |
+| --- | --- |
+| P0-5 approbations | Priorité actuelle |
+| CI et fiabilité (runners macOS, timeouts) | Selon résultats des runs |
+| Orchestration intelligente outils/Skills (P3-15) | Chantier architectural |
+| **UH Visual Studio (VS-0 → VS-7)** | **Nouveau chantier architectural** |
+| UX et navigation | Lots complémentaires |
+
+### Cycle de livraison obligatoire (par lot, UH et UHB séparément)
+
+Worktree dédié → tests rouges puis verts → revue du diff → ruff, format, mypy, contrôles
+frontend → suite complète selon périmètre → **GO commit** → **GO push** → PR autorisée → CI
+complète et revue → **GO merge** → roadmap et changelog à jour. Aucun lot n'est « terminé »
+avant merge et validation ; une PR ouverte n'est pas une livraison ; aucun changement de
+version ni publication sans GO distinct. Le contrat de fil `uh-uhb` (WIRE 1.x) ne reçoit que
+des ajouts mineurs ; `APPROVAL_POLICY = 2` reste la seule politique d'approbation.
