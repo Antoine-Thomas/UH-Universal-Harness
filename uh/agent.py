@@ -125,17 +125,41 @@ def _tool_index(toolsets: Dict[str, "Toolset"]) -> Dict[str, "Toolset"]:
     return index
 
 
+class _UnreadableArguments(dict):
+    """``{}`` that carries a fact: the provider's arguments could not be read.
+
+    A ``dict`` so nothing downstream sees a new shape where it expects a mapping
+    (``json.dumps``, ``_argument_problem``); the class is the marker that tells
+    ``_execute`` the call was never understood.
+    """
+
+
+def _UNREADABLE_ARGUMENTS() -> dict:
+    """A fresh marker per call — two calls must never share one mapping."""
+    return _UnreadableArguments()
+
+
 def _coerce_arguments(raw: Any) -> dict:
-    """Ollama sends a dict, some providers send a JSON string: accept both."""
+    """Ollama sends a dict, some providers send a JSON string: accept both.
+
+    A string that is not a JSON object is **marked**, never read as ``{}``: an empty
+    or absent field is a legitimate call without arguments, while an unreadable one
+    is a call nobody understood, and dispatching it with the defaults ran a tool on
+    an intention that was never received (G23, measured 2026-12-22).
+    """
     if isinstance(raw, dict):
         return raw
-    if isinstance(raw, str) and raw.strip():
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        if not raw.strip():
+            return {}
         try:
             parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return {}
+        except (TypeError, ValueError):
+            return _UNREADABLE_ARGUMENTS()
+        return parsed if isinstance(parsed, dict) else _UNREADABLE_ARGUMENTS()
+    return _UNREADABLE_ARGUMENTS()
 
 
 def _ensure_call_ids(message: dict) -> None:
@@ -449,27 +473,45 @@ def _execute(
             payload["reason"] = "execute_code_not_exposed"
             refused = True
     else:
-        problem = _argument_problem(toolset, name, args)
-        if problem is not None:
+        if isinstance(args, _UnreadableArguments):
+            # G23: the provider sent arguments that are not a JSON object. The schema
+            # check below would find nothing missing on a tool with no required
+            # parameter and run it with the defaults. Refused here, before any
+            # permission or effect is consulted, with the same typed refusal as a
+            # schema failure - nothing executed.
             refused = True
             payload = {
-                "error": problem,
+                "error": (
+                    f"the arguments for `{name}` could not be read as a JSON object; "
+                    "nothing was executed. Send them again as one JSON object."
+                ),
                 "type": "invalid_arguments",
                 "tool": name,
                 "reason": "invalid_arguments",
                 "expected": sorted((_tool_parameters(toolset, name).get("properties") or {})),
             }
         else:
-            try:
-                result = toolset.call(name, args)
-            except Exception as exc:  # noqa: BLE001 - fail-closed by contract
+            problem = _argument_problem(toolset, name, args)
+            if problem is not None:
+                refused = True
                 payload = {
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "type": "tool_error",
+                    "error": problem,
+                    "type": "invalid_arguments",
                     "tool": name,
+                    "reason": "invalid_arguments",
+                    "expected": sorted((_tool_parameters(toolset, name).get("properties") or {})),
                 }
             else:
-                payload = result if isinstance(result, dict) else {"result": result}
+                try:
+                    result = toolset.call(name, args)
+                except Exception as exc:  # noqa: BLE001 - fail-closed by contract
+                    payload = {
+                        "error": f"{type(exc).__name__}: {exc}",
+                        "type": "tool_error",
+                        "tool": name,
+                    }
+                else:
+                    payload = result if isinstance(result, dict) else {"result": result}
 
     try:
         content = json.dumps(payload, ensure_ascii=False, default=str)
