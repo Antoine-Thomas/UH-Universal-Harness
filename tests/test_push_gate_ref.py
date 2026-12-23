@@ -120,6 +120,51 @@ def test_pre_commit_exports_one_reference_only() -> None:
     assert refs[0].local_sha == HEAD
 
 
+def test_pre_commit_local_branch_lets_an_annotated_tag_be_peeled() -> None:
+    """Le SHA d'un tag annoté est l'objet tag : sans son nom, le gate le refuse."""
+    refs = gate.refs_from_environment(
+        {
+            "PRE_COMMIT_TO_REF": OTHER,
+            "PRE_COMMIT_FROM_REF": ZERO,
+            "PRE_COMMIT_LOCAL_BRANCH": "refs/tags/v1.0.0",
+        }
+    )
+
+    assert len(refs) == 1
+    assert refs[0].local_ref == "refs/tags/v1.0.0"
+    assert refs[0].is_tag
+    assert gate.check_refs(refs, head=HEAD, dirty=False, peel=lambda _sha: HEAD) is None
+
+
+def test_pre_commit_annotated_tag_pointing_elsewhere_is_still_refused() -> None:
+    refs = gate.refs_from_environment(
+        {
+            "PRE_COMMIT_TO_REF": OTHER,
+            "PRE_COMMIT_FROM_REF": ZERO,
+            "PRE_COMMIT_LOCAL_BRANCH": "refs/tags/v1.0.0",
+        }
+    )
+
+    message = gate.check_refs(refs, head=HEAD, dirty=False, peel=lambda _sha: REMOTE)
+
+    assert message is not None
+    assert "tag" in message
+
+
+def test_pre_commit_local_branch_on_a_branch_still_must_be_head() -> None:
+    refs = gate.refs_from_environment(
+        {
+            "PRE_COMMIT_TO_REF": OTHER,
+            "PRE_COMMIT_FROM_REF": REMOTE,
+            "PRE_COMMIT_LOCAL_BRANCH": "refs/heads/side",
+        }
+    )
+
+    assert refs[0].local_ref == "refs/heads/side"
+    assert not refs[0].is_tag
+    assert gate.check_refs(refs, head=HEAD, dirty=False) is not None
+
+
 def test_no_pre_commit_reference_yields_nothing() -> None:
     assert gate.refs_from_environment({}) == []
 
