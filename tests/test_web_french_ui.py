@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 
 from _static_source import script_text
@@ -170,25 +169,6 @@ VISIBLE_BANNED_EXACT_LABELS = frozenset(
     }
 )
 
-# UX 2B-2 owns PANE_TITLES (detached-window titles and removal of the stale
-# providers entry). UX 2B-1 leaves that object at its base value, so the
-# English titles it still serves are explicit deferred exceptions; the guard
-# checks them again once 2B-2 replaces this constant.
-DEFERRED_PANE_TITLES = frozenset(
-    {
-        "Clé API",
-        "IA locale",
-        "Providers",
-        "Models",
-        "Second brain",
-        "Memory",
-        "Decision",
-        "Télémétrie",
-        "Données",
-    }
-)
-
-
 TUTOIEMENT_PATTERNS = (
     re.compile(r"\btu\b", re.IGNORECASE),
     re.compile(r"\btoi\b", re.IGNORECASE),
@@ -231,22 +211,18 @@ def _tutoiement_hits(text: str) -> list[str]:
     return hits
 
 
-def _deferred_pane_title_counts() -> Counter[str]:
-    """Compter les valeurs de PANE_TITLES, sans blanchir les mêmes mots ailleurs."""
+def _pane_titles() -> dict[str, str]:
+    """Lire PANE_TITLES tel que servi, clé par clé."""
     match = re.search(r"const PANE_TITLES = \{([^}]*)\};", script_text("app.js"), re.S)
     if not match:
-        return Counter()
-    return Counter(re.findall(r'"([^"]*)"', match.group(1)))
+        return {}
+    return dict(re.findall(r'(\w+):\s*"([^"]*)"', match.group(1)))
 
 
 def _visible_language_violations() -> list[str]:
     violations: list[str] = []
-    deferred = _deferred_pane_title_counts()
     for source, text in all_visible_strings():
         stripped = text.strip()
-        if source == "app.js" and stripped in DEFERRED_PANE_TITLES and deferred[stripped] > 0:
-            deferred[stripped] -= 1
-            continue
         for phrase in VISIBLE_BANNED_PHRASES:
             if phrase in text:
                 violations.append(f"{source}: anglais {phrase!r} dans {text[:120]!r}")
@@ -319,14 +295,29 @@ def test_no_visible_english_phrase_or_tutoiement_survives() -> None:
     )
 
 
-def test_deferred_pane_titles_do_not_hide_a_second_visible_occurrence(monkeypatch) -> None:
+def test_pane_titles_are_french_and_match_the_tabs() -> None:
+    """Un titre de fenêtre détachée reprend le libellé de l'onglet qu'on a cliqué."""
+    assert _pane_titles() == {
+        "keys": "Fournisseurs",
+        "local": "IA locale",
+        "models": "Modèles",
+        "uhb": "UHB",
+        "memory": "Mémoire",
+        "decision": "Modes",
+        "telemetry": "Télémétrie",
+        "data": "Données",
+    }
+
+
+def test_a_second_visible_english_labels_is_no_longer_exempted(monkeypatch) -> None:
+    """Il n'y a plus d'exemption PANE_TITLES : le même mot ailleurs échoue encore."""
     module = sys.modules[__name__]
     monkeypatch.setattr(
-        module, "all_visible_strings", lambda: [("app.js", "Models"), ("app.js", "Models")]
+        module, "all_visible_strings", lambda: [("app.js", "Models"), ("index.html", "Decision")]
     )
-    monkeypatch.setattr(module, "_deferred_pane_title_counts", lambda: Counter({"Models": 1}))
     violations = _visible_language_violations()
     assert any("'Models'" in item for item in violations)
+    assert any("'Decision'" in item for item in violations)
 
 
 def test_palette_uses_french_help_with_english_fallback_for_non_registry_commands() -> None:

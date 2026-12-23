@@ -6009,6 +6009,7 @@ function showPanelTab(name) {
   if (TAB_GROUPS[group] && TAB_GROUPS[group].leaves.includes(name)) groupLeaf[group] = name;
   markGroupTabs(group);
   renderSubtabs(group);
+  updatePaneDetachButton();
   for (const [tab, view] of [
     ["keys", "keys-view"],
     ["local", "local-view"],
@@ -6042,54 +6043,50 @@ function showPanelTab(name) {
       $(view).hidden = !active;
     }
   }
-  if (name === "models") loadCapabilities().catch(() => {});
-  if (name === "machine") loadMachinePanel().catch(() => {});
-  // The tab strip is visible even when the column is collapsed or the panel was
-  // opened by a shortcut: clicking "Fournisseurs" must load the list, not just
-  // uncover an empty section (that is what it did - only the ⚙ button loaded it).
+  // Console content lives in one shared table: the tab switch and the restore of
+  // detached windows both read it, so a restored window cannot come back empty
+  // while its tab still fills it.
   if (name === "keys") {
+    // The tab strip is visible even when the column is collapsed or the panel was
+    // opened by a shortcut: clicking "Fournisseurs" must load the list, not just
+    // uncover an empty section (that is what it did - only the ⚙ button loaded it).
     openProviders();
+  } else {
+    loadPanelContent(name).catch(() => {});
   }
-  if (name === "uhb") {
-    loadMemoryGraph().catch(() => {});
-    loadUhb().catch(() => {});
-  }
-  if (name === "tools") {
-    loadToolCatalog().catch(() => {});
-    loadSkillsManager().catch(() => {});
-  }
-  // Le groupe ouvre la section : sans ce chargement, la liste restait vide jusqu'à
-  // « Actualiser » — le bouton d'onglet chargeait, le groupe non (mesuré par l'e2e Git).
-  if (name === "projects") {
-    loadProjects().catch(() => {});
-    loadRuns().catch(() => {});
-  }
-  if (name === "files") loadFs().catch(() => {});
-  if (name === "infra") loadInfra().catch(() => {});
-  if (name === "tasks") loadSchedules().catch(() => {});
-  if (name === "extensions") loadExtensions().catch(() => {});
-  if (name === "memory") {
-    loadMemory().catch(() => {});
-    // Le graphe a suivi la mémoire dans « Cerveau & Mémoire » : le charger ici évite
-    // un panneau vide au premier clic.
-    loadMemoryGraph().catch(() => {});
-  }
-  if (name === "decision") {
-    loadDecision().catch(() => {});
-    renderExecutionMode().catch(() => {});
-  }
-  if (name === "role") loadRolePanel().catch(() => {});
   if (name === "telemetry") {
-    loadTelemetry().catch(() => {});
     startTelemetryPolling();
   } else {
     stopTelemetryPolling();
   }
-  if (name === "conn") loadConnections().catch(() => {});
-  if (name === "midi") midiPanel.load();
-  if (name === "local") loadLocalPanel().catch(() => {});
-  if (name === "voice") loadVoicePanel().catch(() => {});
-  if (name === "data") loadData().catch(() => {});
+}
+
+// What each console needs to fill itself, named once. showPanelTab and
+// restorePanes() call this table, so opening a tab and restoring its detached
+// window cannot drift apart (a restored console used to come back empty).
+function loadPanelContent(name) {
+  if (name === "keys") return loadProviders();
+  if (name === "models") return loadCapabilities();
+  if (name === "machine") return loadMachinePanel();
+  if (name === "uhb") return Promise.allSettled([loadMemoryGraph(), loadUhb()]);
+  if (name === "memory") return Promise.allSettled([loadMemory(), loadMemoryGraph()]);
+  if (name === "decision") return Promise.allSettled([loadDecision(), renderExecutionMode()]);
+  if (name === "role") return loadRolePanel();
+  if (name === "telemetry") return loadTelemetry();
+  if (name === "conn") return loadConnections();
+  if (name === "midi") return Promise.resolve(midiPanel.load());
+  if (name === "local") return loadLocalPanel();
+  if (name === "voice") return loadVoicePanel();
+  if (name === "data") return loadData();
+  if (name === "tools") return Promise.allSettled([loadToolCatalog(), loadSkillsManager()]);
+  // Le groupe ouvre la section : sans ce chargement, la liste restait vide jusqu'à
+  // « Actualiser » — le bouton d'onglet chargeait, le groupe non (mesuré par l'e2e Git).
+  if (name === "projects") return Promise.allSettled([loadProjects(), loadRuns()]);
+  if (name === "files") return loadFs();
+  if (name === "infra") return loadInfra();
+  if (name === "tasks") return loadSchedules();
+  if (name === "extensions") return loadExtensions();
+  return Promise.resolve();
 }
 
 // --- character & role (P3-14) ---------------------------------------------- //
@@ -7774,13 +7771,12 @@ function openLlmPanel() {
 // strip and a floating window, which keeps their listeners, their scroll and
 // their CSS, and needs no library at all.
 const PANE_TITLES = {
-  keys: "Clé API",
+  keys: "Fournisseurs",
   local: "IA locale",
-  providers: "Providers",
-  models: "Models",
-  uhb: "Second brain",
-  memory: "Memory",
-  decision: "Decision",
+  models: "Modèles",
+  uhb: "UHB",
+  memory: "Mémoire",
+  decision: "Modes",
   telemetry: "Télémétrie",
   data: "Données",
 };
@@ -7969,26 +7965,72 @@ function resetPanes() {
   }
 }
 
+// A restored rectangle comes from another session (a smaller window, a monitor
+// since unplugged): clamp it so the console is always reachable on screen.
+function clampPaneRect(rect) {
+  if (!rect || typeof rect !== "object") return null;
+  const numbers = ["left", "top", "width", "height"].map((key) => Number(rect[key]));
+  if (!numbers.every(Number.isFinite)) return null;
+  const [left, top, width, height] = numbers;
+  // Same floors as .pane-window in style.css.
+  const minWidth = 280;
+  const minHeight = 180;
+  const maxWidth = Math.max(minWidth, window.innerWidth - 16);
+  const maxHeight = Math.max(minHeight, window.innerHeight - 16);
+  const sizedWidth = Math.min(Math.max(minWidth, width), maxWidth);
+  const sizedHeight = Math.min(Math.max(minHeight, height), maxHeight);
+  return {
+    left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - sizedWidth - 8)),
+    top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - sizedHeight - 8)),
+    width: sizedWidth,
+    height: sizedHeight,
+  };
+}
+
+function paneCanDetach(name) {
+  return Boolean(PANE_TITLES[name] && $(`${name}-view`));
+}
+
+function updatePaneDetachButton() {
+  const button = $("pane-detach");
+  if (!button) return;
+  const allowed = paneCanDetach(state.activeTab || "keys");
+  button.disabled = !allowed;
+  button.title = allowed
+    ? "Détacher l'onglet actif dans sa propre fenêtre"
+    : "Cet onglet ne peut pas être détaché dans sa propre fenêtre";
+}
+
 function restorePanes() {
   if (isPhone()) return;
   const layout = readPaneLayout();
-  Object.entries(layout).forEach(([name, rect]) => {
-    if (!PANE_TITLES[name] || !rect) return;
-    if (!$(name + "-view")) return;
+  let changed = false;
+  Object.entries(layout).forEach(([name, stored]) => {
+    // PANE_TITLES is the whitelist of detachable consoles; an entry left by a
+    // removed tab (the old "providers") is dropped instead of lingering.
+    if (!PANE_TITLES[name] || !$(name + "-view")) {
+      changed = true;
+      return;
+    }
+    const rect = clampPaneRect(stored);
+    if (!rect) {
+      changed = true;
+      return;
+    }
+    if (
+      Math.round(rect.left) !== Math.round(Number(stored.left)) ||
+      Math.round(rect.top) !== Math.round(Number(stored.top)) ||
+      Math.round(rect.width) !== Math.round(Number(stored.width)) ||
+      Math.round(rect.height) !== Math.round(Number(stored.height))
+    ) {
+      changed = true;
+    }
     detachPane(name, rect);
-    // A restored console must have something in it, not an empty box.
-    if (name === "telemetry") loadTelemetry().catch(() => {});
-    if (name === "data") loadData().catch(() => {});
-    if (name === "memory") loadMemory().catch(() => {});
-    if (name === "decision") {
-      loadDecision().catch(() => {});
-      renderExecutionMode().catch(() => {});
-    }
-    if (name === "uhb") {
-      loadMemoryGraph().catch(() => {});
-      loadUhb().catch(() => {});
-    }
+    // A restored console must have something in it, not an empty box: same
+    // loader as the tab switch.
+    loadPanelContent(name).catch(() => {});
   });
+  if (changed) savePaneLayout();
 }
 
 function wirePanes() {
@@ -7996,6 +8038,7 @@ function wirePanes() {
   if (detach) {
     detach.addEventListener("click", () => {
       const name = state.activeTab || "keys";
+      if (!paneCanDetach(name)) return;
       if (paneWindowFor(name)) {
         paneWindowFor(name).style.zIndex = String(++paneZ);
         return;
@@ -8006,6 +8049,7 @@ function wirePanes() {
   }
   const reset = $("pane-reset");
   if (reset) reset.addEventListener("click", resetPanes);
+  updatePaneDetachButton();
   window.addEventListener("resize", () => {
     // A window that no longer fits (or a phone) gets its consoles back.
     openPaneWindows().forEach((win) => {

@@ -80,7 +80,16 @@ def test_app_wires_the_module_to_the_five_actions_and_a_visible_tab() -> None:
     for action in REVERSIBLE_ACTIONS:
         assert f'"{action}"' in script, action
     assert "midiPanel.wire();" in script
-    assert 'if (name === "midi") midiPanel.load();' in script
+    loader = script.split("function loadPanelContent(name) {", 1)[1].split("\n// --- character", 1)[
+        0
+    ]
+    assert 'if (name === "midi") return Promise.resolve(midiPanel.load());' in loader
+    tab = script.split("function showPanelTab(name) {", 1)[1].split(
+        "\nfunction loadPanelContent", 1
+    )[0]
+    assert "loadPanelContent(name).catch" in tab, (
+        "le changement d'onglet passe par la table partagée"
+    )
     assert '["midi", "midi-view"]' in script
     assert '$("tab-midi").addEventListener' in script
     assert '"midi"' in script.split("const PANEL_TABS = new Set([", 1)[1].split("])", 1)[0]

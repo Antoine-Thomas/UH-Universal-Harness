@@ -137,6 +137,14 @@ Conventions worth knowing:
   retombe sur `help` pour une commande ajoutée hors registre. Un garde linguistique
   couvre tous les modules statiques servis, ignore les commentaires et les
   littéraux internes, et vérifie les formes tutoyantes recensées.
+- **Fenêtres détachées : titres français, contenu rechargé et panneaux récupérables** :
+  `PANE_TITLES` nomme les huit consoles détachables comme leurs onglets (« Fournisseurs »,
+  « Modes », « Modèles », « Mémoire », « UHB »…) et l'entrée morte `providers` est retirée ;
+  l'exemption linguistique qui couvrait ces titres disparaît. `showPanelTab()` et
+  `restorePanes()` partagent le même chargeur `loadPanelContent()`, donc un panneau
+  restauré après rechargement n'est plus vide. Les rectangles stockés sont bornés au
+  viewport et les entrées sans titre ou sans vue sont purgées de `uh.panes.v1` ; sur un
+  onglet non détachable, `#pane-detach` est désactivé avec un `title` explicatif.
 
 ## [1.10.1] — 2026-12-09 (*PyPI*)
 

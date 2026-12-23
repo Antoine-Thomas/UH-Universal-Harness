@@ -326,6 +326,57 @@ def test_each_console_can_live_in_its_own_window() -> None:
 
 
 @KEEP
+def test_a_restored_console_reloads_its_content_and_stays_on_screen() -> None:
+    """restorePanes() used to reload five consoles by hand and trust any rect.
+
+    A detached keys/models/local window came back empty after a reload, an
+    off-screen rectangle restored a window nobody could reach, and a dead entry
+    (the old "providers" tab) stayed in localStorage forever.
+    """
+    script = script_text()
+    restore = script.split("function restorePanes() {", 1)[1].split("\nfunction wirePanes", 1)[0]
+    assert "loadPanelContent(name)" in restore, "restored consoles share the tab loaders"
+    assert "clampPaneRect(" in restore, "a stored rect is clamped to the viewport"
+    assert '!$(name + "-view")' in restore, "entries without a view are dropped"
+    assert "if (changed) savePaneLayout();" in restore, "dead entries are pruned from localStorage"
+
+    tab = script.split("function showPanelTab(name) {", 1)[1].split(
+        "\nfunction loadPanelContent", 1
+    )[0]
+    assert "loadPanelContent(name).catch" in tab, "tabs and restored panes use the same table"
+
+    loader = script.split("function loadPanelContent(name) {", 1)[1].split("\n// --- character", 1)[
+        0
+    ]
+    for name in ("keys", "models", "local", "uhb", "memory", "decision", "telemetry", "data"):
+        assert f'name === "{name}"' in loader, f"{name} must be reloaded when restored"
+
+    clamp = script.split("function clampPaneRect(rect) {", 1)[1].split(
+        "\nfunction paneCanDetach", 1
+    )[0]
+    assert "Number.isFinite" in clamp
+    assert "Math.min(Math.max(8, left)" in clamp
+    assert "window.innerWidth - sizedWidth - 8" in clamp
+
+
+@KEEP
+def test_only_detachable_tabs_offer_the_detach_button() -> None:
+    """A tab without a pane title now disables the button instead of opening an
+    untitled window that a reload would never restore."""
+    script = script_text()
+    assert "function paneCanDetach(name)" in script
+    assert "PANE_TITLES[name] && $(`${name}-view`)" in script
+    button = script.split("function updatePaneDetachButton() {", 1)[1].split(
+        "\nfunction restorePanes", 1
+    )[0]
+    assert "button.disabled = !allowed" in button
+    assert "ne peut pas être détaché" in button
+    wire = script.split("function wirePanes() {", 1)[1].split("\n// --- boot", 1)[0]
+    assert "if (!paneCanDetach(name)) return;" in wire
+    assert "updatePaneDetachButton();" in wire
+
+
+@KEEP
 def test_the_conversation_settings_panel_is_drawn_from_the_route() -> None:
     """A slider that promises a range the backend refuses is worse than no slider."""
     page = INDEX.read_text(encoding="utf-8")
