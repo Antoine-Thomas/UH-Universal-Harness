@@ -59,7 +59,7 @@ Conventions worth knowing:
 ## [Unreleased]
 
 ### Added
-
+- **P0-5 — approbations typées, expiration distincte et cartes qui survivent au rechargement** (#184) : `ApprovalOutcome` / `ApprovalResult` (`uh/mcp_http.py`), `approval_expired` distinct d'un refus humain, `GET /api/mcp/approvals?session=…` reconstruit les cartes après un rechargement, `TurnApprover` ne ferme l'outil que sur un refus humain sans détail, une expiration ou `owner_error` — une autorisation ou « toujours autoriser ces arguments exacts » ne ferme rien, `no_digest` et `approver_error` non plus (et ne consomment pas le budget de refus). Preuves : `tests/test_uhb_execute_approval.py`, `tests/test_mcp_http.py`, `tests/test_web_mcp_approval.py`, `tests/test_web_mcp_http.py`, `tests/e2e/test_approval_cards.py`.
 - **Panneau Machine : bouton « Charger <tag> » et démarrage local lisible** (#153) :
   quand Ollama répond, qu'aucun `.gguf` n'est configuré et qu'un tag local est
   sélectionné, `Charger <tag>` envoie le modèle explicite à `/api/engine/start` et
@@ -83,6 +83,11 @@ Conventions worth knowing:
   unitaires de lecture de carte, de budget et de sortie précoce du moteur.
 
 ### Fixed
+- **G23 — arguments d'outil illisibles refusés avant exécution** (#180) : un appel dont les arguments ne forment pas un objet JSON reçoit un refus typé `invalid_arguments` au lieu de s'exécuter avec les valeurs par défaut (`uh/agent.py`). Preuves : `tests/test_normalizer_strict.py`, `tests/test_tool_argument_validation.py`.
+- **G25 — garde de push sur les références réellement poussées** (#179, #181) : `scripts/push_gate.py` compare les refs poussées au HEAD du worktree et lit `PRE_COMMIT_LOCAL_BRANCH` pour peler les tags annotés. Preuve : `tests/test_push_gate_ref.py`.
+- **E2E1 — interpréteur du venv choisi selon la plateforme** (#182) : le harnais e2e sélectionne le Python du venv adapté à la plateforme qui exécute les tests (`tests/e2e/_interpreter.py`). Preuve : `tests/test_e2e_harness_python.py`.
+- **Garde de rejeu DeepSeek dans la chaîne de repli** (#185) : quand la requête déclare des `tools` et qu'un message assistant antérieur n'a pas de `reasoning_content`, DeepSeek est sauté sans être appelé et la trace nomme la bascule ; le transcript n'est pas modifié. Preuve : `tests/test_deepseek_replay_guard.py`.
+- **404 fournisseur distinct du 404 UH** (#185) : un 404 d'origine fournisseur affiche « Le fournisseur ne reconnaît pas ce modèle ou cette route. Vérifiez le modèle configuré côté fournisseur. », sans bouton « Recharger » inutile, en gardant le détail technique repliable ; le 404 de route UH et son bouton restent inchangés. Preuve : `tests/test_web_error_404_provider.py`.
 
 - **La lecture de carte ne fige plus la boucle asyncio** (#153) : la sonde
   `/api/tags` (jusqu'à 2 s) et la mesure VRAM passent par

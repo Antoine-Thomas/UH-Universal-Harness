@@ -170,6 +170,8 @@ def test_a_refused_approver_sends_nothing(served) -> None:
 
     assert result["reason"] == "approval_refused"
     assert result["type"] == "forbidden"
+    assert result["outcome"] == "denied"
+    assert result["turn_closed"] is True
     assert asked == [("execute_code", {"code": "print('x')"})], "the question was asked once"
     assert executes() == []
 
@@ -185,6 +187,7 @@ def test_a_broken_approver_is_a_refusal_not_a_run(served) -> None:
     assert result["reason"] == "approval_refused"
     assert result["outcome"] == "approver_error"
     assert "opérateur" not in result["error"], "l'opérateur n'a rien refusé"
+    assert result["turn_closed"] is False, "l'outil n'est pas fermé pour le tour"
     assert executes() == []
 
 
@@ -199,6 +202,7 @@ def test_unreadable_arguments_are_not_an_operator_refusal() -> None:
     assert refusal["outcome"] == "no_digest"
     assert refusal["reason"] == "approval_refused"
     assert "opérateur" not in refusal["error"], "l'opérateur n'a rien refusé"
+    assert refusal["turn_closed"] is False, "l'outil n'est pas fermé pour le tour"
 
 
 def test_unreadable_arguments_do_not_close_the_tool_for_the_turn(monkeypatch) -> None:
@@ -592,6 +596,109 @@ def test_a_tool_level_approval_refusal_counts_as_a_refusal() -> None:
     assert refused is True
     assert message["role"] == "tool"
     assert "approval_refused" in message["content"]
+
+
+def test_unreadable_arguments_are_not_counted_as_a_refusal_by_the_agent() -> None:
+    """no_digest (arguments illisibles) ne doit pas brûler le budget de refus."""
+    from uh import agent
+
+    class _Tool:
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "execute_code",
+                    "parameters": {"type": "object", "properties": {"code": {"type": "string"}}},
+                },
+            }
+        ]
+
+        def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+            return {
+                "error": "execute_code : arguments illisibles, aucune autorisation possible.",
+                "type": "forbidden",
+                "reason": "approval_refused",
+                "tool": name,
+                "outcome": "no_digest",
+                "retry": False,
+                "turn_closed": False,
+            }
+
+    tool = _Tool()
+    message, refused = agent._execute(  # noqa: SLF001
+        {"execute_code": tool}, "execute_code", {"code": "print(1)"}, toolsets={"uhb": tool}
+    )
+
+    assert refused is False, "no_digest n'est pas un refus imputé à l'opérateur"
+    assert message["role"] == "tool"
+    assert "no_digest" in message["content"]
+
+
+def test_no_digest_does_not_consume_the_turn_refusal_budget() -> None:
+    """Quatre no_digest d'affilée ne doivent pas arrêter le tour sur _REFUSAL_LIMIT."""
+    from uh import agent
+
+    class _Tool:
+        name = "uhb"
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "execute_code",
+                    "parameters": {"type": "object", "properties": {"code": {"type": "string"}}},
+                },
+            }
+        ]
+
+        def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+            return {
+                "error": "execute_code : arguments illisibles, aucune autorisation possible.",
+                "type": "forbidden",
+                "reason": "approval_refused",
+                "tool": name,
+                "outcome": "no_digest",
+                "retry": False,
+                "turn_closed": False,
+            }
+
+    class _Provider:
+        model = "stub:1b"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, messages: List[dict], tools: List[dict]) -> dict:
+            self.calls += 1
+            if self.calls > 4:
+                return {"role": "assistant", "content": "fini"}
+            return {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"c{self.calls}",
+                        "function": {
+                            "index": 0,
+                            "name": "execute_code",
+                            "arguments": {"code": "print(1)"},
+                        },
+                    }
+                ],
+            }
+
+    provider = _Provider()
+    notices: List[str] = []
+    history = agent.run_turn(
+        [{"role": "user", "content": "lis"}],
+        provider,
+        {"uhb": _Tool()},
+        max_iterations=8,
+        on_notice=notices.append,
+    )
+
+    assert provider.calls == 5, "les 4 no_digest ne doivent pas épuiser le budget de refus"
+    assert not any("tour arrêté" in notice for notice in notices), notices
+    assert history[-1].get("content") == "fini"
 
 
 def test_two_calls_in_one_message_ask_once_on_the_turn_thread(monkeypatch) -> None:

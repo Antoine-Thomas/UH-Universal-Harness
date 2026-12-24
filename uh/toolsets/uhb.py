@@ -777,6 +777,11 @@ def _refusal_payload(name: str, verdict: Any) -> Dict[str, Any]:
             f"la demande d'approbation précédente pour {name} a échoué : "
             "rien n'a été exécuté dans ce tour."
         )
+    # Un refus qui ne ferme pas l'outil pour le tour le dit : no_digest (arguments
+    # illisibles) et approver_error (vérification en échec) ne bloquent pas les
+    # appels valides du même tour, contrairement à un refus humain, une expiration
+    # ou une erreur du propriétaire.
+    turn_closed = label not in ("no_digest", "approver_error")
     return {
         "error": error,
         "type": "forbidden",
@@ -786,7 +791,7 @@ def _refusal_payload(name: str, verdict: Any) -> Dict[str, Any]:
         "reason": reason,
         "outcome": label,
         "retry": False,
-        "turn_closed": True,
+        "turn_closed": turn_closed,
     }
 
 
