@@ -183,7 +183,48 @@ def test_a_broken_approver_is_a_refusal_not_a_run(served) -> None:
     result = toolset.call("execute_code", {"code": "print('x')"})
 
     assert result["reason"] == "approval_refused"
+    assert result["outcome"] == "approver_error"
+    assert "opérateur" not in result["error"], "l'opérateur n'a rien refusé"
     assert executes() == []
+
+
+def test_unreadable_arguments_are_not_an_operator_refusal() -> None:
+    """no_digest : arguments illisibles, pas un refus de l'opérateur."""
+    from uh import mcp_http
+
+    verdict = _verdict(mcp_http.ApprovalOutcome.DENIED, None, "no_digest")
+    toolset = Uhbtoolset("http://127.0.0.1:9", discover=False, approver=lambda _t, _a: verdict)
+    refusal = toolset._approval_refusal("execute_code", {})  # noqa: SLF001
+
+    assert refusal["outcome"] == "no_digest"
+    assert refusal["reason"] == "approval_refused"
+    assert "opérateur" not in refusal["error"], "l'opérateur n'a rien refusé"
+
+
+def test_unreadable_arguments_do_not_close_the_tool_for_the_turn(monkeypatch) -> None:
+    """no_digest ne ferme pas l'outil : un appel valide du même tour redemande sa carte."""
+    from uh import mcp_http
+
+    class Gate:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def ask(self, server, tool, arguments, *, notify, timeout=120.0, context=None):
+            self.calls += 1
+            if self.calls == 1:
+                return mcp_http.ApprovalResult(mcp_http.ApprovalOutcome.DENIED, None, "no_digest")
+            return mcp_http.ApprovalResult(mcp_http.ApprovalOutcome.ALLOWED)
+
+    gate = Gate()
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    approver = uhb_mod.approver_for(lambda _event: None)
+
+    bad = approver("execute_code", {"code": 123})
+    good = approver("execute_code", {"code": "print(1)"})
+
+    assert bad.outcome is mcp_http.ApprovalOutcome.DENIED and bad.detail == "no_digest"
+    assert good.allowed is True, "un appel illisible ne doit pas fermer l'outil"
+    assert gate.calls == 2, "l'appel valide redemande sa carte dans le même tour"
 
 
 def test_an_approved_call_carries_uhbs_own_nonce(served) -> None:
@@ -223,16 +264,16 @@ def test_the_question_is_scoped_to_execute_code(monkeypatch: pytest.MonkeyPatch)
     seen: List[tuple[str, str]] = []
 
     class FakeGate:
-        def ask(self, server, tool, arguments, *, notify, timeout=120.0):
+        def ask(self, server, tool, arguments, *, notify, timeout=120.0, context=None):
             seen.append((server, tool))
-            return True
+            return mcp_http.ApprovalResult(mcp_http.ApprovalOutcome.ALLOWED)
 
     from uh import mcp_http
 
     monkeypatch.setattr(mcp_http, "GATE", FakeGate())
     approver = uhb_mod.approver_for(lambda _event: None)
 
-    assert approver("execute_code", {"code": "print(1)"}) is True
+    assert approver("execute_code", {"code": "print(1)"}).allowed is True
     assert seen == [(uhb_mod.APPROVAL_SCOPE, "execute_code")]
     assert uhb_mod.APPROVAL_SCOPE != "uhb", "trusting 'uhb' would cover the desktop tools too"
 
@@ -305,3 +346,324 @@ def test_a_refused_mint_says_what_to_fix(served) -> None:
     assert "secret opérateur" in result["error"]
     assert "no operator secret is configured" not in result["error"]
     assert executes() == [], "aucun extrait ne part quand le nonce est refusé"
+
+
+# --------------------------------------------------------------------------- #
+# P0-5 : TurnApprover — un seul ticket par outil, verdict terminal, garde de fil
+# --------------------------------------------------------------------------- #
+class _RecordingGate:
+    """Faux GATE qui rend un verdict fixé et retient ce qu'on lui a demandé."""
+
+    def __init__(self, result: Any = None, boom: BaseException | None = None) -> None:
+        self.result = result
+        self.boom = boom
+        self.calls: List[tuple[str, str]] = []
+        self.contexts: List[Any] = []
+
+    def ask(self, server, tool, arguments, *, notify, timeout=120.0, context=None):
+        self.calls.append((server, tool))
+        self.contexts.append(context)
+        if self.boom is not None:
+            raise self.boom
+        return self.result
+
+
+def _verdict(outcome, original=None, detail=None):
+    from uh import mcp_http
+
+    return mcp_http.ApprovalResult(outcome, original, detail)
+
+
+def test_an_approval_does_not_close_the_tool_for_the_turn(monkeypatch) -> None:
+    """Une autorisation ne ferme rien : un autre script du tour redemande sa carte."""
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.ALLOWED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    approver = uhb_mod.approver_for(lambda _event: None)
+
+    first = approver("execute_code", {"code": "print(1)"})
+    second = approver("execute_code", {"code": "print(2)"})
+
+    assert first.allowed is True
+    assert second.allowed is True, "ALLOWED ne doit pas être rangé dans _closed"
+    assert len(gate.calls) == 2, "chaque script du tour redemande sa propre carte"
+
+
+def test_a_trusted_identical_call_is_accepted_in_the_same_turn(monkeypatch) -> None:
+    """« Toujours autoriser ces arguments exacts » : l'appel identique repasse sans carte."""
+    from uh import mcp_http
+
+    gate = mcp_http.ApprovalGate()
+    gate.trust(
+        uhb_mod.approval_scope("execute_code"),
+        mcp_http._action_digest("execute_code", {"code": "print(1)"}),
+    )
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    approver = uhb_mod.approver_for(lambda _event: None)
+
+    first = approver("execute_code", {"code": "print(1)"})
+    second = approver("execute_code", {"code": "print(1)"})
+
+    assert first.allowed is True and second.allowed is True
+    assert first.outcome is mcp_http.ApprovalOutcome.TRUSTED
+    assert second.outcome is mcp_http.ApprovalOutcome.TRUSTED
+
+
+def test_a_denial_is_repeated_without_asking_again(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.DENIED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    approver = uhb_mod.approver_for(lambda _event: None)
+
+    assert approver("execute_code", {"code": "a"}).outcome is mcp_http.ApprovalOutcome.DENIED
+    again = approver("execute_code", {"code": "b"})
+    assert again.outcome is mcp_http.ApprovalOutcome.DENIED
+    assert len(gate.calls) == 1
+
+
+def test_an_expiry_is_repeated_without_asking_again(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.EXPIRED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    approver = uhb_mod.approver_for(lambda _event: None)
+
+    assert approver("execute_code", {"code": "a"}).outcome is mcp_http.ApprovalOutcome.EXPIRED
+    assert approver("execute_code", {"code": "b"}).outcome is mcp_http.ApprovalOutcome.EXPIRED
+    assert len(gate.calls) == 1
+
+
+def test_a_failing_gate_closes_the_tool_for_the_turn(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(boom=RuntimeError("notify died"))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    approver = uhb_mod.approver_for(lambda _event: None)
+
+    with pytest.raises(RuntimeError):
+        approver("execute_code", {"code": "a"})
+    closed = approver("execute_code", {"code": "b"})
+    assert closed.outcome is mcp_http.ApprovalOutcome.ALREADY_REFUSED
+    assert closed.detail == "owner_error"
+    assert len(gate.calls) == 1
+
+
+def test_the_approver_refuses_a_call_from_a_foreign_thread(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.ALLOWED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    built: Dict[str, Any] = {}
+    ready = threading.Event()
+    go = threading.Event()
+
+    def worker() -> None:
+        built["approver"] = uhb_mod.approver_for(lambda _event: None)
+        built["ident"] = threading.get_ident()
+        ready.set()
+        go.wait(timeout=10)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    assert ready.wait(timeout=5)
+    approver = built["approver"]
+
+    toolset = Uhbtoolset("http://127.0.0.1:9", discover=False, approver=approver)
+    refusal = toolset._approval_refusal("execute_code", {"code": "print(1)"})  # noqa: SLF001
+    assert refusal is not None
+    assert refusal["reason"] == "approval_refused"
+    # La garde de fil refuse par exception : c'est une erreur de l'approbateur, pas un
+    # refus de l'opérateur (qui n'a rien refusé).
+    assert refusal["outcome"] == "approver_error"
+    assert "opérateur" not in refusal["error"]
+    assert gate.calls == [], "another thread must never open a ticket"
+
+    go.set()
+    thread.join(timeout=5)
+
+
+def test_the_owner_thread_is_accepted(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.ALLOWED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    out: Dict[str, Any] = {}
+
+    def worker() -> None:
+        approver = uhb_mod.approver_for(lambda _event: None)
+        out["verdict"] = approver("execute_code", {"code": "print(1)"})
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(timeout=5)
+
+    assert out["verdict"].allowed is True
+    assert len(gate.calls) == 1
+
+
+def test_two_turns_do_not_share_their_terminal_state(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.DENIED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    first = uhb_mod.approver_for(lambda _event: None)
+    assert first("execute_code", {"code": "a"}).outcome is mcp_http.ApprovalOutcome.DENIED
+
+    gate.result = _verdict(mcp_http.ApprovalOutcome.ALLOWED)
+    second = uhb_mod.approver_for(lambda _event: None)
+    assert second("execute_code", {"code": "a"}).allowed is True
+    assert first("execute_code", {"code": "a"}).outcome is mcp_http.ApprovalOutcome.DENIED
+
+
+def test_the_context_is_read_from_the_notify_object(monkeypatch) -> None:
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.ALLOWED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    notify = lambda _event: None  # noqa: E731
+    notify.context = {"session": "s-1", "turn": "t-2"}
+    approver = uhb_mod.approver_for(notify)
+
+    assert approver("execute_code", {"code": "a"}).allowed is True
+    assert gate.contexts == [{"session": "s-1", "turn": "t-2"}]
+
+
+def test_the_refusal_maps_expiry_to_approval_expired() -> None:
+    from uh import mcp_http
+
+    expired = _verdict(mcp_http.ApprovalOutcome.EXPIRED)
+    toolset = Uhbtoolset("http://127.0.0.1:9", discover=False, approver=lambda _t, _a: expired)
+
+    refusal = toolset._approval_refusal("execute_code", {})  # noqa: SLF001
+
+    assert refusal["reason"] == "approval_expired"
+    assert refusal["outcome"] == "expired"
+    assert refusal["retry"] is False and refusal["turn_closed"] is True
+    assert refusal["tool"] == "execute_code"
+
+
+def test_the_refusal_maps_an_owner_error_to_an_honest_message() -> None:
+    from uh import mcp_http
+
+    verdict = _verdict(mcp_http.ApprovalOutcome.ALREADY_REFUSED, None, "owner_error")
+    toolset = Uhbtoolset("http://127.0.0.1:9", discover=False, approver=lambda _t, _a: verdict)
+
+    refusal = toolset._approval_refusal("execute_code", {})  # noqa: SLF001
+
+    assert refusal["reason"] == "approval_refused"
+    assert refusal["outcome"] == "owner_error"
+    assert "opérateur" not in refusal["error"]
+    assert refusal["retry"] is False and refusal["turn_closed"] is True
+
+
+def test_a_tool_level_approval_refusal_counts_as_a_refusal() -> None:
+    """Le refus vient du toolset : sans drapeau, le budget du tour ne le voyait pas."""
+    from uh import agent
+
+    class _Tool:
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "execute_code",
+                    "parameters": {"type": "object", "properties": {"code": {"type": "string"}}},
+                },
+            }
+        ]
+
+        def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+            return {
+                "error": "execute_code a été refusé par l'opérateur : rien n'a été exécuté.",
+                "type": "forbidden",
+                "reason": "approval_refused",
+                "tool": name,
+                "outcome": "denied",
+                "retry": False,
+                "turn_closed": True,
+            }
+
+    tool = _Tool()
+    message, refused = agent._execute(  # noqa: SLF001
+        {"execute_code": tool}, "execute_code", {"code": "print(1)"}, toolsets={"uhb": tool}
+    )
+
+    assert refused is True
+    assert message["role"] == "tool"
+    assert "approval_refused" in message["content"]
+
+
+def test_two_calls_in_one_message_ask_once_on_the_turn_thread(monkeypatch) -> None:
+    """8bis-a : deux `tool_calls` d'un même message, même fil, un seul ticket."""
+    from uh import agent, mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.DENIED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    toolset = Uhbtoolset(
+        "http://127.0.0.1:9", discover=False, approver=uhb_mod.approver_for(lambda _e: None)
+    )
+    toolset.remote = {"execute_code"}
+    toolset.tools = [
+        {"type": "function", "function": {"name": "execute_code", "parameters": EXECUTE_SCHEMA}}
+    ]
+    threads_seen: List[int] = []
+    original = toolset._approval_refusal  # noqa: SLF001
+
+    def spy(name: str, arguments: Dict[str, Any]):
+        threads_seen.append(threading.get_ident())
+        return original(name, arguments)
+
+    monkeypatch.setattr(toolset, "_approval_refusal", spy)  # noqa: SLF001
+
+    class Provider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, messages: List[dict], tools: List[dict]) -> dict:
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": "execute_code", "arguments": {"code": "print(1)"}}},
+                        {"function": {"name": "execute_code", "arguments": {"code": "print(2)"}}},
+                    ],
+                }
+            return {"role": "assistant", "content": "fini"}
+
+    history = agent.run_turn(
+        [{"role": "user", "content": "deux essais"}], Provider(), {"uhb": toolset}
+    )
+
+    assert len(threads_seen) == 2 and len(set(threads_seen)) == 1, "même fil, séquentiel"
+    assert len(gate.calls) == 1, "un seul ticket pour l'outil dans le tour"
+    tools = [message for message in history if message.get("role") == "tool"]
+    assert [json.loads(message["content"]).get("reason") for message in tools] == [
+        "approval_refused",
+        "approval_refused",
+    ]
+
+
+def test_a_failed_run_can_be_corrected_in_the_same_turn_with_a_new_card(
+    served, monkeypatch
+) -> None:
+    """Exécution autorisée -> échec -> correction dans le même tour -> nouvelle carte."""
+    from uh import mcp_http
+
+    gate = _RecordingGate(_verdict(mcp_http.ApprovalOutcome.ALLOWED))
+    monkeypatch.setattr(mcp_http, "GATE", gate)
+    toolset = served(uhb_mod.approver_for(lambda _event: None))
+
+    monkeypatch.setitem(
+        globals(), "RESULT", {**RESULT, "ok": False, "exit_code": 1, "stderr": "boom"}
+    )
+    failed = toolset.call("execute_code", {"code": "print('oups')"})
+    monkeypatch.setitem(globals(), "RESULT", {**RESULT, "ok": True, "exit_code": 0})
+    fixed = toolset.call("execute_code", {"code": "print('corrigé')"})
+
+    assert failed.get("ok") is False
+    assert fixed.get("ok") is True
+    assert len(gate.calls) == 2, "la correction redemande sa propre carte dans le même tour"
+    assert [body["code"] for body in executes()] == ["print('oups')", "print('corrigé')"]

@@ -315,3 +315,129 @@ def test_a_tool_call_reaches_the_server_over_streamable_http(tmp_path, monkeypat
 
     assert result["text"] == "ok:list"
     assert fake.calls == ["list"]
+
+
+# --------------------------------------------------------------------------- #
+# P0-5 : verdict typé, contexte du ticket, échéance et réponse atomique
+# --------------------------------------------------------------------------- #
+def test_ask_reports_a_typed_outcome_for_allow_deny_and_expiry() -> None:
+    gate = mcp_http.ApprovalGate()
+    seen: List[Dict[str, Any]] = []
+
+    def answer_yes(event: Dict[str, Any]) -> None:
+        seen.append(event)
+        threading.Timer(0.01, lambda: gate.resolve(event["id"], True)).start()
+
+    allowed = gate.ask("positron", "read", {"path": "a"}, notify=answer_yes, timeout=2.0)
+    assert allowed.outcome is mcp_http.ApprovalOutcome.ALLOWED
+    assert allowed.allowed is True
+
+    denying = mcp_http.ApprovalGate()
+
+    def answer_no(event: Dict[str, Any]) -> None:
+        threading.Timer(0.01, lambda: denying.resolve(event["id"], False)).start()
+
+    denied = denying.ask("positron", "read", {"path": "a"}, notify=answer_no, timeout=2.0)
+    assert denied.outcome is mcp_http.ApprovalOutcome.DENIED
+    assert denied.allowed is False
+
+    expired = gate.ask("positron", "read", {"path": "b"}, notify=lambda event: None, timeout=0.05)
+    assert expired.outcome is mcp_http.ApprovalOutcome.EXPIRED
+    assert expired.allowed is False
+    assert "session" in seen[0] and "remaining_s" in seen[0]
+
+
+def test_the_ticket_carries_its_session_and_turn() -> None:
+    gate = mcp_http.ApprovalGate()
+    seen: List[Dict[str, Any]] = []
+
+    result = gate.ask(
+        "positron",
+        "read",
+        {"path": "x"},
+        notify=seen.append,
+        timeout=0.05,
+        context={"session": "s-1", "turn": "t-9"},
+    )
+
+    assert result.outcome is mcp_http.ApprovalOutcome.EXPIRED
+    assert seen[0]["session"] == "s-1" and seen[0]["turn"] == "t-9"
+    assert seen[0]["timeout"] == 0.05
+    assert 0.0 <= seen[0]["remaining_s"] <= 0.05
+
+
+def test_pending_can_be_filtered_by_session() -> None:
+    gate = mcp_http.ApprovalGate()
+    events: List[Dict[str, Any]] = []
+
+    def ask(session: str) -> None:
+        threading.Thread(
+            target=lambda: gate.ask(
+                "positron",
+                "read",
+                {"path": session},
+                notify=events.append,
+                timeout=5.0,
+                context={"session": session, "turn": "t"},
+            ),
+            daemon=True,
+        ).start()
+
+    ask("s-1")
+    ask("s-2")
+    for _ in range(200):
+        if len(events) == 2:
+            break
+        time.sleep(0.01)
+    try:
+        mine = gate.pending("s-1")
+        assert [ticket["session"] for ticket in mine] == ["s-1"]
+        assert len(gate.pending()) == 2
+    finally:
+        for ticket in gate.pending():
+            gate.resolve(ticket["id"], False)
+
+
+def test_a_resolve_after_the_deadline_is_refused() -> None:
+    gate = mcp_http.ApprovalGate()
+    ticket = mcp_http.Ticket("positron", "read", {"path": "x"}, timeout=0.05)
+    gate._pending[ticket.id] = ticket  # noqa: SLF001 - the window under test
+    time.sleep(0.08)
+
+    assert gate.resolve(ticket.id, True) is False
+    assert ticket.answer is None, "a late answer must not become the decision"
+    assert gate.pending() == []
+
+
+def test_two_concurrent_answers_resolve_a_ticket_once() -> None:
+    gate = mcp_http.ApprovalGate()
+    ticket = mcp_http.Ticket("positron", "read", {"path": "x"}, timeout=5.0)
+    gate._pending[ticket.id] = ticket  # noqa: SLF001 - the race under test
+
+    barrier = threading.Barrier(2)
+    results: List[bool] = []
+
+    def answer(allow: bool) -> None:
+        barrier.wait()
+        results.append(gate.resolve(ticket.id, allow))
+
+    threads = [threading.Thread(target=answer, args=(value,)) for value in (True, False)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert sorted(results) == [False, True], "one answer, one winner"
+
+
+def test_a_notify_that_raises_purges_the_ticket() -> None:
+    """8octies : une notification qui lève laisse `pending()` vide, sans ticket orphelin."""
+    gate = mcp_http.ApprovalGate()
+
+    def broken(event: Dict[str, Any]) -> None:
+        raise RuntimeError("flux mort")
+
+    with pytest.raises(RuntimeError):
+        gate.ask("positron", "read", {"path": "x"}, notify=broken, timeout=1.0)
+
+    assert gate.pending() == []

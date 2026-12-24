@@ -239,3 +239,95 @@ def test_each_call_asks_again(tmp_path, monkeypatch) -> None:
     assert tickets[0] != tickets[1], "a ticket is single use"
     assert fake.calls == ["read"], "only the approved call ran"
     assert result["events"][-1]["event"] == "done"
+
+
+def test_pending_questions_are_filtered_by_session(tmp_path, monkeypatch) -> None:
+    """Une page ne voit que les cartes de sa session ; une réponse ne vaut qu'une fois."""
+    port = free_port()
+    app, _provider = make_app(tmp_path, monkeypatch, port=port)
+    gate = mcp_http.GATE
+    events: List[Dict[str, Any]] = []
+
+    def ask(session: str) -> None:
+        threading.Thread(
+            target=lambda: gate.ask(
+                "positron",
+                "write",
+                {"path": session},
+                notify=events.append,
+                timeout=5.0,
+                context={"session": session, "turn": "t-1"},
+            ),
+            daemon=True,
+        ).start()
+
+    with serve(app, port) as base:
+        ask("s-1")
+        ask("s-2")
+        for _ in range(300):
+            if len(events) == 2:
+                break
+            time.sleep(0.01)
+        with httpx.Client(base_url=base, headers=AUTH, timeout=10.0) as client:
+            mine = client.get("/api/mcp/approvals", params={"session": "s-1"}).json()["pending"]
+            everything = client.get("/api/mcp/approvals").json()["pending"]
+            assert [ticket["session"] for ticket in mine] == ["s-1"]
+            assert len(everything) == 2
+            first = client.post(f"/api/mcp/approvals/{mine[0]['id']}", json={"allow": False})
+            second = client.post(f"/api/mcp/approvals/{mine[0]['id']}", json={"allow": True})
+            assert first.status_code == 200
+            assert second.status_code == 404, "une réponse par ticket, et une seule"
+            for ticket in everything:
+                client.post(f"/api/mcp/approvals/{ticket['id']}", json={"allow": False})
+
+
+def test_the_page_says_what_always_allow_really_covers() -> None:
+    """Les libellés disent la portée réelle : ces arguments exacts, pas le serveur."""
+    source = (Path(__file__).resolve().parents[1] / "uh" / "web" / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Toujours autoriser ces arguments exacts" in source
+    assert "ne redemandera plus" not in source
+    assert "Toujours autoriser ce serveur" not in source
+    assert "loadPendingApprovals" in source, "la page relit les questions en attente"
+    assert "/api/mcp/approvals?session=" in source
+
+
+def test_the_http_loop_stays_free_while_an_approval_waits(tmp_path, monkeypatch) -> None:
+    """10bis : l'attente vit sur le fil du tour ; la boucle asyncio répond toujours."""
+    port = free_port()
+    app, _provider = make_app(tmp_path, monkeypatch, port=port)
+    events: List[Dict[str, Any]] = []
+    out: Dict[str, Any] = {}
+
+    def worker() -> None:
+        from uh.toolsets import uhb as uhb_mod
+
+        out["ident"] = threading.get_ident()
+        approver = uhb_mod.approver_for(events.append, {"session": "s-x", "turn": "t-x"})
+        out["verdict"] = approver("execute_code", {"code": "print(1)"})
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    with serve(app, port) as base:
+        for _ in range(300):
+            if events:
+                break
+            time.sleep(0.01)
+        assert events, "la carte doit avoir été demandée"
+        assert out["ident"] != threading.get_ident()
+        assert thread.is_alive(), "le fil du tour attend la réponse, il est bloqué exprès"
+
+        started = time.monotonic()
+        with httpx.Client(base_url=base, headers=AUTH, timeout=10.0) as client:
+            health = client.get("/healthz")
+            pending = client.get("/api/mcp/approvals", params={"session": "s-x"}).json()["pending"]
+            elapsed = time.monotonic() - started
+            assert health.status_code == 200
+            assert [ticket["id"] for ticket in pending] == [events[0]["id"]]
+            assert elapsed < 1.0, "la boucle asyncio n'est pas bloquée par l'attente"
+            answered = client.post(f"/api/mcp/approvals/{pending[0]['id']}", json={"allow": True})
+            assert answered.status_code == 200
+        thread.join(timeout=5)
+        assert out["verdict"].allowed is True

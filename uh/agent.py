@@ -196,6 +196,11 @@ _UNAVAILABLE_REASONS = frozenset(
     {"undeclared_tool_call", "execute_code_not_exposed", "mode_forbidden", "unknown_tool"}
 )
 
+#: Refus d'approbation : l'humain a dit non, ou n'a pas répondu dans le délai. Aucun
+#: nouvel argument ne les rend exécutables pendant le même tour — ils se comptent donc
+#: par outil, et le message d'arrêt le dit au lieu d'inviter à changer d'argument.
+_APPROVAL_REASONS = frozenset({"approval_refused", "approval_expired"})
+
 #: The name a provider gives a tool call it failed to parse. Measured 02/12: Gemini,
 #: through an OpenAI-compatible gateway, sends it as a real tool call carrying
 #: ``{"error": "MALFORMED_FUNCTION_CALL", "message": "Function call is empty"}``.
@@ -512,6 +517,11 @@ def _execute(
                     }
                 else:
                     payload = result if isinstance(result, dict) else {"result": result}
+                    if str(payload.get("reason") or "") in _APPROVAL_REASONS:
+                        # Le refus vient du toolset, pas du schéma : sans ce drapeau, le
+                        # budget de refus ne le voyait pas et le modèle pouvait redemander
+                        # le même outil jusqu'à six fois dans un tour (mesuré le 23/12).
+                        refused = True
 
     try:
         content = json.dumps(payload, ensure_ascii=False, default=str)
@@ -818,9 +828,11 @@ def run_turn(
             # The reason lives in the tool message's payload, not in the message.
             reason = "forbidden"
             detail = ""
+            outcome = ""
             try:
                 decoded = json.loads(result.get("content") or "{}")
                 reason = str(decoded.get("reason") or reason)
+                outcome = str(decoded.get("outcome") or "")
                 detail = str(decoded.get("error") or "")
             except (TypeError, ValueError):
                 pass
@@ -831,7 +843,7 @@ def run_turn(
             # Unless no argument can help: an undeclared or unexposed tool stays
             # unavailable whatever the arguments, so counting those per signature
             # let a model restart the budget at will (P-16). Counted per name.
-            if reason in _UNAVAILABLE_REASONS:
+            if reason in _UNAVAILABLE_REASONS or reason in _APPROVAL_REASONS:
                 refusal_key: tuple = (name,)
             else:
                 refusal_key = (name, json.dumps(args, sort_keys=True, default=str))
@@ -847,6 +859,23 @@ def run_turn(
                 if on_notice is not None:
                     if reason in _UNAVAILABLE_REASONS:
                         advice = f"`{name}` n'est pas offert par cette requête ; réessayer ne le rendra pas disponible"
+                    elif reason in _APPROVAL_REASONS:
+                        if outcome == "expired":
+                            advice = (
+                                f"`{name}` n'a pas reçu de réponse dans le délai pour ce tour ; "
+                                "une nouvelle instruction de l'opérateur est nécessaire"
+                            )
+                        elif outcome == "denied":
+                            advice = (
+                                f"`{name}` a été refusé par l'opérateur pour ce tour ; seule "
+                                "une nouvelle instruction de l'opérateur peut rouvrir l'outil"
+                            )
+                        else:
+                            advice = (
+                                f"`{name}` n'a pas été exécuté : la vérification d'approbation "
+                                "a échoué ou les arguments étaient illisibles ; l'opérateur "
+                                "n'a rien refusé"
+                            )
                     else:
                         advice = "il faut un autre argument ou un autre outil pour avancer"
                     on_notice(

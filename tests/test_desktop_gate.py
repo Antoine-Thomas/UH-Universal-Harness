@@ -303,17 +303,21 @@ def test_approving_execute_code_does_not_authorise_a_click(monkeypatch: pytest.M
     seen: List[str] = []
 
     class FakeGate:
-        def ask(self, server, tool, arguments, *, notify, timeout=120.0):
+        def ask(self, server, tool, arguments, *, notify, timeout=120.0, context=None):
             seen.append(server)
-            return server == uhb_mod.approval_scope("execute_code")
+            allowed = server == uhb_mod.approval_scope("execute_code")
+            outcome = (
+                mcp_http.ApprovalOutcome.ALLOWED if allowed else mcp_http.ApprovalOutcome.DENIED
+            )
+            return mcp_http.ApprovalResult(outcome)
 
     from uh import mcp_http
 
     monkeypatch.setattr(mcp_http, "GATE", FakeGate())
     approver = uhb_mod.approver_for(lambda _event: None)
 
-    assert approver("execute_code", {"code": "print(1)"}) is True
-    assert approver("desktop_click", {"ref": "x:0"}) is False
+    assert approver("execute_code", {"code": "print(1)"}).allowed is True
+    assert approver("desktop_click", {"ref": "x:0"}).allowed is False
     assert seen == ["uhb:execute_code", "uhb:desktop_click"]
     assert uhb_mod.APPROVAL_SCOPE == uhb_mod.approval_scope("execute_code")
 

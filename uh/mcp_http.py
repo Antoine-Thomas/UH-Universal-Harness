@@ -33,6 +33,7 @@ Nothing here starts a process and nothing installs anything.
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import os
@@ -875,10 +876,53 @@ def _action_digest(tool: str, arguments: Dict[str, Any]) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+class ApprovalOutcome(enum.Enum):
+    """What an approval question ended in. Never a bare boolean.
+
+    The first four are the answer to the question that was asked. ``ALREADY_REFUSED``
+    is the answer of a *turn* that has already settled this tool: the operator did not
+    have to be asked again.
+    """
+
+    ALLOWED = "allowed"
+    TRUSTED = "trusted"
+    DENIED = "denied"
+    EXPIRED = "expired"
+    ALREADY_REFUSED = "already_refused"
+
+
+@dataclass(frozen=True)
+class ApprovalResult:
+    """The typed verdict of one approval question.
+
+    ``outcome`` is what happened. ``original_outcome`` carries the first verdict when the
+    outcome is ``ALREADY_REFUSED`` (the owner's ALLOWED/TRUSTED/DENIED/EXPIRED). ``detail``
+    names a secondary case ("duplicate", "owner_error", "in_flight_timeout", "no_digest").
+    The caller never has to guess a situation from a single ambiguous value.
+    """
+
+    outcome: ApprovalOutcome
+    original_outcome: Optional[ApprovalOutcome] = None
+    detail: Optional[str] = None
+
+    @property
+    def allowed(self) -> bool:
+        """True only for an answer that authorises this call."""
+        return self.outcome in (ApprovalOutcome.ALLOWED, ApprovalOutcome.TRUSTED)
+
+
 class Ticket:
     """One question asked to the person in front of UH."""
 
-    def __init__(self, server: str, tool: str, arguments: Dict[str, Any]) -> None:
+    def __init__(
+        self,
+        server: str,
+        tool: str,
+        arguments: Dict[str, Any],
+        *,
+        timeout: float = APPROVAL_TIMEOUT,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> None:
         self.id = uuid.uuid4().hex[:12]
         self.server = server
         self.tool = tool
@@ -888,7 +932,17 @@ class Ticket:
         self.digest = _action_digest(tool, arguments)
         self.answer: Optional[bool] = None
         self.created = time.time()
+        self.timeout = float(timeout)
+        self.deadline = self.created + self.timeout
+        ctx = context if isinstance(context, dict) else {}
+        #: Où la question a été posée. La page ne montre que les cartes de sa session.
+        self.session = str(ctx.get("session") or "")
+        self.turn = str(ctx.get("turn") or "")
         self.done = threading.Event()
+
+    def remaining(self) -> float:
+        """Secondes restantes avant l'expiration (jamais négatif)."""
+        return max(0.0, self.deadline - time.time())
 
     def public(self) -> Dict[str, Any]:
         return {
@@ -899,6 +953,10 @@ class Ticket:
             # Le préfixe suffit à l'œil humain ; l'empreinte complète reste interne.
             "digest": self.digest[:12],
             "asked": self.created,
+            "timeout": self.timeout,
+            "remaining_s": round(self.remaining(), 1),
+            "session": self.session,
+            "turn": self.turn,
         }
 
 
@@ -910,14 +968,18 @@ class ApprovalGate:
     "the model runs a remote write on its own".
     """
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
+    def __init__(self, default_timeout: float = APPROVAL_TIMEOUT) -> None:
+        self._lock = threading.RLock()
         self._pending: Dict[str, Ticket] = {}
         #: Portée -> empreintes des actions autorisées pour la vie du processus
         #: (« toujours autoriser »). Deux niveaux, parce que deux réponses ne sont pas
         #: la même permission : `uhb:execute_code` avec `print(1)` n'autorise pas un
         #: autre extrait. En mémoire seulement : un redémarrage redemande tout.
         self._trusted: Dict[str, set[str]] = {}
+        #: Le délai de production est cette constante, jamais une configuration.
+        #: Une injection par construction (`ApprovalGate(default_timeout=0.05)`) sert
+        #: aux tests ; aucun fichier ni variable d'environnement ne la porte.
+        self.default_timeout = float(default_timeout)
 
     def trust(self, server: str, digest: str) -> None:
         with self._lock:
@@ -928,29 +990,34 @@ class ApprovalGate:
         with self._lock:
             return sorted(self._trusted)
 
-    def pending(self) -> List[Dict[str, Any]]:
+    def pending(self, session: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Questions en attente, éventuellement restreintes à une session."""
         with self._lock:
-            return [ticket.public() for ticket in self._pending.values()]
+            tickets = list(self._pending.values())
+        if session:
+            tickets = [ticket for ticket in tickets if ticket.session == session]
+        return [ticket.public() for ticket in tickets]
 
     def resolve(self, ticket_id: str, allow: bool, always: bool = False) -> bool:
         """Answer one question, once.
 
-        ``done`` is the whole point of the check: the worker removes the ticket from
-        ``_pending`` in its ``finally``, but only *after* being scheduled again. A
-        second POST that lands in that window used to re-resolve a ticket whose
-        answer had already been given, and the route answered 200 instead of 404.
-        On a loaded runner that window is wide enough to fail a test - and in the
-        product it means "answer once" was a hope, not a rule.
+        One lock covers the check *and* the write: two answers arriving at the same time
+        (two tabs, a double click) cannot both pass ``done.is_set()``. A ticket whose
+        deadline has passed is removed and refused - the worker already gave up on it,
+        and an accord read after the fact would be a decision nobody waited for.
         """
         with self._lock:
             ticket = self._pending.get(ticket_id)
-        if ticket is None or ticket.done.is_set():
-            return False
-        if always and allow:
-            self.trust(ticket.server, ticket.digest)
-        ticket.answer = bool(allow)
-        ticket.done.set()
-        return True
+            if ticket is None or ticket.done.is_set():
+                return False
+            if time.time() >= ticket.deadline:
+                self._pending.pop(ticket_id, None)
+                return False
+            if always and allow:
+                self._trusted.setdefault(ticket.server, set()).add(ticket.digest)
+            ticket.answer = bool(allow)
+            ticket.done.set()
+            return True
 
     def ask(
         self,
@@ -959,26 +1026,30 @@ class ApprovalGate:
         arguments: Dict[str, Any],
         *,
         notify: Callable[[Dict[str, Any]], None],
-        timeout: float = APPROVAL_TIMEOUT,
-    ) -> bool:
+        timeout: Optional[float] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> ApprovalResult:
         # Une question, un ticket : l'empreinte se calcule là où les arguments sont
         # encore exactement ceux du modèle, et la réponse « toujours » ne vaudra que
         # pour eux.
-        ticket = Ticket(server, tool, arguments)
+        effective = self.default_timeout if timeout is None else float(timeout)
+        ticket = Ticket(server, tool, arguments, timeout=effective, context=context)
         if not ticket.digest:
             # Arguments non JSON : pas d'empreinte, donc rien à comparer, donc rien à
             # autoriser. Un refus silencieux vaut mieux qu'un accord signé sur du flou.
-            return False
+            return ApprovalResult(ApprovalOutcome.DENIED, None, "no_digest")
         with self._lock:
             if ticket.digest in self._trusted.get(server, ()):
                 # The user already said "always" for this exact action, in this session.
-                return True
+                return ApprovalResult(ApprovalOutcome.TRUSTED)
             self._pending[ticket.id] = ticket
         try:
-            notify({"type": "approval", **ticket.public(), "timeout": timeout})
-            if not ticket.done.wait(timeout):
-                return False
-            return bool(ticket.answer)
+            notify({"type": "approval", **ticket.public()})
+            if not ticket.done.wait(effective):
+                return ApprovalResult(ApprovalOutcome.EXPIRED)
+            return ApprovalResult(
+                ApprovalOutcome.ALLOWED if ticket.answer else ApprovalOutcome.DENIED
+            )
         finally:
             with self._lock:
                 self._pending.pop(ticket.id, None)
@@ -1042,14 +1113,15 @@ class Toolset:
                 f"{', '.join(sorted(self._by_exposed)) or 'none'}",
                 "kind": "invalid_request",
             }
-        allowed = self.gate.ask(
+        verdict = self.gate.ask(
             self.client.server.name,
             raw,
             dict(arguments or {}),
             notify=self.notify,
             timeout=APPROVAL_TIMEOUT,
+            context=getattr(self.notify, "context", None),
         )
-        if not allowed:
+        if not verdict.allowed:
             return {
                 "error": (
                     f"appel refusé : l'outil « {raw} » du serveur distant "
@@ -1206,6 +1278,8 @@ __all__ = [
     "ADVICE",
     "APPROVAL_TIMEOUT",
     "ApprovalGate",
+    "ApprovalOutcome",
+    "ApprovalResult",
     "ApprovalRequired",
     "GATE",
     "HTTPClient",
