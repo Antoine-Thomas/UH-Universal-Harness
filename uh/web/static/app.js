@@ -435,6 +435,7 @@ const HTTP_TEXTS = {
 // A provider refusal of the key is not UH refusing the page: same code, other text.
 const HTTP_TEXTS_PROVIDER = {
   401: "Le fournisseur a refusé la clé. Vérifiez la clé de ce fournisseur dans le panneau « Fournisseurs », puis réessayez : recharger la page ne changerait rien.",
+  404: "Le fournisseur ne reconnaît pas ce modèle ou cette route. Vérifiez le modèle configuré côté fournisseur.",
 };
 
 function httpErrorText(status, origin = "ui") {
@@ -551,6 +552,11 @@ function humanizeError(raw, origin = "ui") {
       // The key itself was refused: a reload would only replay the same key. The
       // repair is a button to the panel that holds it, not a page refresh.
       return { text: httpErrorText(code, "provider"), actions: ["keys"] };
+    }
+    if (origin === "provider" && code === 404) {
+      // The model name or route is fixed on the provider side: reloading would
+      // replay the same request, so no button promises a repair it cannot do.
+      return { text: httpErrorText(code, "provider"), actions: [] };
     }
     const actions = code === 422 ? ["new", "reload"] : ["reload"];
     return { text: httpErrorText(code, origin), actions };
