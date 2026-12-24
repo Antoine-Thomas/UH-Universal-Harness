@@ -43,6 +43,7 @@ import ipaddress
 import logging
 import os
 import re
+import threading
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
 from urllib.parse import urlsplit
@@ -642,19 +643,151 @@ def probe(
     return response.status_code == 200 and isinstance((payload or {}).get("modes"), list)
 
 
-def approver_for(notify: Callable[[Dict[str, Any]], None]) -> Callable[[str, Dict[str, Any]], bool]:
-    """An approver bound to the UI gate: the operator answers, the answer decides.
+#: Sentinelle de `TurnApprover(home_thread=…)` : « le fil qui construit la clôture ».
+_SENTINEL = object()
 
-    Imported lazily because `uh/mcp_http` imports this package: a module-level
-    import here would close the cycle.
+
+class TurnApprover:
+    """La clôture d'approbation d'un *tour* : un refus ferme l'outil, une autorisation non.
+
+    Le tour web s'exécute dans un fil dédié (`uh-chat-<session>`) où la boucle d'agent
+    appelle les outils séquentiellement : `__call__` n'est donc jamais invoqué depuis la
+    boucle asyncio. La garde de fil le vérifie au lieu de l'espérer — depuis un autre fil,
+    l'attente bloquerait le serveur, on refuse donc net (fail-closed).
+
+    États tenus pour la durée du tour, dans la clôture (rien de global) :
+    * ``_closed`` : verdict de fermeture par outil — après un refus humain (``DENIED``)
+      ou une expiration (``EXPIRED``), tout appel ultérieur reçoit le verdict initial sans
+      nouvelle carte ; une erreur de l'approbateur (``owner_error``) ferme aussi l'outil.
+      Une autorisation (``ALLOWED``/``TRUSTED``) ne ferme rien : un autre script du même
+      tour redemande sa propre carte, ou passe sans carte sur « toujours autoriser ces
+      arguments exacts ».
     """
 
-    def approve(tool: str, arguments: Dict[str, Any]) -> bool:
-        from ..mcp_http import GATE
+    def __init__(
+        self,
+        notify: Callable[[Dict[str, Any]], None],
+        context: Any = None,
+        *,
+        home_thread=_SENTINEL,
+    ):
+        self._lock = threading.Lock()
+        self._closed: Dict[str, Any] = {}
+        self._notify = notify
+        self._context = context if context is not None else {}
+        self._home = threading.get_ident() if home_thread is _SENTINEL else home_thread
 
-        return GATE.ask(approval_scope(tool), tool, arguments, notify=notify)
+    def __call__(self, tool: str, arguments: Dict[str, Any]) -> Any:
+        from ..mcp_http import GATE, ApprovalOutcome, ApprovalResult
 
-    return approve
+        if self._home is not None and threading.get_ident() != self._home:
+            # Refus immédiat : `_approval_refusal` le traduit en `approval_refused`.
+            raise RuntimeError("approval: attente bloquante hors du fil du tour")
+        with self._lock:
+            closed = self._closed.get(tool)
+        if closed is not None:
+            return closed
+        try:
+            result = GATE.ask(
+                approval_scope(tool),
+                tool,
+                arguments,
+                notify=self._notify,
+                context=self._context or None,
+            )
+        except BaseException:
+            # Une approbation qui lève ferme l'outil pour le tour.
+            with self._lock:
+                self._closed[tool] = ApprovalResult(
+                    ApprovalOutcome.ALREADY_REFUSED, None, "owner_error"
+                )
+            raise
+        if (
+            result.outcome in (ApprovalOutcome.DENIED, ApprovalOutcome.EXPIRED)
+            and not result.detail
+        ):
+            # Seul un refus sans détail ferme l'outil : no_digest (arguments illisibles) et
+            # approver_error n'imputent rien à l'opérateur et ne doivent pas bloquer
+            # les appels valides du même tour.
+            with self._lock:
+                self._closed[tool] = result
+        return result
+
+
+def approver_for(
+    notify: Callable[[Dict[str, Any]], None],
+    context: Optional[Dict[str, Any]] = None,
+) -> Callable[[str, Dict[str, Any]], Any]:
+    """L'approbateur d'un tour, lié à la porte de l'interface.
+
+    Le contexte (session, tour) vient de l'appelant ou, à défaut, de l'attribut
+    ``context`` posé sur `notify` par le serveur web : aucun paramètre de plus à faire
+    traverser les constructeurs de toolsets.
+    """
+    if context is None:
+        context = getattr(notify, "context", None)
+    return TurnApprover(notify, context)
+
+
+def _refusal_payload(name: str, verdict: Any) -> Dict[str, Any]:
+    """Traduit un `ApprovalResult` en refus typé, dans le vocabulaire partagé.
+
+    Le détail passe avant l'issue : une erreur de l'approbateur (``approver_error``), des
+    arguments illisibles (``no_digest``) ou une défaillance du propriétaire
+    (``owner_error``) ne sont pas des refus de l'opérateur — il n'a rien refusé. Deux
+    raisons seulement : ``approval_refused`` (refus humain, erreur de l'approbateur,
+    arguments illisibles, erreur du propriétaire) et ``approval_expired`` (personne n'a
+    répondu dans le délai). Le champ ``outcome`` distingue les situations secondaires
+    sans multiplier les raisons.
+    """
+    from ..mcp_http import ApprovalOutcome
+
+    outcome = verdict.outcome
+    detail = str(verdict.detail or "")
+    if detail == "approver_error":
+        reason, label = "approval_refused", "approver_error"
+        error = (
+            f"la vérification d'approbation pour {name} a échoué (approbateur en erreur) : "
+            "rien n'a été exécuté. Aucune autorisation n'est accordée dans le doute."
+        )
+    elif detail == "no_digest":
+        reason, label = "approval_refused", "no_digest"
+        error = (
+            f"{name} : arguments illisibles, aucune autorisation possible : rien n'a été exécuté."
+        )
+    elif outcome is ApprovalOutcome.EXPIRED or verdict.original_outcome is ApprovalOutcome.EXPIRED:
+        reason, label = "approval_expired", "expired"
+        error = (
+            f"{name} : aucune réponse dans le délai, donc refusé : rien n'a été exécuté. "
+            "Ne redemande pas cet appel dans ce tour."
+        )
+    elif outcome is ApprovalOutcome.DENIED or verdict.original_outcome is ApprovalOutcome.DENIED:
+        reason, label = "approval_refused", "denied"
+        error = (
+            f"{name} a été refusé par l'opérateur : rien n'a été exécuté. "
+            "Ne redemande pas cet appel sans nouvelle instruction."
+        )
+    else:
+        # Seul owner_error arrive ici : une autorisation ne ferme rien, un refus sans
+        # détail est traité plus haut. La demande précédente a échoué, l'opérateur
+        # n'a rien refusé.
+        reason = "approval_refused"
+        label = detail or "owner_error"
+        error = (
+            f"la demande d'approbation précédente pour {name} a échoué : "
+            "rien n'a été exécuté dans ce tour."
+        )
+    return {
+        "error": error,
+        "type": "forbidden",
+        "kind": "forbidden",
+        "status": 403,
+        "tool": name,
+        "reason": reason,
+        "outcome": label,
+        "retry": False,
+        "turn_closed": True,
+    }
 
 
 class Uhbtoolset:
@@ -669,7 +802,7 @@ class Uhbtoolset:
         timeout: float = CALL_TIMEOUT,
         client: Optional[httpx.Client] = None,
         discover: bool = False,
-        approver: Optional[Callable[[str, Dict[str, Any]], bool]] = None,
+        approver: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
     ) -> None:
         self.url = url.rstrip("/")
         self.timeout = timeout
@@ -821,6 +954,8 @@ class Uhbtoolset:
         a refusal that names `execute_code` while the call was `desktop_click`
         would misdirect the operator's next answer.
         """
+        from ..mcp_http import ApprovalOutcome, ApprovalResult
+
         if self.approver is None:
             return {
                 "error": (
@@ -831,21 +966,24 @@ class Uhbtoolset:
                 "status": 403,
                 "tool": name,
                 "reason": "approval_required",
+                "outcome": "unwired",
+                "retry": False,
+                "turn_closed": False,
             }
         try:
-            allowed = bool(self.approver(name, arguments))
+            raw = self.approver(name, arguments)
         except Exception:  # noqa: BLE001 - a broken notifier is a refusal, not a run
-            allowed = False
-        if allowed:
+            raw = ApprovalResult(ApprovalOutcome.DENIED, None, "approver_error")
+        if isinstance(raw, ApprovalResult):
+            verdict = raw
+        elif isinstance(raw, ApprovalOutcome):
+            verdict = ApprovalResult(raw)
+        else:
+            # Un faux de test peut encore répondre un booléen : même lecture, même refus.
+            verdict = ApprovalResult(ApprovalOutcome.ALLOWED if raw else ApprovalOutcome.DENIED)
+        if verdict.allowed:
             return None
-        return {
-            "error": f"{name} was refused: nothing was run",
-            "type": "forbidden",
-            "kind": "forbidden",
-            "status": 403,
-            "tool": name,
-            "reason": "approval_refused",
-        }
+        return _refusal_payload(name, verdict)
 
     def _mint_approval(
         self,

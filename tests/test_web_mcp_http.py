@@ -371,16 +371,25 @@ def test_never_ask_again_is_a_session_decision(tmp_path, monkeypatch) -> None:
             time.sleep(0.01)
 
     threading.Thread(target=answer_soon, daemon=True).start()
-    assert gate.ask("positron", "execute_code", {}, notify=notify, timeout=5.0) is True
+    assert (
+        gate.ask("positron", "execute_code", {}, notify=notify, timeout=5.0).outcome
+        is mcp_http.ApprovalOutcome.ALLOWED
+    )
     assert gate.trusted() == ["positron"]
 
     # Second call: the same server, no question at all.
     asked.clear()
-    assert gate.ask("positron", "execute_code", {}, notify=notify, timeout=1.0) is True
+    assert (
+        gate.ask("positron", "execute_code", {}, notify=notify, timeout=1.0).outcome
+        is mcp_http.ApprovalOutcome.TRUSTED
+    )
     assert asked == [], "a trusted server must not ask again"
 
     # Another server is still gated.
-    assert gate.ask("atelier", "write_file", {}, notify=notify, timeout=0.1) is False
+    assert (
+        gate.ask("atelier", "write_file", {}, notify=notify, timeout=0.1).outcome
+        is mcp_http.ApprovalOutcome.EXPIRED
+    )
     assert len(asked) == 1, "an untrusted server still asks"
 
 
@@ -399,13 +408,22 @@ def test_a_trusted_scope_does_not_authorise_other_arguments() -> None:
         asked.append(event)
         threading.Timer(0.01, lambda: gate.resolve(event["id"], True, always=True)).start()
 
-    assert gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=2.0) is True
-    assert gate.ask("positron", "click", {"x": 2}, notify=notify, timeout=2.0) is True
+    assert (
+        gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=2.0).outcome
+        is mcp_http.ApprovalOutcome.ALLOWED
+    )
+    assert (
+        gate.ask("positron", "click", {"x": 2}, notify=notify, timeout=2.0).outcome
+        is mcp_http.ApprovalOutcome.ALLOWED
+    )
     assert len(asked) == 2, "une autre action doit être soumise à l'humain"
     assert all("digest" in event for event in asked), "le ticket doit porter l'empreinte"
 
     asked.clear()
-    assert gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=1.0) is True
+    assert (
+        gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=1.0).outcome
+        is mcp_http.ApprovalOutcome.TRUSTED
+    )
     assert asked == [], "la même action, elle, n'est pas reposée"
 
     assert gate.trusted() == ["positron"], "trusted() garde son contrat : des portées"
@@ -426,8 +444,14 @@ def test_two_tools_with_the_same_arguments_are_two_actions() -> None:
         asked.append(event)
         threading.Timer(0.01, lambda: gate.resolve(event["id"], True, always=True)).start()
 
-    assert gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=2.0) is True
-    assert gate.ask("positron", "delete", {"x": 1}, notify=notify, timeout=2.0) is True
+    assert (
+        gate.ask("positron", "click", {"x": 1}, notify=notify, timeout=2.0).outcome
+        is mcp_http.ApprovalOutcome.ALLOWED
+    )
+    assert (
+        gate.ask("positron", "delete", {"x": 1}, notify=notify, timeout=2.0).outcome
+        is mcp_http.ApprovalOutcome.ALLOWED
+    )
 
     assert len(asked) == 2, "un autre outil est une autre action : il doit être demandé"
     assert asked[0]["digest"] != asked[1]["digest"], "deux actions, deux empreintes"
@@ -441,6 +465,9 @@ def test_arguments_that_are_not_json_are_never_authorised() -> None:
     def notify(event):
         asked.append(event)
 
-    assert gate.ask("positron", "click", {"x": object()}, notify=notify, timeout=0.2) is False
+    assert (
+        gate.ask("positron", "click", {"x": object()}, notify=notify, timeout=0.2).outcome
+        is mcp_http.ApprovalOutcome.DENIED
+    )
     assert asked == [], "aucune question n'est posée pour une action sans empreinte"
     assert gate.trusted() == []

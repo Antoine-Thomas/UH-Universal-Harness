@@ -2787,6 +2787,9 @@ def create_app(
             # Built here, not before: an HTTP/SSE toolset needs `emit` to ask its
             # per-call approval on this turn's stream.
             # Le contexte du tour reste dans ce fil : rien n'est ecrit sur `app.state`.
+            # P0-5: la question d'approbation porte sa session et son tour, lus par
+            # `approver_for` sur l'objet `notify` (aucun constructeur de toolset à changer).
+            emit.context = {"session": session["id"], "turn": turn_id}  # type: ignore[attr-defined]
             toolsets = _toolsets(
                 app,
                 workspace=_workspace,
@@ -4558,16 +4561,17 @@ def create_app(
 
     # -- remote tool approval (P14.1) -------------------------------------- #
     @app.get("/api/mcp/approvals", dependencies=[Depends(require_token)])
-    async def mcp_approvals() -> dict:
+    async def mcp_approvals(session: str = "") -> dict:
         """Questions a remote tool is waiting on right now.
 
         The SSE stream carries each one when it is asked; this route exists for a
         page that missed the frame (reload, second window) and must not leave a
-        call hanging behind a banner nobody can see.
+        call hanging behind a banner nobody can see. ``?session=`` restreint la
+        réponse à une session : une page ne montre jamais la carte d'une autre.
         """
         from .. import mcp_http as uh_mcp_http
 
-        return {"pending": uh_mcp_http.GATE.pending()}
+        return {"pending": uh_mcp_http.GATE.pending(session or None)}
 
     @app.post("/api/mcp/approvals/{ticket}", dependencies=[Depends(require_token)])
     async def mcp_approve(ticket: str, payload: Annotated[dict, Body()]) -> dict:

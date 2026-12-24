@@ -47,6 +47,9 @@ const state = {
   model: "",
   //: Verrou global --local-only / UH_ALLOW_REMOTE=0, tel que /api/status le rapporte.
   remoteLocked: false,
+  //: P0-5 : cartes d'approbation vivantes, par identifiant de ticket. Le flux SSE et
+  //: le rechargement (`/api/mcp/approvals`) créent parfois la même : une seule carte.
+  approvalCards: new Map(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -912,6 +915,7 @@ function toolCard(name, args, result) {
 // answers. No answer inside `timeout` is a refusal, so a closed window cannot
 // turn into a silent execution.
 function approvalCard(data) {
+  if (state.approvalCards.has(data.id)) return state.approvalCards.get(data.id);
   const card = el("div", "tool-card approval-card");
   card.setAttribute("role", "group");
   card.setAttribute("aria-label", `Autorisation demandée pour ${data.tool}`);
@@ -928,16 +932,17 @@ function approvalCard(data) {
 
   const actions = el("div", "tool-actions");
   const allow = el("button", "data-button primary", "Autoriser");
-  const always = el("button", "data-button", "Toujours autoriser ce serveur");
+  const always = el("button", "data-button", "Toujours autoriser ces arguments exacts");
   const deny = el("button", "data-button", "Refuser");
   allow.type = "button";
   always.type = "button";
   deny.type = "button";
-  always.title = "Vaut pour cette session : redémarrer UH redemande l'accord";
+  always.title = "Vaut pour ces arguments exacts jusqu'au redémarrage de UH ; un autre code redemandera.";
   actions.appendChild(allow);
   actions.appendChild(always);
   actions.appendChild(deny);
   card.appendChild(actions);
+  state.approvalCards.set(data.id, card);
   $("messages").appendChild(card);
   $("messages").scrollTop = $("messages").scrollHeight;
 
@@ -950,29 +955,61 @@ function approvalCard(data) {
         method: "POST",
         body: JSON.stringify({ allow: granted, always: forever }),
       });
+      state.approvalCards.delete(data.id);
       actions.textContent = !granted
         ? "Refusé : rien n'a été exécuté."
         : forever
-          ? `Autorisé pour cette session : « ${data.server} » ne redemandera plus.`
+          ? "Autorisé pour cette session pour ces arguments exacts. Un autre appel redemandera."
           : "Autorisé.";
+      if (data.reconstructed) {
+        // La page rechargée n'est plus branchée sur le flux du tour : répondre débloque
+        // l'exécution, la suite s'affichera au prochain rafraîchissement.
+        card.appendChild(
+          el("p", "note", "Réponse enregistrée. La suite du tour apparaîtra au rafraîchissement.")
+        );
+      }
     } catch (error) {
+      state.approvalCards.delete(data.id);
       actions.textContent = `Cette demande n'est plus valable (${error.message}).`;
     }
   };
   allow.addEventListener("click", () => answer(true));
   always.addEventListener("click", () => answer(true, true));
   deny.addEventListener("click", () => answer(false));
-  if (data.timeout) {
+  const seconds = Number(
+    data.remaining_s !== undefined && data.remaining_s !== null ? data.remaining_s : data.timeout
+  );
+  if (seconds > 0) {
     setTimeout(() => {
       if (!allow.disabled) {
         allow.disabled = true;
         always.disabled = true;
         deny.disabled = true;
+        state.approvalCards.delete(data.id);
         actions.textContent = "Délai dépassé : la demande a expiré, rien n'a été exécuté.";
       }
-    }, Number(data.timeout) * 1000);
+    }, seconds * 1000);
   }
   return card;
+}
+
+// P0-5 : une question en attente survit à un rechargement. Le serveur la garde
+// (`GET /api/mcp/approvals?session=…`) ; la page remet la carte de SA session, une fois.
+async function loadPendingApprovals() {
+  if (!state.sessionId) return;
+  let data = {};
+  try {
+    data = await api(`/api/mcp/approvals?session=${encodeURIComponent(state.sessionId)}`);
+  } catch (error) {
+    return;
+  }
+  const pending = Array.isArray(data.pending) ? data.pending : [];
+  for (const ticket of pending) {
+    if (!ticket || !ticket.id) continue;
+    if (ticket.session && ticket.session !== state.sessionId) continue;
+    if (state.approvalCards.has(ticket.id)) continue;
+    approvalCard({ ...ticket, reconstructed: true });
+  }
 }
 
 //: What an `<img>` may be pointed at. `svg` is absent on purpose: it is a document
@@ -2352,6 +2389,8 @@ async function openSession(id) {
   fillRoleSelect((data.session.metadata || {}).role || null);
   renderHistory(data.messages);
   updateGauge(data.messages);
+  // P0-5 : une question posée avant un rechargement retrouve sa carte.
+  loadPendingApprovals().catch(() => {});
   // Le compteur local continue à partir de ce que le serveur a numéroté : un tour envoyé
   // après un rechargement porte le bon numéro.
   state.turns = Number(data.turns || 0);
@@ -8255,6 +8294,7 @@ async function boot() {
   const newest = document.querySelector("#session-list li[data-id]");
   if (!state.sessionId && newest) await bootStep("open-last", () => openSession(newest.dataset.id));
   if (!state.sessionId && !newest) firstRunHint();
+  if (state.sessionId) await bootStep("approvals", loadPendingApprovals);
   if (location.hash === "#providers") openProviders();
 }
 

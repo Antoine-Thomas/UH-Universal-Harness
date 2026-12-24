@@ -166,8 +166,8 @@ come back", which nothing else in the product could.
 | POST | `/api/mcp/probe` | `{name, transport, url?, token?, command?, args?, env?, allow_insecure?}` | `{state, label, connected, tools, duration_ms, reason, advice}` — handshake against a candidate **without saving it** (5 s cap). The popup keeps "Enregistrer" disabled until this answers `connected` · `400` refused URL / missing command · `403` off loopback |
 | POST | `/api/mcp/import` | `{text, filename?}` | `{servers: [{name, transport, command?, args?, env?, url?, token?}]}` — reads a JSON config (`{"mcpServers": {…}}`, a single server, or a list) and the documented YAML subset (maps, scalar lists, quoted strings); normalises names, never writes · `400` unreadable file / unknown shape / empty |
 | POST | `/api/mcp/{name}/test` | — | an HTTP/SSE entry: `{name, transport, url, state, label, connected, tools, protocol, server, version, duration_ms, reason, advice}` (P14.1); a stdio entry: `{name, command, connected: true, state: "connected", protocol, server, version, tools}`. Nothing is served from the cache: the answer is what the server said this second · `404` unknown name · `502` a stdio server failed (timeout, crash, JSON-RPC error) |
-| GET | `/api/mcp/approvals` | — | `{pending: [{id, server, tool, arguments, asked}]}` — remote tool calls waiting for a click. The SSE stream carries the same ticket as an `approval` frame; this route covers a page that missed it |
-| POST | `/api/mcp/approvals/{ticket}` | `{allow: bool, always?: bool}` | `{resolved: true, ticket, allow, always, trusted}` — answers one pending call; anything but `allow: true` refuses it and nothing runs. `always: true` trusts that **server** for the life of the process (in memory only, never written); `trusted` lists the servers trusted so far · `404` expired or unknown ticket · `403` off loopback |
+| GET | `/api/mcp/approvals` | `?session=` | `{pending: [{id, server, tool, arguments, digest, asked, timeout, remaining_s, session, turn}]}` — remote tool calls waiting for a click. `?session=` (identifiant de session) restreint la liste à cette session : une page ne montre jamais la carte d'une autre. The SSE stream carries the same ticket as an `approval` frame; this route covers a page that missed it (reload, second window) |
+| POST | `/api/mcp/approvals/{ticket}` | `{allow: bool, always?: bool}` | `{resolved: true, ticket, allow, always, trusted}` — answers one pending call; anything but `allow: true` refuses it and nothing runs. `always: true` trusts that **exact action** (tool + canonical arguments, hashed) for the life of the process, in memory only, never written — another argument or another tool asks again; `trusted` lists the scopes already allowed. `409`/`404` : the ticket is unknown, already answered, or past its deadline — an answer arrives once and only while the question is open |
 | POST | `/api/mcp/{name}/call` | `{tool, arguments?}` | `{ok: true, server, tool, result, latency_ms}` — runs **one read-only tool** for the panel's "Tester un appel" button (`list_*`, `get_*`, `search_*`, `read*` only: a write is unreachable this way and still needs a chat turn and its approval card); a failing connection answers `{ok: false, error, latency_ms}` · `400` a tool that is not read-only · `404` unknown server · `403` off loopback |
 | POST | `/api/dreams/run` | `{budget?}` | one pass now, in its own process: `{started: true, pid, budget, log}` · `400` budget not an integer · `409` a pass is already running |
 | POST | `/api/system/quit` | `{confirm: true}` | `{quitting: true, uhb_stopped}` — stops the UHB this process started, answers, then ends `uh web`. Closing the browser window never stops a server, which is how `uhb.exe` outlived UH · `400` without `confirm` · `403` off loopback · `409` a turn is still running |
@@ -225,13 +225,27 @@ Frames follow the usual `event: <name>\ndata: <json>\n\n` shape.
 | `open` | `{session, model, skill}` | the turn started; `skill` is empty unless one was attached |
 | `token` | `{text}` | one streamed fragment |
 | `tool` | `{name, …}` | one tool call, before and after |
-| `approval` | `{id, server, tool, arguments, timeout}` | a remote MCP tool is waiting for a click; answer with `POST /api/mcp/approvals/{id}`. Nothing runs before the answer, and no answer by `timeout` is a refusal |
+| `approval` | `{id, server, tool, arguments, digest, asked, timeout, remaining_s, session, turn}` | a gated tool (remote MCP or `uhb:execute_code` / `desktop_*`) is waiting for a click; answer with `POST /api/mcp/approvals/{id}`. Nothing runs before the answer; no answer by `timeout` is a refusal with reason `approval_expired` (a human refusal is `approval_refused`, a missing approver is `approval_required`); `session`/`turn` rattachent la carte à son tour |
 | `message` | `{…}` | a whole assistant message when streaming is off |
 | `tools_withheld` | `{tools, causes, mode}` | this turn did not offer those tools; `causes` holds `mode` (read-only profile) and/or `image` (a drawing request with no image engine). Sent once per turn |
 | `error` | `{message}` | the turn failed; the message is already classified |
 | `done` | `{session}` | terminal event, always sent, even after an error or a stop |
 
 `POST …/stop` makes the stream end with `done`, not with an error.
+
+### Approval vocabulary (shared by the route, the tool result and the page)
+
+| Field | Values |
+| --- | --- |
+| `reason` | `approval_required` (no approver wired), `approval_refused` (human refusal, approver error, unreadable arguments, owner error), `approval_expired` (nobody answered within the deadline) |
+| `outcome` | `denied`, `expired`, `unwired`, `approver_error`, `no_digest`, `owner_error` — describes the situation without adding a fourth reason |
+| `retry`, `turn_closed` | booleans carried by the refusal; `turn_closed: true` means this tool is closed for the rest of the turn: no second question, no execution |
+
+There is no fourth reason and no new configuration: `APPROVAL_TIMEOUT` stays 120 s, and an
+expired question is always a refusal. A page that reloads rebuilds the cards still pending for
+its own session from `GET /api/mcp/approvals?session=`; answering a rebuilt card unblocks the
+turn worker, and the rest of the turn shows on the next refresh (the transcript is written when
+the turn ends).
 
 ### Dictée : l'état du micro est un élément d'interface
 
