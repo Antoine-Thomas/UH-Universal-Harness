@@ -517,10 +517,16 @@ def _execute(
                     }
                 else:
                     payload = result if isinstance(result, dict) else {"result": result}
-                    if str(payload.get("reason") or "") in _APPROVAL_REASONS:
+                    outcome = str(payload.get("outcome") or "")
+                    if (
+                        str(payload.get("reason") or "") in _APPROVAL_REASONS
+                        and outcome != "no_digest"
+                    ):
                         # Le refus vient du toolset, pas du schéma : sans ce drapeau, le
                         # budget de refus ne le voyait pas et le modèle pouvait redemander
                         # le même outil jusqu'à six fois dans un tour (mesuré le 23/12).
+                        # no_digest (arguments illisibles avant toute soumission) n'est
+                        # pas un refus imputé à l'opérateur : il ne consomme pas le quota.
                         refused = True
 
     try:
