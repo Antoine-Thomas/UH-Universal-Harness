@@ -1655,6 +1655,34 @@ class ChatSession:
             self.store.close()
 
 
+def _reasoning_replay_unavailable(
+    provider: Any, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+) -> bool:
+    """Vrai quand ``provider`` exige un raisonnement que l'historique ne porte pas.
+
+    Règle documentée de DeepSeek (mode thinking, ``tests/fake_reasoning_server.py``) :
+    quand la requête déclare des ``tools``, chaque message assistant précédent doit
+    renvoyer un ``reasoning_content`` non vide — sans exception pour les tours sans
+    appel d'outil ; sans ``tools``, le champ est ignoré. La prémisse est documentée mais
+    non reproduite sur l'API réelle : le 2026-12-08, 13 appels ont tous répondu 200
+    (``uh/providers/deepseek.py``, ``supports_reasoning_replay``) ; la session du 19/11
+    a en revanche montré 3 erreurs 400 réelles. Un historique qui mêle plusieurs
+    fournisseurs (ou précède le champ) ne peut pas satisfaire cette règle : réessayer
+    ne répare rien. La chaîne saute donc ce fournisseur avant de l'appeler, sans
+    modifier le transcript.
+    """
+    if not getattr(provider, "supports_reasoning_replay", False):
+        return False
+    if not tools:
+        return False
+    return any(
+        isinstance(message, dict)
+        and message.get("role") == "assistant"
+        and not str(message.get("reasoning_content") or "").strip()
+        for message in messages
+    )
+
+
 class _ChainProvider(Provider):
     """Minimal in-session chain: first provider that answers wins, traced."""
 
@@ -1728,6 +1756,21 @@ class _ChainProvider(Provider):
                 emitted = True
                 if _sink is not None:
                     _sink(delta)
+
+            if _reasoning_replay_unavailable(provider, messages, tools):
+                errors.append(
+                    f"{kind}: reasoning_content missing from an earlier assistant "
+                    "message (provider not attempted)"
+                )
+                if position + 1 < len(self.chain):
+                    following_kind = self.chain[position + 1][0]
+                    self._trace(
+                        f"fallback: {kind} -> {following_kind} "
+                        "(reason: reasoning_content missing from history)",
+                        f"Bascule : {kind} exige le raisonnement des tours précédents, "
+                        f"absent de l'historique ; nouvelle tentative avec {following_kind}.",
+                    )
+                continue
 
             try:
                 if on_token is not None and provider_supports_streaming(provider):
