@@ -115,7 +115,10 @@ def test_without_a_window_the_tier_decides(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_a_garbage_env_value_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uh import hardware
+
     monkeypatch.setenv("UH_CONTEXT_BUDGET", "beaucoup")
+    monkeypatch.setattr(hardware, "budget_for_tier", lambda: 10**9)
     assert context.default_budget("m", native=8000) == 6000
 
 
