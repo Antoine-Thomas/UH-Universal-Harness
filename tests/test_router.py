@@ -566,3 +566,13 @@ def test_partial_provider_after_explicit_opt_in(
     message = provider.chat([{"role": "user", "content": "hi"}], [])
     assert message["content"] == "depuis douteux"
     assert provider.last_trace["provider"] == "douteux"
+
+
+def test_the_empty_pool_refusal_points_to_the_provider_panel() -> None:
+    provider = RouterProvider(catalog={}, keys={}, cfg={})
+    with pytest.raises(ProviderError) as failure:
+        provider.chat([{"role": "user", "content": "bonjour"}], [])
+    message = str(failure.value)
+    assert "configuré" in message and "clé" in message, "accents et message visible"
+    assert "ouvrez /?panel=keys" in message and "lancez `uh providers free`" in message
+    assert "ouvre /?panel=keys" not in message, "vouvoiement"

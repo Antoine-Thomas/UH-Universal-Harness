@@ -1801,21 +1801,11 @@ class _ChainProvider(Provider):
                 if _sink is not None:
                     _sink(delta)
 
-            if _reasoning_replay_unavailable(provider, messages, tools):
-                errors.append(
-                    f"{kind}: reasoning_content missing from an earlier assistant "
-                    "message (provider not attempted)"
-                )
-                if position + 1 < len(self.chain):
-                    following_kind = self.chain[position + 1][0]
-                    self._trace(
-                        f"fallback: {kind} -> {following_kind} "
-                        "(reason: reasoning_content missing from history)",
-                        f"Bascule : {kind} exige le raisonnement des tours précédents, "
-                        f"absent de l'historique ; nouvelle tentative avec {following_kind}.",
-                    )
-                continue
-
+            # Docstring de DeepSeek : quand ``tools`` est present, chaque tour
+            # assistant doit renvoyer son raisonnement. L'API reelle l'a accepte le
+            # 2026-12-25 (historique mixte, stream et bloquant) : sauter d'office
+            # privait l'operateur de son seul fournisseur valide. On TENTE ; un 400
+            # de rejeu (gere dans le except ci-dessous) bascule proprement.
             try:
                 if on_token is not None and provider_supports_streaming(provider):
                     result = provider.chat(messages, tools, on_token=counted)
@@ -1834,7 +1824,19 @@ class _ChainProvider(Provider):
                     # describe that provider, so the chain continues.
                     raise
                 first = first or exc
-                errors.append(f"{kind}: {exc}")
+                replay_refused = (
+                    exc.status == 400
+                    and "reasoning_content" in str(getattr(exc, "hint", "")).lower()
+                )
+                if replay_refused:
+                    reason_line = "reasoning_content missing from history"
+                    errors.append(
+                        f"{kind}: reasoning_content missing from an earlier assistant "
+                        "message (provider refused, HTTP 400)"
+                    )
+                else:
+                    reason_line = exc.reason
+                    errors.append(f"{kind}: {exc}")
                 if position + 1 < len(self.chain):
                     following_kind, following = self.chain[position + 1]
                     if (
@@ -1855,10 +1857,16 @@ class _ChainProvider(Provider):
                             f"tentée.{advice}",
                             kind=exc.kind,
                         ) from exc
+                    notice = (
+                        f"Bascule : {kind} exige le raisonnement des tours précédents, "
+                        f"absent de l'historique ; nouvelle tentative avec {following_kind}."
+                        if replay_refused
+                        else f"Bascule : {kind} n'a pas répondu ({exc.reason}), "
+                        f"nouvelle tentative avec {following_kind}."
+                    )
                     self._trace(
-                        f"fallback: {kind} -> {following_kind} (reason: {exc.reason})",
-                        f"Bascule : {kind} n'a pas répondu ({exc.reason}), "
-                        f"nouvelle tentative avec {following_kind}.",
+                        f"fallback: {kind} -> {following_kind} (reason: {reason_line})",
+                        notice,
                     )
                 continue
             # The turn's metrics come from whoever actually answered.
@@ -1867,9 +1875,20 @@ class _ChainProvider(Provider):
             )
             self.last_usage = getattr(provider, "last_usage", None)
             return result
-        if len(self.chain) == 1 and first is not None:
+        replay_gap = any("reasoning_content missing" in error for error in errors)
+        if len(self.chain) == 1 and first is not None and not replay_gap:
             raise first
-        raise ProviderError("all providers failed: " + "; ".join(errors))
+        raise ProviderError(
+            "all providers failed: "
+            + "; ".join(errors)
+            + (
+                " — l'historique de raisonnement est incomplet pour le fournisseur "
+                "refusé : ouvrez une nouvelle session, ou ajoutez un fournisseur gratuit "
+                "dans le panneau Fournisseurs (/?panel=keys)."
+                if replay_gap
+                else ""
+            )
+        )
 
 
 def _tool_activity(message: dict) -> str:
