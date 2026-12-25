@@ -26,6 +26,7 @@ PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 PNG_URL = "data:image/png;base64," + base64.b64encode(PNG).decode()
+BIG_PNG = PNG + b"\0" * (3 * 1024 * 1024 - len(PNG))
 
 EXECUTE_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -40,6 +41,7 @@ class _ArtifactHandler(BaseHTTPRequestHandler):
     requests: List[tuple[str, str]] = []
     execute_payload: Dict[str, Any] = {}
     artifact_url: str = "/runs/run-x/artifacts/chart.png"
+    artifact_bytes: bytes = PNG
 
     def log_message(self, *args: Any) -> None:
         pass
@@ -64,11 +66,12 @@ class _ArtifactHandler(BaseHTTPRequestHandler):
             )
             return
         if self.path == self.artifact_url:
+            body = type(self).artifact_bytes
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
-            self.send_header("Content-Length", str(len(PNG)))
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(PNG)
+            self.wfile.write(body)
             return
         self._send_json({"error": {"message": "not found"}}, status=404)
 
@@ -97,6 +100,7 @@ class _ArtifactHandler(BaseHTTPRequestHandler):
 @pytest.fixture()
 def uhb_server(monkeypatch: pytest.MonkeyPatch):
     _ArtifactHandler.requests = []
+    _ArtifactHandler.artifact_bytes = PNG
     server = ThreadingHTTPServer(("127.0.0.1", 0), _ArtifactHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -233,6 +237,24 @@ def test_a_too_large_artifact_is_not_marked_attached_and_is_noticed(
 class _UnavailableToolset:
     def fetch_artifact(self, url: str, *, max_bytes: int = 0) -> None:
         return None
+
+
+def test_a_three_mebibyte_image_is_not_inlined_by_the_display_cap(
+    uhb_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uh.console as console_mod
+    from uh import images as uh_images
+
+    monkeypatch.setattr(_ArtifactHandler, "artifact_bytes", BIG_PNG)
+    toolset = _toolset(uhb_server)
+    session = _display_session(toolset)
+
+    assert session._tool_images(0) == []
+    image = json.loads(session.history[1]["content"])["images"][0]
+    assert "non affichee" in image["attached"], image
+    assert "trop volumineuse ou indisponible" in image["attached"]
+    assert any("non affichée" in notice for notice in session.notices), session.notices
+    assert console_mod.TOOL_IMAGE_INLINE_MAX_BYTES == uh_images.MAX_BYTES
 
 
 def test_an_unavailable_artifact_is_not_marked_attached_and_is_noticed() -> None:

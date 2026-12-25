@@ -43,6 +43,7 @@ from .agent import (
     run_turn,
 )
 from .context import ContextManager, default_budget, summarise_with
+from .images import MAX_BYTES as _UI_IMAGE_MAX_BYTES
 from .providers import Provider, ProviderError, is_local_provider
 from .store import Store, StoreError, display_id
 
@@ -540,8 +541,11 @@ def _model_sees_images(provider: str, model: str) -> bool:
     return "image" in (info.get("modalities") or [])
 
 
-#: Plafond d'inlining d'un artefact d'outil au moment de l'AFFICHAGE (fil), jamais envoyé au modèle.
-TOOL_IMAGE_INLINE_MAX_BYTES = 4 * 1024 * 1024
+#: Plafond d'inlining d'un artefact d'outil au moment de l'AFFICHAGE (fil), jamais
+#: envoyé au modèle. Aligné sur ce que l'interface reçoit (`uh.images.MAX_BYTES`) :
+#: au-delà, l'image reçoit la note « non affichée » et une notice, sans dépasser le
+#: plafond de l'interface une fois encodée en base64.
+TOOL_IMAGE_INLINE_MAX_BYTES = _UI_IMAGE_MAX_BYTES
 
 
 class ChatSession:
