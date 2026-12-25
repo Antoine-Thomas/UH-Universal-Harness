@@ -141,7 +141,7 @@ jobs:
   # combinaisons du matrix (« 3 skipped ») et la CI reste verte sans avoir rien testé.
   # Un skip silencieux n'est pas un résultat : c'est une autorisation de fusionner.
   #
-  # Le checkout UHB est épinglé à un SHA, jamais à une branche : `cc40fb7` (main UHB)
+  # Le checkout UHB est épinglé à un SHA, jamais à une branche : `9d13a71` (main UHB)
   # contient exactement ce que ces trois tests exercent — le nonce lié à l'action, le
   # secret opérateur, la politique d'approbation publiée dans /status, depuis #31 le
   # nonce lié à l'ÉTAT DE LA CIBLE déclarée, et depuis #35 APPROVAL_POLICY = 2 (nonce
@@ -161,15 +161,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Antoine-Thomas/UHB-Universal-Harness-Backend
-          # cc40fb7 = UHB main après #35 (APPROVAL_POLICY = 2 : nonce à usage unique
-          # obligatoire pour les outils desktop_*, sinon 3 failed en `approval_refused`
-          # sur un UHB d'avant #35), lui-même au-dessus de #34, #33, #32 (release 0.4.0),
-          # #31 (G54 : l'approbation couvre l'état de la cible), #30 (APPROVAL_POLICY
-          # centralisée), #29 (RAG) et #28 (nonce lié au corps). Historique utile : #28 a2
-          # refusait d'émettre un nonce quand APPROVAL_POLICY manquait, donc épingler
-          # ac360b9 faisait refuser les trois tests (mesuré : UH_UHB_PATH=ac360b9 →
-          # 3 failed). Ne pas épingler aa64ba7 : ce SHA n'est plus dans l'historique main.
-          ref: cc40fb77262bb03b5fdf8d0f1a441484bfce8d2f
+          # 9d13a71 = UHB main après #39 (artefacts de run, route /runs/<id>/artifacts)
+          # et #38 (surface réseau : Origin: null refusé sur POST, Host loopback), au-dessus
+          # de #35 (APPROVAL_POLICY = 2 : nonce à usage unique obligatoire pour les outils
+          # desktop_*, sinon 3 failed en `approval_refused` sur un UHB d'avant #35),
+          # #34, #33, #32 (release 0.4.0), #31 (G54 : l'approbation couvre l'état de la
+          # cible), #30 (APPROVAL_POLICY centralisée), #29 (RAG) et #28 (nonce lié au
+          # corps). Historique utile : #28 a2 refusait d'émettre un nonce quand
+          # APPROVAL_POLICY manquait, donc épingler ac360b9 faisait refuser les trois tests
+          # (mesuré : UH_UHB_PATH=ac360b9 → 3 failed). Ne pas épingler aa64ba7 : ce SHA
+          # n'est plus dans l'historique main.
+          ref: 9d13a7110239d82cfa469024e7bf391d51ee2196
           path: uhb-checkout
 
       - uses: actions/setup-python@v4
