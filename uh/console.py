@@ -540,6 +540,10 @@ def _model_sees_images(provider: str, model: str) -> bool:
     return "image" in (info.get("modalities") or [])
 
 
+#: Plafond d'inlining d'un artefact d'outil au moment de l'AFFICHAGE (fil), jamais envoyé au modèle.
+TOOL_IMAGE_INLINE_MAX_BYTES = 4 * 1024 * 1024
+
+
 class ChatSession:
     """Everything one console conversation needs, with or without a store."""
 
@@ -1151,6 +1155,9 @@ class ChatSession:
             return []
         from . import images as uh_images
 
+        toolsets = getattr(self, "toolsets", None) or {}
+        uhb_toolset = toolsets.get("uhb") if isinstance(toolsets, dict) else None
+        fetch_artifact = getattr(uhb_toolset, "fetch_artifact", None)
         payloads: List[Dict[str, Any]] = []
         for message in self.history[since:]:
             if message.get("role") != "tool" or message.get("name") != "execute_code":
@@ -1161,13 +1168,22 @@ class ChatSession:
                 continue
             images = result.get("images") if isinstance(result, dict) else None
             harvested = 0
-            for image in images or []:
+            displayed: set[int] = set()
+            for index, image in enumerate(images or []):
                 if not isinstance(image, dict):
                     continue
+                data = None
                 decoded = uh_images.decode_data_url(str(image.get("data_url") or ""))
-                if not decoded:
+                if decoded:
+                    data, _declared = decoded
+                else:
+                    url = image.get("url")
+                    if isinstance(url, str) and url and callable(fetch_artifact):
+                        fetched = fetch_artifact(url, max_bytes=TOOL_IMAGE_INLINE_MAX_BYTES)
+                        if fetched:
+                            data = fetched
+                if not data:
                     continue
-                data, _declared = decoded
                 mime = uh_images.sniff_mime(data)
                 if not mime:
                     continue
@@ -1192,20 +1208,44 @@ class ChatSession:
                 if source:
                     payload["source"] = source
                 payloads.append(payload)
+                displayed.add(index)
                 harvested += 1
-            if harvested and isinstance(result, dict):
+            if isinstance(result, dict) and images:
                 # The base64 leaves the tool message: it is replayed to the model on
                 # the next turn and printed in the tool card, and a 14 KB chart is
                 # thousands of useless input tokens. The bytes live in the message
-                # artifacts, nowhere else (Codex review on PR #25).
-                for image in images or []:
-                    if isinstance(image, dict) and image.get("data_url"):
-                        image.pop("data_url", None)
+                # artifacts, nowhere else (Codex review on PR #25). L'URL et la note
+                # restent visibles par le modèle ; le base64 n'y retourne pas.
+                touched = False
+                seen_unavailable = self.__dict__.setdefault("_artifact_unavailable", set())
+                for index, image in enumerate(images):
+                    if not isinstance(image, dict):
+                        continue
+                    if not (image.get("data_url") or image.get("url")):
+                        continue
+                    touched = True
+                    image.pop("data_url", None)
+                    if index in displayed:
                         image["attached"] = "image jointe a la reponse (base64 retire du contexte)"
                         # Ce que le modele LIRA au prochain tour : une illustration,
                         # jamais une photo. Sans ce champ il ne voit qu'un fichier.
                         image["rendering"] = uh_images.ILLUSTRATION_NOTE
-                message["content"] = json.dumps(result, ensure_ascii=False)
+                    else:
+                        # Rien n'a ete dessine dans le fil : le modele ne doit pas
+                        # croire ni dire qu'il a montre l'image.
+                        image["attached"] = "image non affichee : trop volumineuse ou indisponible"
+                        image.pop("rendering", None)
+                        key = str(image.get("url") or image.get("mime") or index)
+                        if key not in seen_unavailable:
+                            seen_unavailable.add(key)
+                            if getattr(self, "console", None) is not None:
+                                label = image.get("url") or image.get("mime") or key
+                                self._notice(
+                                    "Image non affichée (trop volumineuse ou indisponible) : "
+                                    f"{label}."
+                                )
+                if touched:
+                    message["content"] = json.dumps(result, ensure_ascii=False)
         return payloads
 
     def _keep_partial(self, chunks: list[str]) -> None:

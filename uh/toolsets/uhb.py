@@ -46,7 +46,7 @@ import re
 import threading
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -609,6 +609,12 @@ def _refusal_because(response: "httpx.Response") -> str:
         if message:
             return message
     return f"UHB refused the approval request (HTTP {response.status_code})"
+
+
+#: Route d'artefact UHB servie en boucle locale : /runs/<run>/artifacts/<relative>.
+ARTIFACT_PATH = re.compile(r"^/runs/[A-Za-z0-9._-]+/artifacts/.+$")
+#: Miroir de la borne UHB (MAX_IMAGE_BYTES) : au-delà, rien n'est récupéré.
+ARTIFACT_MAX_BYTES = 32 * 1024 * 1024
 
 
 @contextmanager
@@ -1223,6 +1229,43 @@ class Uhbtoolset:
             return _failure(response)
         payload = _json(response)
         return payload if isinstance(payload, dict) else _invalid()
+
+    def fetch_artifact(self, url: str, *, max_bytes: int = ARTIFACT_MAX_BYTES) -> Optional[bytes]:
+        """Récupère les octets d'un artefact image de ce même UHB (loopback).
+
+        Seule une route ``/runs/<id>/artifacts/...`` de l'instance déjà configurée
+        est lue : jamais une URL absolue, jamais un chemin traversant. Utilisé
+        uniquement à l'affichage (fil de discussion), jamais pour le modèle ; le
+        plafond ``max_bytes`` borne ce qui peut être inliné dans le fil.
+        """
+        if not isinstance(url, str) or not ARTIFACT_PATH.match(url) or ".." in unquote(url):
+            return None
+        limit = min(int(max_bytes), ARTIFACT_MAX_BYTES)
+        if limit <= 0:
+            return None
+        try:
+            with _client(self.timeout, self.client) as http:
+                with http.stream("GET", f"{self.url}{url}") as response:
+                    if response.status_code != 200:
+                        return None
+                    declared = response.headers.get("content-length")
+                    if declared is not None:
+                        try:
+                            if int(declared) > limit:
+                                return None
+                        except ValueError:
+                            pass
+                    chunks: List[bytes] = []
+                    total = 0
+                    for chunk in response.iter_bytes():
+                        total += len(chunk)
+                        if total > limit:
+                            return None
+                        chunks.append(chunk)
+        except Exception:  # noqa: BLE001 - une image manquante ne casse pas l'affichage
+            return None
+        data = b"".join(chunks)
+        return data or None
 
     def _get(self, path: str) -> Dict[str, Any]:
         """GET ``path``: UHB's payload, or a tool-error dict carrying ``error``.

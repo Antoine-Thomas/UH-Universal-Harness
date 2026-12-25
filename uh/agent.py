@@ -666,6 +666,47 @@ def _chat(
 # --------------------------------------------------------------------------- #
 # loop
 # --------------------------------------------------------------------------- #
+def _partial_success_notice(name: str, result: dict) -> Optional[str]:
+    """Notice d'un outil qui a produit des images puis a échoué.
+
+    Le fil doit dire ce qui a réussi (les images, attachées à la réponse) ET ce
+    qui a échoué (délai, erreur, code de sortie) : jamais une erreur nue qui
+    laisse croire que rien n'a été produit.
+    """
+    try:
+        payload = json.loads(result.get("content") or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    images = payload.get("images")
+    if not isinstance(images, list) or not images:
+        return None
+    timed_out = bool(payload.get("timed_out"))
+    error = str(payload.get("error") or "").strip()
+    exit_code = payload.get("exit_code")
+    failed_exit = isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0
+    if not (timed_out or error or failed_exit):
+        return None
+    details: List[str] = []
+    if timed_out:
+        details.append("délai dépassé")
+    if error:
+        details.append(error.splitlines()[0][:200])
+    if failed_exit:
+        details.append(f"code de sortie {exit_code}")
+    stderr_lines = str(payload.get("stderr") or "").strip().splitlines()
+    if stderr_lines and not error:
+        details.append(stderr_lines[-1][:200])
+    what = " ; ".join(details) or "échec"
+    count = len(images)
+    label = "image" if count == 1 else "images"
+    return (
+        f"`{name}` a échoué ({what}) après avoir produit {count} {label} : "
+        "les images restent affichées avec la réponse ; l'échec du script est conservé."
+    )
+
+
 def run_turn(
     messages: List[dict],
     provider: "Provider",
@@ -816,6 +857,9 @@ def run_turn(
             call_id, name, args = _split_call(call)
             result, refused = _execute(index, name, args, call_id, toolsets, explain_missing)
             history.append(result)
+            partial = _partial_success_notice(name, result)
+            if partial is not None and on_notice is not None:
+                on_notice(partial)
             # A provider that could not send a usable call is answered (the replay
             # needs one tool message per call id) and then bounded, but never counted
             # as a refusal: nothing was attempted against a permission.
