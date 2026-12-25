@@ -567,21 +567,42 @@ def _wire_tool_calls(raw: object, wire: str) -> List[dict]:
 
 
 def _without_image_bytes(content: object) -> object:
-    """A tool payload minus its ``artifacts``, or the value untouched.
+    """A tool payload minus its image bytes (``artifacts``, ``images[].data_url``).
 
-    Only a JSON object that actually carries ``artifacts`` is rewritten: a plain
-    text result, a malformed payload and any other shape go through unchanged,
-    so nothing that used to work can start failing here.
+    Le message outil garde son texte, ses ``url``, ``mime``, ``bytes`` et la note
+    d'attachement ; seul le base64 part : un modèle texte ne lit pas une image et
+    une seule image de quelques Mo ferait exploser la fenêtre et le coût.
+    Only a JSON object that actually carries those keys is rewritten: a plain
+    text result, a malformed payload and any other shape go through unchanged.
     """
-    if not isinstance(content, str) or '"artifacts"' not in content:
+    if not isinstance(content, str) or ('"artifacts"' not in content and '"images"' not in content):
         return content
     try:
         payload = json.loads(content)
     except (TypeError, ValueError):
         return content
-    if not isinstance(payload, dict) or "artifacts" not in payload:
+    if not isinstance(payload, dict):
         return content
-    stripped = {key: value for key, value in payload.items() if key != "artifacts"}
+    changed = False
+    stripped = dict(payload)
+    if "artifacts" in stripped:
+        stripped.pop("artifacts", None)
+        changed = True
+    images = stripped.get("images")
+    if isinstance(images, list):
+        cleaned_images = []
+        for image in images:
+            if isinstance(image, dict) and image.get("data_url"):
+                clean = {key: value for key, value in image.items() if key != "data_url"}
+                clean["attached"] = "image jointe a la reponse (base64 retire du contexte)"
+                cleaned_images.append(clean)
+                changed = True
+            else:
+                cleaned_images.append(image)
+        if changed:
+            stripped["images"] = cleaned_images
+    if not changed:
+        return content
     try:
         return json.dumps(stripped, ensure_ascii=False, default=str)
     except (TypeError, ValueError):
