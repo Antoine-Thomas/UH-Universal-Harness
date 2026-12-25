@@ -1862,6 +1862,13 @@ class _ChainProvider(Provider):
                     )
                 continue
             # The turn's metrics come from whoever actually answered.
+            switch = getattr(provider, "last_model_switch", None)
+            if isinstance(switch, tuple) and len(switch) == 2:
+                self._trace(
+                    f"fallback: {kind} model {switch[0]} -> {switch[1]} (reason: modèle indisponible ou quota)",
+                    f"Bascule interne : {kind} a échoué (404/429) sur {switch[0]} ; "
+                    f"nouvelle tentative avec {switch[1]}.",
+                )
             self.last_real_model = getattr(provider, "last_real_model", None) or getattr(
                 provider, "model", None
             )

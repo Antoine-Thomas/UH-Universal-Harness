@@ -27,6 +27,9 @@ DEFAULTS: dict[str, Any] = {
     "default_provider": "ollama",
     "default_model": "",
     "omnirouter_model": "auto/best-free",
+    # Modeles essayes dans l'ordre quand le modele configure repond 404
+    # « not found » (l'alias auto/* de la passerelle tombe sur un amont mort).
+    "omnirouter_fallback_models": "",
     "max_iterations": 8,
     "workspace": "",
     "outputs_dir": "",
@@ -51,6 +54,7 @@ KEY_TYPES: dict[str, type] = {
     "default_provider": str,
     "default_model": str,
     "omnirouter_model": str,
+    "omnirouter_fallback_models": str,
     "max_iterations": int,
     "workspace": str,
     "outputs_dir": str,
@@ -69,6 +73,7 @@ ENV_KEYS: dict[str, str] = {
     "default_provider": "UH_DEFAULT_PROVIDER",
     "default_model": "UH_DEFAULT_MODEL",
     "omnirouter_model": "UH_OMNIROUTER_MODEL",
+    "omnirouter_fallback_models": "UH_OMNIROUTER_FALLBACK_MODELS",
     "max_iterations": "UH_MAX_ITERATIONS",
     "workspace": "UH_WORKSPACE",
     "store_path": "UH_STORE_PATH",
