@@ -9,6 +9,9 @@ connues. Le seul test qui parle à l'index PyPI est écarté du réseau par un f
 from __future__ import annotations
 
 import sys
+import threading
+import time
+import types
 from pathlib import Path
 
 import pytest
@@ -262,3 +265,58 @@ def test_the_model_is_built_with_the_device_that_was_decided(monkeypatch) -> Non
     monkeypatch.setattr(voice_gpu, "read_bench", lambda: {"gpu_wins": False})
     stt.whisper_transcribe(Path("clip.wav"))
     assert built == [("cuda", "int8_float16"), ("cpu", "int8")]
+
+
+def test_the_global_whisper_model_is_built_and_used_once_under_concurrent_calls(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from uh.audio import local as stt
+
+    built: list[int] = []
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    class FakeModel:
+        def __init__(self, *args, **kwargs):
+            built.append(1)
+            time.sleep(0.05)
+
+        def transcribe(self, path, **kwargs):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with guard:
+                active -= 1
+            segment = types.SimpleNamespace(start=0.0, end=1.0, text="ok")
+            return iter([segment]), None
+
+    fake_module = types.SimpleNamespace(WhisperModel=FakeModel)
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_module)
+    monkeypatch.setattr(stt, "_MODEL", None)
+    monkeypatch.setattr(stt, "_MODEL_KEY", None)
+    monkeypatch.setattr(stt, "whisper_device", lambda: ("cpu", "int8"))
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"RIFF" + b"\x00" * 20)
+    start = threading.Barrier(3)
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            start.wait(2)
+            stt.whisper_segments(clip)
+        except BaseException as exc:  # noqa: BLE001 - le test doit voir toute panne
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    start.wait(2)
+    for thread in threads:
+        thread.join(5)
+
+    assert errors == []
+    assert built == [1], "un seul modèle global, même avec deux envois simultanés"
+    assert max_active == 1, "le modèle global n'est jamais utilisé par deux threads à la fois"

@@ -182,17 +182,22 @@ def video_info(path: Path) -> Dict[str, Any]:
     }
 
 
+def frame_times(duration: float, *, count: int = VIDEO_FRAMES) -> List[float]:
+    """Instants (s) des images clés, régulièrement répartis — la même règle
+    que :func:`video_frames`, publiée pour que le brief média les nomme."""
+    span = max(0.2, float(duration or 0.2))
+    return [round(span * (index + 0.5) / count, 2) for index in range(count)]
+
+
 def video_frames(path: Path, *, count: int = VIDEO_FRAMES) -> List[Path]:
     """Evenly spaced keyframes as JPEGs under the derived folder."""
     binary = ffmpeg_path()
     if not binary:
         raise MediaError("ffmpeg absent : aucune image clé ne peut être extraite")
     info = video_info(path)
-    duration = max(0.2, float(info["seconds"] or 0.2))
     folder = derived_dir(path)
     frames: List[Path] = []
-    for index in range(count):
-        moment = duration * (index + 0.5) / count
+    for index, moment in enumerate(frame_times(float(info["seconds"] or 0.2), count=count)):
         target = folder / f"{path.stem}-frame{index + 1}.jpg"
         proc = subprocess.run(
             [
@@ -282,6 +287,7 @@ def prepare(path: Path) -> Dict[str, Any]:
     if kind == "video":
         info = video_info(path)
         frames = video_frames(path)
+        times = frame_times(float(info["seconds"] or 0.2))
         soundtrack = video_audio(path)
         for produced in frames:
             _mark_owner(produced, path)
@@ -294,6 +300,11 @@ def prepare(path: Path) -> Dict[str, Any]:
             # as an image is what made Ollama answer "Failed to load image or audio
             # file" (gate B). It travels on its own key, for dictation.
             "sent": [str(frame) for frame in frames],
+            "frames": [
+                {"path": str(frame), "at": times[index] if index < len(times) else None}
+                for index, frame in enumerate(frames)
+            ],
+            "frame_times": times,
             "soundtrack": str(soundtrack) if soundtrack else "",
             "seconds": info["seconds"],
             "codec": info["codec"],
@@ -360,6 +371,7 @@ __all__ = [
     "VIDEO_SUFFIXES",
     "derived_dir",
     "fingerprint",
+    "frame_times",
     "image_info",
     "kind_of",
     "prepare",

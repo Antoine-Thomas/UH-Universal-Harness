@@ -2000,6 +2000,7 @@ def create_app(
         from .. import media as uh_media
 
         kind = str(kind or "").strip() or "image"
+        ffmpeg = uh_media.ffmpeg_path()
         answer: dict = {
             "kinds": {
                 "image": sorted(uh_media.IMAGE_SUFFIXES),
@@ -2009,7 +2010,15 @@ def create_app(
             },
             "budget_bytes": uh_media.IMAGE_BUDGET,
             "max_side": uh_media.MAX_SIDE,
-            "ffmpeg": uh_media.ffmpeg_path(),
+            "ffmpeg": ffmpeg,
+            # Ce que la page peut promettre pour une video, mesure ici et non devine :
+            # sans ffmpeg, aucune image cle n'est extractible ; avec, la video donne
+            # VIDEO_FRAMES images cles (jamais la video entiere) au modele vision.
+            "video": {
+                "supported": bool(ffmpeg),
+                "keyframes": uh_media.VIDEO_FRAMES,
+                "reason": "" if ffmpeg else "ffmpeg absent : aucune image cle extractible",
+            },
         }
         if provider or model:
             active_provider = provider or app.state.kind
@@ -2579,7 +2588,14 @@ def create_app(
         media_kinds: list[str] = []
         media_omitted = 0
         if raw_paths:
-            prepared = attachments.media_for(raw_paths, session["id"])
+
+            def _prepare_media() -> tuple[dict, str]:
+                prepared = attachments.media_for(raw_paths, session["id"])
+                return prepared, attachments.media_brief(prepared.get("items") or [])
+
+            # Extraction ffmpeg + transcription locale : hors de la boucle asyncio
+            # pour que le serveur continue de répondre pendant la préparation.
+            prepared, brief = await asyncio.to_thread(_prepare_media)
             turn_images = list(prepared.get("images") or [])
             media_kinds = [str(item.get("kind") or "?") for item in prepared.get("items") or []]
             media_omitted = int(prepared.get("omitted") or 0)
@@ -2590,6 +2606,10 @@ def create_app(
                     f"{text}\n\n[lot de {len(turn_images) + media_omitted} images : "
                     f"{len(turn_images)} envoyées au modèle, {media_omitted} non envoyées]"
                 )
+            if brief:
+                text = f"{text}\n\n{brief}"
+            # Le brief (transcription comprise) est stocké avec le message : une
+            # relecture dit ce que le modèle a réellement reçu.
         try:
             kind, model, provider = _provider_for(app, session["id"])
         except ProviderError as exc:

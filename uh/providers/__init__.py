@@ -176,6 +176,29 @@ def retry_transport(
     raise AssertionError("unreachable: the loop returns or raises")
 
 
+def _inline_image_url(encoded: str) -> str:
+    """``data:<mime>;base64,<...>`` avec le MIME lu DANS LES OCTETS.
+
+    Une copie préparée est un JPEG (``-sent.jpg``), mais un PNG/GIF/WebP peut
+    aussi arriver : annoncer ``image/jpeg`` pour un PNG est un mensonge que
+    certains fournisseurs refusent. Le défaut reste JPEG (copie préparée).
+    """
+    import base64 as _b64
+
+    mime = "image/jpeg"
+    try:
+        head = _b64.b64decode(encoded[:32])
+    except Exception:  # noqa: BLE001 - base64 illisible : on garde le défaut
+        head = b""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime = "image/png"
+    elif len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        mime = "image/webp"
+    elif head.startswith(b"GIF8"):
+        mime = "image/gif"
+    return f"data:{mime};base64,{encoded}"
+
+
 def request_messages(
     messages: List[dict],
     wire: str = "openai",
@@ -268,7 +291,7 @@ def request_messages(
                     parts.append(
                         {
                             "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                            "image_url": {"url": _inline_image_url(encoded)},
                         }
                     )
                 message = {**message, "content": parts}
