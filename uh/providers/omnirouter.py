@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import uuid
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -40,6 +41,8 @@ DEFAULT_MODEL = "auto/best-free"
 DEFAULT_TIMEOUT = 120.0
 DISCOVERY_TIMEOUT = 5.0
 ENV_FILE = Path.home() / ".omniroute" / ".env"
+#: Modeles de repli sur 404 « not found » (liste separee par des virgules).
+ENV_FALLBACK_MODELS = "UH_OMNIROUTER_FALLBACK_MODELS"
 
 
 # --------------------------------------------------------------------------- #
@@ -256,6 +259,9 @@ class OmniRouterProvider(Provider):
         self.model = model or DEFAULT_MODEL
         self.api_key = api_key or resolve_api_key()
         self.timeout = timeout
+        #: (modele configure, modele de repli) quand un 404 a declenche un essai
+        #: sur un autre modele du meme fournisseur. Lu par la chaine pour notifier.
+        self.last_model_switch: Optional[tuple[str, str]] = None
         super().__init__()
 
     # -- plumbing ---------------------------------------------------------- #
@@ -294,6 +300,29 @@ class OmniRouterProvider(Provider):
         return ProviderError(f"{self.label} HTTP {status}: {(body or '')[:300]}", status=status)
 
     # -- chat -------------------------------------------------------------- #
+    def configured_fallback_models(self) -> List[str]:
+        """Modeles de repli quand le modele configure repond 404 « not found ».
+
+        Ordre : ``UH_OMNIROUTER_FALLBACK_MODELS`` puis la cle de config
+        ``omnirouter_fallback_models`` (liste separee par des virgules). Le modele
+        configure passe toujours en premier et n'est pas repete dans la liste.
+        """
+        if self.name != "omnirouter":
+            # La cle nomme la passerelle OmniRouter ; DeepSeek et les fournisseurs
+            # OpenAI-compatibles heritent de cette classe sans partager son catalogue
+            # de modeles.
+            return []
+        raw = os.environ.get(ENV_FALLBACK_MODELS, "").strip()
+        if not raw:
+            try:
+                from .. import config as uh_config
+
+                raw = str(uh_config.load().get("omnirouter_fallback_models") or "").strip()
+            except Exception:  # noqa: BLE001 - une config illisible ne casse pas le tour
+                raw = ""
+        values = [item.strip() for item in raw.split(",") if item.strip()]
+        return [value for value in dict.fromkeys(values) if value != self.model]
+
     def chat(
         self,
         messages: List[dict],
@@ -301,41 +330,87 @@ class OmniRouterProvider(Provider):
         *,
         on_token: Optional[Callable[[str], None]] = None,
     ) -> dict:
-        payload: dict = {
-            "model": self.model,
-            "messages": request_messages(
-                messages,
-                tools=tools,
-                replay_reasoning=self.supports_reasoning_replay,
-            ),
-            "stream": on_token is not None,
-        }
-        if tools:
-            payload["tools"] = tools
-        payload.update(openai_params(getattr(self, "request_params", {}) or {}, self.model))
+        self.last_model_switch = None
+        self.last_real_model = None
+        self.last_usage = None
+        models = [self.model, *self.configured_fallback_models()]
+        last_error: Optional[ProviderError] = None
+        for index, model in enumerate(models):
+            payload: dict = {
+                "model": model,
+                "messages": request_messages(
+                    messages,
+                    tools=tools,
+                    replay_reasoning=self.supports_reasoning_replay,
+                ),
+                "stream": on_token is not None,
+            }
+            if tools:
+                payload["tools"] = tools
+            payload.update(openai_params(getattr(self, "request_params", {}) or {}, model))
 
-        if on_token is None:
-            return retry_transport(
-                lambda: self._chat_blocking(payload),
-                label=self.label,
-                attempts=self.retry_attempts,
-                backoff=self.retry_backoff,
-                sleep=self.retry_sleep,
-            )
-        seen = {"any": False}
+            seen = {"any": False}
 
-        def counted(delta: str) -> None:
-            seen["any"] = True
-            on_token(delta)
+            def counted(delta: str, _sink=on_token, _seen=seen) -> None:
+                _seen["any"] = True
+                if _sink is not None:
+                    _sink(delta)
 
-        return retry_transport(
-            lambda: self._stream_with_usage(payload, counted),
-            label=self.label,
-            emitted=lambda: seen["any"],
-            attempts=self.retry_attempts,
-            backoff=self.retry_backoff,
-            sleep=self.retry_sleep,
-        )
+            def run_blocking(ready: dict = payload) -> dict:
+                return self._chat_blocking(ready)
+
+            def run_streaming(ready: dict = payload, sink: Callable[[str], None] = counted) -> dict:
+                return self._stream_with_usage(ready, sink)
+
+            def has_emitted(state: dict = seen) -> bool:
+                return bool(state["any"])
+
+            try:
+                if on_token is None:
+                    result = retry_transport(
+                        run_blocking,
+                        label=self.label,
+                        attempts=self.retry_attempts,
+                        backoff=self.retry_backoff,
+                        sleep=self.retry_sleep,
+                    )
+                else:
+                    result = retry_transport(
+                        run_streaming,
+                        label=self.label,
+                        emitted=has_emitted,
+                        attempts=self.retry_attempts,
+                        backoff=self.retry_backoff,
+                        sleep=self.retry_sleep,
+                    )
+            except ProviderError as exc:
+                last_error = exc
+                next_model = models[index + 1] if index + 1 < len(models) else None
+                # Un 404 ou un 429 avant tout token dit « ce modele n'est pas servi
+                # ici / ses credentials sont en refroidissement » : on reessaie sur
+                # le suivant de la liste configuree au lieu de perdre le tour
+                # (auto/best-free a route vers un amont mort le 25/12, puis
+                # gemini-3-flash-preview a repondu 429 « cooling down »). Une fois
+                # un token emis, rejouer dupliquerait le texte : jamais.
+                if next_model is None or seen["any"] or exc.status not in (404, 429):
+                    raise
+                self.last_model_switch = (model, next_model)
+                print(
+                    f"fallback: {self.label} model {model} -> {next_model} "
+                    f"(reason: {exc.status} {exc.reason})",
+                    file=sys.stderr,
+                )
+            else:
+                # Une passerelle peut ne pas renvoyer le champ ``model`` (stream
+                # sans métadonnées) : le modèle qui a réellement répondu est celui
+                # qu'on vient d'essayer, jamais l'alias configuré. Sans ça les
+                # métriques et la trace attribueraient la réponse à ``auto/*``.
+                if not self.last_real_model:
+                    self.last_real_model = model
+                return result
+        if last_error is not None:
+            raise last_error
+        raise ProviderError(f"{self.label}: aucun modele configure")
 
     def _stream_with_usage(self, payload: dict, on_token: Callable[[str], None]) -> dict:
         """Stream, asking the gateway for its final usage chunk.

@@ -51,6 +51,11 @@ Model namespaces are not shared, so each entry carries its own default:
 | `omnirouter` | `auto/best-free` | `omnirouter_model`, env `UH_OMNIROUTER_MODEL` |
 | `huggingface` | what you pass with `--model` | none — a namespace with no safe guess |
 
+The OmniRouter key `omnirouter_fallback_models` (env `UH_OMNIROUTER_FALLBACK_MODELS`) is an opt-in
+list of extra models tried, in order, when the configured model answers 404 or 429 before any token.
+A switch re-sends the same request — images included — to another upstream behind the gateway; the
+chain announces it (`Bascule interne : …`). 401 and post-token failures never retry.
+
 Credentials are resolved environment-first, then `$UH_HOME/keys.toml` (mode 0600), never
 `config.toml`: `UH_CLOUDFLARE_API_TOKEN` / the panel's key for Cloudflare, `DEEPSEEK_API_KEY` /
 the panel's key for DeepSeek, `UH_OMNIROUTER_API_KEY` then `OMNIROUTE_API_KEY` for the gateway.
