@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -274,6 +275,9 @@ def whisper_available() -> bool:
 
 _MODEL = None  # loaded once: a dictation is short, reloading costs more than it saved
 _MODEL_KEY = None
+#: faster-whisper n'est pas garanti thread-safe : deux envois simultanés partagent
+#: le même modèle global, donc chargement et transcription sont sérialisés.
+_MODEL_LOCK = threading.Lock()
 
 
 def whisper_device() -> tuple[str, str]:
@@ -300,21 +304,48 @@ def whisper_device() -> tuple[str, str]:
     return "cpu", "int8"
 
 
-def whisper_transcribe(clip: Path, *, language: str = "fr") -> str:
+def whisper_segments(
+    clip: Path, *, language: str = "fr", max_seconds: Optional[float] = None
+) -> list[dict]:
+    """Transcription locale horodatée : un dict par segment (start, end, text).
+
+    ``max_seconds`` est passé à faster-whisper (``clip_timestamps``) pour borner
+    la durée réellement traitée quand une longue vidéo est analysée. Le modèle
+    global est chargé et utilisé sous ``_MODEL_LOCK`` : deux envois simultanés
+    ne peuvent ni le construire deux fois ni transcrire en parallèle.
+    """
     global _MODEL, _MODEL_KEY
     from faster_whisper import WhisperModel  # imported here: optional dependency
 
     device, compute = whisper_device()
     key = (device, compute)
-    if _MODEL is None or _MODEL_KEY != key:
-        _MODEL = WhisperModel(
-            str(os.environ.get("UH_WHISPER_MODEL") or "base"),
-            device=device,
-            compute_type=compute,
-        )
-        _MODEL_KEY = key
-    segments, _info = _MODEL.transcribe(str(clip), language=language or None, vad_filter=True)
-    return " ".join(segment.text.strip() for segment in segments).strip()
+    options: dict = {"language": language or None, "vad_filter": True}
+    if max_seconds and max_seconds > 0:
+        options["clip_timestamps"] = [0.0, float(max_seconds)]
+    with _MODEL_LOCK:
+        if _MODEL is None or _MODEL_KEY != key:
+            _MODEL = WhisperModel(
+                str(os.environ.get("UH_WHISPER_MODEL") or "base"),
+                device=device,
+                compute_type=compute,
+            )
+            _MODEL_KEY = key
+        segments, _info = _MODEL.transcribe(str(clip), **options)
+        return [
+            {
+                "start": round(float(segment.start), 2),
+                "end": round(float(segment.end), 2),
+                "text": str(segment.text or "").strip(),
+            }
+            for segment in segments
+            if str(segment.text or "").strip()
+        ]
+
+
+def whisper_transcribe(clip: Path, *, language: str = "fr") -> str:
+    return " ".join(
+        segment["text"] for segment in whisper_segments(clip, language=language)
+    ).strip()
 
 
 __all__ = [
@@ -325,6 +356,7 @@ __all__ = [
     "piper_speak",
     "piper_voice",
     "whisper_available",
+    "whisper_segments",
     "whisper_transcribe",
     "xtts_python",
     "xtts_speak",

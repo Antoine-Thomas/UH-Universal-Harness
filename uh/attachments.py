@@ -299,6 +299,152 @@ def media_for(paths: Iterable[str], session_id: str) -> dict:
     return {"images": images, "items": prepared, "omitted": omitted}
 
 
+#: Plafonds du brief média : une vidéo longue ne doit ni noyer le contexte ni
+#: bloquer le tour. La transcription injectée est bornée en caractères et la
+#: durée audio réellement traitée en secondes ; la coupure est dite dans le brief.
+BRIEF_TRANSCRIPT_MAX_CHARS = 4000
+BRIEF_MAX_AUDIO_SECONDS = 300.0
+
+
+def _media_basename(raw: object) -> str:
+    """Dernier composant d'un chemin, quel que soit le système d'origine.
+
+    ``Path(r"C:\\tmp\\shot.png").name`` garde le chemin entier sous Linux/macOS :
+    les séparateurs Windows ne sont pas des séparateurs POSIX. Le brief est lu
+    par le modèle sur n'importe quel OS, donc on normalise nous-mêmes.
+    """
+    text = str(raw or "").replace("\\", "/")
+    return text.rsplit("/", 1)[-1]
+
+
+def media_brief(items: Iterable[dict], *, language: str = "fr") -> str:
+    """Faits mesurés du média pour le modèle : images clés horodatées, audio, transcription.
+
+    Le modèle ne reçoit jamais la vidéo : il reçoit les images clés (pièces
+    multimodales) et ce bloc texte. La transcription est LOCALE et horodatée ;
+    sans piste audio ou sans moteur, le bloc le dit explicitement — le modèle ne
+    doit jamais inventer de paroles. La transcription injectée est plafonnée
+    (caractères) et la durée audio traitée est plafonnée (secondes) : la coupure
+    est écrite dans le bloc, jamais silencieuse.
+    """
+    from . import audio as uh_audio
+
+    lines: List[str] = []
+    for record in items:
+        if not isinstance(record, dict):
+            continue
+        if record.get("error"):
+            lines.append(f"- média non préparé : {record['error']}")
+            continue
+        kind = str(record.get("kind") or "")
+        if kind == "image":
+            lines.append(
+                f"- IMAGE {_media_basename(record.get('original'))} : "
+                f"{record.get('width')}x{record.get('height')}, {record.get('bytes')} octets ; "
+                "copie redimensionnée préparée pour le modèle vision."
+            )
+            continue
+        if kind != "video":
+            continue
+        seconds = record.get("seconds") or 0
+        frames = record.get("frames") or []
+        ats = ", ".join(
+            f"{frame.get('at')}s"
+            for frame in frames
+            if isinstance(frame, dict) and frame.get("at") is not None
+        )
+        lines.append(
+            f"- VIDÉO {_media_basename(record.get('original'))} : durée {seconds}s, "
+            f"codec {record.get('codec') or '?'}, audio={'oui' if record.get('audio') else 'non'}, "
+            f"{len(frames)} image(s) clé(s) aux instants {ats or '(aucun)'} (jamais la vidéo entière ; "
+            "transmises au modèle seulement s'il est mesuré vision)."
+        )
+        soundtrack = str(record.get("soundtrack") or "")
+        record["transcription"] = ""
+        if not record.get("audio") or not soundtrack:
+            lines.append(
+                "  Paroles : AUCUNE piste audio dans ce fichier — aucune transcription possible. "
+                "Ne pas inventer de paroles."
+            )
+            continue
+        try:
+            result = uh_audio.transcribe_timed(
+                Path(soundtrack),
+                language=language,
+                max_seconds=BRIEF_MAX_AUDIO_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 - AudioUnavailable ou panne moteur : un fait à dire
+            lines.append(
+                f"  Paroles : transcription indisponible ({exc}) — ne pas inventer de paroles."
+            )
+            continue
+        raw_segments = [
+            segment for segment in (result.get("segments") or []) if isinstance(segment, dict)
+        ]
+        kept_segments: List[dict] = []
+        used_chars = 0
+        truncated_chars = False
+        for segment in raw_segments:
+            segment_text = str(segment.get("text") or "").strip()
+            if not segment_text:
+                continue
+            line = (
+                f"    [{float(segment.get('start', 0)):.2f}s → "
+                f"{float(segment.get('end', 0)):.2f}s] {segment_text}"
+            )
+            if used_chars + len(line) + 1 > BRIEF_TRANSCRIPT_MAX_CHARS:
+                truncated_chars = True
+                break
+            kept_segments.append(segment)
+            used_chars += len(line) + 1
+        if raw_segments:
+            kept_text = " ".join(
+                str(segment.get("text") or "").strip() for segment in kept_segments
+            )
+            record["transcription"] = kept_text + (" [… coupée]" if truncated_chars else "")
+            lines.append(f"  Transcription audio locale ({result.get('engine')}) horodatée :")
+            for segment in kept_segments:
+                lines.append(
+                    f"    [{float(segment.get('start', 0)):.2f}s → "
+                    f"{float(segment.get('end', 0)):.2f}s] {str(segment.get('text') or '').strip()}"
+                )
+            if truncated_chars:
+                lines.append(
+                    f"  [transcription coupée : {len(kept_segments)} segment(s) sur "
+                    f"{len(raw_segments)} injectés (plafond {BRIEF_TRANSCRIPT_MAX_CHARS} "
+                    "caractères)]"
+                )
+        else:
+            full_text = str(result.get("text") or "").strip()
+            kept_text = full_text[:BRIEF_TRANSCRIPT_MAX_CHARS]
+            truncated_chars = len(full_text) > len(kept_text)
+            record["transcription"] = kept_text + (" [… coupée]" if truncated_chars else "")
+            lines.append(f"  Transcription audio locale ({result.get('engine')}) :")
+            lines.append(f"    {kept_text}")
+            if truncated_chars:
+                lines.append(
+                    f"  [transcription coupée : plafond {BRIEF_TRANSCRIPT_MAX_CHARS} caractères]"
+                )
+        if result.get("truncated_seconds"):
+            total = result.get("seconds")
+            processed = result.get("processed_seconds")
+            lines.append(
+                "  [audio traité : "
+                f"{processed if processed is not None else BRIEF_MAX_AUDIO_SECONDS}s"
+                + (f" sur {total}s" if total else "")
+                + f" (plafond {BRIEF_MAX_AUDIO_SECONDS:.0f} s) — le reste n'a pas été transcrit]"
+            )
+    if not lines:
+        return ""
+    return (
+        "[analyse média préparée — faits mesurés]\n"
+        + "\n".join(lines)
+        + "\nLa réponse doit distinguer : éléments observés dans les images, texte réellement "
+        "lisible, paroles transcrites (si fournies ci-dessus), puis les interprétations et "
+        "les incertitudes. Ne jamais affirmer avoir entendu une piste absente."
+    )
+
+
 def compose(text: str, paths: Iterable[str], session_id: str) -> str:
     """The user's message plus the attachments block. Empty input is unchanged.
 
@@ -327,12 +473,15 @@ __all__ = [
     "Attachment",
     "AttachmentError",
     "AUTO_ANALYSIS",
+    "BRIEF_MAX_AUDIO_SECONDS",
+    "BRIEF_TRANSCRIPT_MAX_CHARS",
     "HEADER",
     "INLINE_LIMIT",
     "MAX_BYTES",
     "compose",
     "extract",
     "human_size",
+    "media_brief",
     "media_for",
     "resolve",
     "safe_name",

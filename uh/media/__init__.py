@@ -131,6 +131,7 @@ def image_info(path: Path) -> Dict[str, Any]:
 # video
 # --------------------------------------------------------------------------- #
 def _ffprobe() -> Optional[str]:
+    """Le ffprobe qui va avec ffmpeg, ou celui du PATH ; ``None`` sans ffmpeg."""
     binary = ffmpeg_path()
     if not binary:
         return None
@@ -140,9 +141,14 @@ def _ffprobe() -> Optional[str]:
     return shutil.which("ffprobe")
 
 
+def ffprobe_path() -> Optional[str]:
+    """Point d'entrée public de la détection ffprobe (délègue à ``_ffprobe``)."""
+    return _ffprobe()
+
+
 def video_info(path: Path) -> Dict[str, Any]:
     """Duration, codec and audio presence - the three things the UI has to say."""
-    probe = _ffprobe()
+    probe = ffprobe_path()
     if not probe:
         raise MediaError("ffprobe absent : impossible de lire la vidéo (ffmpeg embarqué requis)")
     out = subprocess.run(
@@ -182,17 +188,23 @@ def video_info(path: Path) -> Dict[str, Any]:
     }
 
 
-def video_frames(path: Path, *, count: int = VIDEO_FRAMES) -> List[Path]:
-    """Evenly spaced keyframes as JPEGs under the derived folder."""
+def frame_times(duration: float, *, count: int = VIDEO_FRAMES) -> List[float]:
+    """Instants (s) des images clés, régulièrement répartis — la même règle
+    que :func:`video_frames`, publiée pour que le brief média les nomme."""
+    span = max(0.2, float(duration or 0.2))
+    return [round(span * (index + 0.5) / count, 2) for index in range(count)]
+
+
+def video_frames_at(path: Path, *, count: int = VIDEO_FRAMES) -> List[tuple[float, Path]]:
+    """Couples (instant demandé, JPEG extrait) — l'échec d'une extraction ne
+    décale jamais les timestamps des images conservées."""
     binary = ffmpeg_path()
     if not binary:
         raise MediaError("ffmpeg absent : aucune image clé ne peut être extraite")
     info = video_info(path)
-    duration = max(0.2, float(info["seconds"] or 0.2))
     folder = derived_dir(path)
-    frames: List[Path] = []
-    for index in range(count):
-        moment = duration * (index + 0.5) / count
+    pairs: List[tuple[float, Path]] = []
+    for index, moment in enumerate(frame_times(float(info["seconds"] or 0.2), count=count)):
         target = folder / f"{path.stem}-frame{index + 1}.jpg"
         proc = subprocess.run(
             [
@@ -215,10 +227,15 @@ def video_frames(path: Path, *, count: int = VIDEO_FRAMES) -> List[Path]:
             check=False,
         )
         if proc.returncode == 0 and target.is_file():
-            frames.append(target)
-    if not frames:
+            pairs.append((moment, target))
+    if not pairs:
         raise MediaError("aucune image clé extraite de cette vidéo")
-    return frames
+    return pairs
+
+
+def video_frames(path: Path, *, count: int = VIDEO_FRAMES) -> List[Path]:
+    """Evenly spaced keyframes as JPEGs under the derived folder."""
+    return [frame for _moment, frame in video_frames_at(path, count=count)]
 
 
 def video_audio(path: Path) -> Optional[Path]:
@@ -281,7 +298,9 @@ def prepare(path: Path) -> Dict[str, Any]:
         }
     if kind == "video":
         info = video_info(path)
-        frames = video_frames(path)
+        timed = video_frames_at(path, count=VIDEO_FRAMES)
+        frames = [frame for _moment, frame in timed]
+        times = [moment for moment, _frame in timed]
         soundtrack = video_audio(path)
         for produced in frames:
             _mark_owner(produced, path)
@@ -294,6 +313,8 @@ def prepare(path: Path) -> Dict[str, Any]:
             # as an image is what made Ollama answer "Failed to load image or audio
             # file" (gate B). It travels on its own key, for dictation.
             "sent": [str(frame) for frame in frames],
+            "frames": [{"path": str(frame), "at": moment} for moment, frame in timed],
+            "frame_times": times,
             "soundtrack": str(soundtrack) if soundtrack else "",
             "seconds": info["seconds"],
             "codec": info["codec"],
@@ -359,7 +380,9 @@ __all__ = [
     "VIDEO_FRAMES",
     "VIDEO_SUFFIXES",
     "derived_dir",
+    "ffprobe_path",
     "fingerprint",
+    "frame_times",
     "image_info",
     "kind_of",
     "prepare",
@@ -367,5 +390,6 @@ __all__ = [
     "shrink_image",
     "video_audio",
     "video_frames",
+    "video_frames_at",
     "video_info",
 ]

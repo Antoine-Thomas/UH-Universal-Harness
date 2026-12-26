@@ -975,13 +975,33 @@ class ChatSession:
         seconde fois ferait lire deux fois la même question au modèle et afficherait
         deux bulles identiques dans la conversation.
         """
+        images_note = ""
         if images:
-            # P1-14: bytes only go to a model measured as able to read them. The
-            # warning already told the operator; sending anyway would turn that
-            # warning into a 400 from the provider and lose the turn.
+            # P1-14: bytes only go to a model measured as able to read them. Never
+            # silently drop the image and let a text-only model answer as if it saw
+            # it: a vision provider of the chain may take the turn instead; without
+            # one, the turn says so explicitly and the message warns the model.
             real_model = str(getattr(self.provider, "model", "") or self.model)
             if not _model_sees_images(self.provider_kind, real_model):
-                images = None
+                chain = getattr(self.provider, "chain", None)
+                vision_chain = isinstance(chain, list) and any(
+                    _provider_vision(kind, member) for kind, member in chain
+                )
+                if vision_chain:
+                    self._notice(
+                        f"Le modèle {self.provider_kind}/{real_model} ne lit pas les images : "
+                        "bascule sur un fournisseur vision de la chaîne."
+                    )
+                else:
+                    self._notice(
+                        f"Images non transmises : le modèle {self.provider_kind}/{real_model} "
+                        "ne lit pas les images et aucun fournisseur vision n'est disponible. "
+                        "Aucune analyse d'image n'a été faite."
+                    )
+                    images = None
+                    images_note = _NO_VISION_NOTE
+        if images_note:
+            text = f"{text}{images_note}"
         started = time.perf_counter()
         route_before = self._route_snapshot()
         before = len(self.history)
@@ -1727,6 +1747,28 @@ def _reasoning_replay_unavailable(
     )
 
 
+_NO_VISION_NOTE = (
+    "\n\n[NOTE SYSTÈME : aucune image n'a été transmise au modèle "
+    "(modèle texte seul, aucun fournisseur vision disponible). Ne pas prétendre "
+    "avoir vu l'image : indiquer que l'analyse visuelle est indisponible.]"
+)
+
+
+def _provider_vision(kind: str, provider: Any) -> bool:
+    """Vrai quand ce fournisseur de la chaîne est mesuré comme lisant les images.
+
+    Fail-closed : un modèle sans nom (double de test, réponse inconnue) n'est pas
+    mesuré vision, donc il ne reçoit pas d'image. Seul le modèle CONFIGURÉ est lu :
+    ``last_model_switch`` appartient au tour précédent et ne dit rien de celui-ci
+    (il est remis à zéro au début de ``chat()``, donc le lire ici décrirait l'ancien
+    tour).
+    """
+    model = str(getattr(provider, "model", "") or "")
+    if not model:
+        return False
+    return _model_sees_images(kind, model)
+
+
 class _ChainProvider(Provider):
     """Minimal in-session chain: first provider that answers wins, traced."""
 
@@ -1792,6 +1834,14 @@ class _ChainProvider(Provider):
     ) -> dict:
         errors: list[str] = []
         first: Optional[ProviderError] = None
+        has_images = any(isinstance(m, dict) and m.get("_images") for m in messages)
+        if has_images and not any(_provider_vision(kind, prov) for kind, prov in self.chain):
+            names = ", ".join(kind for kind, _ in self.chain) or "(aucun)"
+            raise ProviderError(
+                "aucun fournisseur vision disponible : l'image ne peut pas être transmise "
+                f"(fournisseurs configurés : {names}). Choisissez un modèle vision mesuré ou "
+                "configurez un fournisseur vision ; aucune analyse d'image n'a été faite."
+            )
         for position, (kind, provider) in enumerate(self.chain):
             emitted = False
 
@@ -1801,6 +1851,38 @@ class _ChainProvider(Provider):
                 if _sink is not None:
                     _sink(delta)
 
+            if has_images and not _provider_vision(kind, provider):
+                # Une image exige un fournisseur vision : on ne rabat pas sur un
+                # modele texte seul (il repondrait sans avoir vu l'image).
+                errors.append(
+                    f"{kind}: le modèle {str(getattr(provider, 'model', '') or '?')} "
+                    "ne lit pas les images (fournisseur vision requis, non appelé)"
+                )
+                nxt = next(
+                    ((k, p) for k, p in self.chain[position + 1 :] if _provider_vision(k, p)),
+                    None,
+                )
+                if (
+                    nxt is not None
+                    and not self.allow_remote
+                    and is_local_provider(kind, provider)
+                    and not is_local_provider(nxt[0], nxt[1])
+                ):
+                    advice = (
+                        " Interrupteur global actif : --local-only / UH_ALLOW_REMOTE=0."
+                        if self.remote_locked
+                        else " Pour l'autoriser : UH_ALLOW_REMOTE_FALLBACK=1"
+                    )
+                    raise ProviderError(
+                        f"{kind} ne lit pas les images ; la bascule vers {nxt[0]} est un "
+                        f"fournisseur cloud et n'a pas été tentée.{advice}"
+                    )
+                if nxt is not None:
+                    self._trace(
+                        f"fallback: {kind} -> {nxt[0]} (reason: modèle texte seul pour une image)",
+                        f"Bascule : {kind} ne lit pas les images ; nouvelle tentative avec {nxt[0]}.",
+                    )
+                continue
             # Docstring de DeepSeek : quand ``tools`` est present, chaque tour
             # assistant doit renvoyer son raisonnement. L'API reelle l'a accepte le
             # 2026-12-25 (historique mixte, stream et bloquant) : sauter d'office

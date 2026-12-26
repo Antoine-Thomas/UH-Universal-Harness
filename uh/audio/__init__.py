@@ -347,6 +347,55 @@ def transcribe(
     raise AudioUnavailable("aucun moteur de dictée disponible — " + " | ".join(attempts))
 
 
+def transcribe_timed(
+    path: Path,
+    *,
+    language: str = "fr",
+    max_seconds: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Transcription locale HORODATÉE d'une piste audio (vidéo ou clip).
+
+    Seul le moteur local est utilisé ici : envoyer la bande-son d'une vidéo au
+    cloud est une décision de confidentialité (politique de dictée), pas un effet
+    de bord d'une analyse d'image. Sans moteur, l'appelant reçoit un refus lisible
+    et ne doit jamais inventer de paroles. ``max_seconds`` borne la durée
+    réellement transcrite : au-delà, seules les premières secondes sont traitées
+    et le résultat le dit (``truncated_seconds``, ``processed_seconds``). Si la
+    durée est inconnue, aucune coupure n'est annoncée.
+    """
+    if not path.is_file():
+        raise AudioUnavailable("piste audio introuvable")
+    if not local.whisper_available():
+        raise AudioUnavailable(
+            "moteur local faster-whisper non installé (pip install faster-whisper) : "
+            "transcription indisponible"
+        )
+    total = seconds_of(path)
+    limit = float(max_seconds) if max_seconds and max_seconds > 0 else None
+    if limit is not None and total and total <= limit:
+        limit = None
+    try:
+        segments = local.whisper_segments(path, language=language, max_seconds=limit)
+    except Exception as exc:  # noqa: BLE001 - une panne de moteur est un fait à dire
+        raise AudioUnavailable(
+            f"transcription locale impossible : {type(exc).__name__}: {exc}"
+        ) from exc
+    text = " ".join(segment["text"] for segment in segments).strip()
+    if not text:
+        raise AudioUnavailable("aucune parole détectée dans la piste audio")
+    truncated = bool(limit is not None and total and total > limit)
+    processed = min(total, limit) if (total and limit) else total
+    return {
+        "text": text,
+        "engine": "whisper-local",
+        "language": language,
+        "segments": segments,
+        "seconds": total,
+        "processed_seconds": round(processed, 2) if processed else processed,
+        "truncated_seconds": truncated,
+    }
+
+
 def speak(
     text: str,
     *,
@@ -491,6 +540,7 @@ __all__ = [
     "stt_chain",
     "to_flac24",
     "transcribe",
+    "transcribe_timed",
     "tts_chain",
     "uploads_dir",
 ]
