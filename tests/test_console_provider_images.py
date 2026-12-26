@@ -108,6 +108,52 @@ def test_the_chain_skips_a_text_only_provider_and_uses_the_vision_one(monkeypatc
     assert vision.calls and "_images" in vision.calls[0]["messages"][0]
 
 
+def test_the_vision_fallback_never_calls_a_cloud_provider_when_remote_is_disabled(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr("uh.console._model_sees_images", lambda kind, model: model == "vision-1")
+    local_text = StubProvider("texte", model="text-1")
+    cloud_vision = StubProvider("vu", model="vision-1")
+    chain = _ChainProvider(
+        [("ollama", local_text), ("cloudflare", cloud_vision)], allow_remote=False
+    )
+
+    with pytest.raises(ProviderError) as failure:
+        chain.chat(MESSAGES, [])
+
+    message = str(failure.value)
+    assert local_text.calls == []
+    assert cloud_vision.calls == [], "l'image ne doit jamais partir chez le fournisseur cloud"
+    assert "cloud" in message and "n'a pas été tentée" in message
+    assert "UH_ALLOW_REMOTE_FALLBACK=1" in message
+
+    monkeypatch.setattr("uh.console._model_sees_images", lambda kind, model: model == "vision-1")
+    locked = _ChainProvider(
+        [("ollama", local_text), ("cloudflare", cloud_vision)],
+        allow_remote=True,
+        remote_locked=True,
+    )
+    with pytest.raises(ProviderError) as failure:
+        locked.chat(MESSAGES, [])
+    assert "--local-only / UH_ALLOW_REMOTE=0" in str(failure.value)
+    assert cloud_vision.calls == []
+
+
+def test_the_vision_fallback_calls_the_cloud_provider_when_remote_is_allowed(monkeypatch) -> None:
+    monkeypatch.setattr("uh.console._model_sees_images", lambda kind, model: model == "vision-1")
+    local_text = StubProvider("texte", model="text-1")
+    cloud_vision = StubProvider("vu", model="vision-1")
+    chain = _ChainProvider(
+        [("ollama", local_text), ("cloudflare", cloud_vision)], allow_remote=True
+    )
+
+    result = chain.chat(MESSAGES, [])
+
+    assert result["content"] == "vu"
+    assert local_text.calls == []
+    assert cloud_vision.calls and "_images" in cloud_vision.calls[0]["messages"][0]
+
+
 def test_images_only_choices_keep_the_messages_unchanged_for_a_vision_provider(monkeypatch) -> None:
     monkeypatch.setattr("uh.console._model_sees_images", lambda kind, model: model == "vision-1")
     vision = StubProvider("vu", model="vision-1")

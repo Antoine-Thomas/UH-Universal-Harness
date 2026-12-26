@@ -217,6 +217,7 @@ def test_media_capabilities_declare_video_keyframes(
             return await http.get("/api/media/capabilities", headers=AUTH)
 
     monkeypatch.setattr(uh_media, "ffmpeg_path", lambda: "C:/tools/ffmpeg.exe")
+    monkeypatch.setattr(uh_media, "ffprobe_path", lambda: "C:/tools/ffprobe.exe", raising=False)
     response = run(scenario())
     assert response.status_code == 200
     body = response.json()
@@ -224,6 +225,11 @@ def test_media_capabilities_declare_video_keyframes(
     assert body["video"]["supported"] is True
     assert body["video"]["keyframes"] == uh_media.VIDEO_FRAMES
     assert body["video"]["reason"] == ""
+
+    monkeypatch.setattr(uh_media, "ffprobe_path", lambda: None, raising=False)
+    body = run(scenario()).json()
+    assert body["video"]["supported"] is False
+    assert "ffprobe" in body["video"]["reason"]
 
     monkeypatch.setattr(uh_media, "ffmpeg_path", lambda: None)
     body = run(scenario()).json()

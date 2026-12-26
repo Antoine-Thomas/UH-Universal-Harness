@@ -158,6 +158,60 @@ def test_an_image_record_is_described_for_vision() -> None:
     assert "modèle vision" in brief
 
 
+@pytest.mark.parametrize(
+    "original",
+    [r"C:\tmp\shot.png", "/tmp/shot.png", "media/shot.png", "shot.png"],
+)
+def test_an_image_name_is_extracted_the_same_way_on_every_os(original: str) -> None:
+    record = {
+        "kind": "image",
+        "original": original,
+        "width": 800,
+        "height": 600,
+        "bytes": 1234,
+    }
+
+    brief = attachments.media_brief([record])
+
+    assert "IMAGE shot.png : 800x600, 1234 octets" in brief
+    assert record["original"] == original, "le chemin d'origine reste intact"
+
+
+def test_failed_frame_extraction_keeps_timestamps_aligned(tmp_path: Path, monkeypatch) -> None:
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"video")
+    expected = media.frame_times(3.0, count=3)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        target = Path(cmd[-1])
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(cmd, 1, "", "boom")
+        target.write_bytes(b"jpeg")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(media, "VIDEO_FRAMES", 3)
+    monkeypatch.setattr(media, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(
+        media,
+        "video_info",
+        lambda path: {"seconds": 3.0, "codec": "h264", "audio": False, "hevc": False},
+    )
+    monkeypatch.setattr(media, "video_audio", lambda path: None)
+    monkeypatch.setattr(media.subprocess, "run", fake_run)
+
+    record = media.prepare(clip)
+
+    frames = record["frames"]
+    assert [frame["at"] for frame in frames] == expected[1:]
+    assert [Path(frame["path"]).name for frame in frames] == [
+        "clip-frame2.jpg",
+        "clip-frame3.jpg",
+    ]
+    assert record["frame_times"] == expected[1:]
+
+
 def test_the_injected_transcript_is_capped_and_the_cut_is_announced(monkeypatch) -> None:
     many = [
         {

@@ -2001,6 +2001,17 @@ def create_app(
 
         kind = str(kind or "").strip() or "image"
         ffmpeg = uh_media.ffmpeg_path()
+        ffprobe = uh_media.ffprobe_path()
+        video_ready = bool(ffmpeg and ffprobe)
+        video_reason = (
+            ""
+            if video_ready
+            else (
+                "ffmpeg absent : aucune image cle extractible"
+                if not ffmpeg
+                else "ffprobe absent : aucune image cle extractible"
+            )
+        )
         answer: dict = {
             "kinds": {
                 "image": sorted(uh_media.IMAGE_SUFFIXES),
@@ -2012,12 +2023,12 @@ def create_app(
             "max_side": uh_media.MAX_SIDE,
             "ffmpeg": ffmpeg,
             # Ce que la page peut promettre pour une video, mesure ici et non devine :
-            # sans ffmpeg, aucune image cle n'est extractible ; avec, la video donne
-            # VIDEO_FRAMES images cles (jamais la video entiere) au modele vision.
+            # sans ffmpeg ni ffprobe, aucune image cle n'est extractible ; avec, la
+            # video donne VIDEO_FRAMES images cles (jamais la video entiere) au modele vision.
             "video": {
-                "supported": bool(ffmpeg),
+                "supported": video_ready,
                 "keyframes": uh_media.VIDEO_FRAMES,
-                "reason": "" if ffmpeg else "ffmpeg absent : aucune image cle extractible",
+                "reason": video_reason,
             },
         }
         if provider or model:

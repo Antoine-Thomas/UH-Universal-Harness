@@ -1862,6 +1862,21 @@ class _ChainProvider(Provider):
                     ((k, p) for k, p in self.chain[position + 1 :] if _provider_vision(k, p)),
                     None,
                 )
+                if (
+                    nxt is not None
+                    and not self.allow_remote
+                    and is_local_provider(kind, provider)
+                    and not is_local_provider(nxt[0], nxt[1])
+                ):
+                    advice = (
+                        " Interrupteur global actif : --local-only / UH_ALLOW_REMOTE=0."
+                        if self.remote_locked
+                        else " Pour l'autoriser : UH_ALLOW_REMOTE_FALLBACK=1"
+                    )
+                    raise ProviderError(
+                        f"{kind} ne lit pas les images ; la bascule vers {nxt[0]} est un "
+                        f"fournisseur cloud et n'a pas été tentée.{advice}"
+                    )
                 if nxt is not None:
                     self._trace(
                         f"fallback: {kind} -> {nxt[0]} (reason: modèle texte seul pour une image)",

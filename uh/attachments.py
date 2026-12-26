@@ -306,6 +306,17 @@ BRIEF_TRANSCRIPT_MAX_CHARS = 4000
 BRIEF_MAX_AUDIO_SECONDS = 300.0
 
 
+def _media_basename(raw: object) -> str:
+    """Dernier composant d'un chemin, quel que soit le système d'origine.
+
+    ``Path(r"C:\\tmp\\shot.png").name`` garde le chemin entier sous Linux/macOS :
+    les séparateurs Windows ne sont pas des séparateurs POSIX. Le brief est lu
+    par le modèle sur n'importe quel OS, donc on normalise nous-mêmes.
+    """
+    text = str(raw or "").replace("\\", "/")
+    return text.rsplit("/", 1)[-1]
+
+
 def media_brief(items: Iterable[dict], *, language: str = "fr") -> str:
     """Faits mesurés du média pour le modèle : images clés horodatées, audio, transcription.
 
@@ -328,7 +339,7 @@ def media_brief(items: Iterable[dict], *, language: str = "fr") -> str:
         kind = str(record.get("kind") or "")
         if kind == "image":
             lines.append(
-                f"- IMAGE {Path(str(record.get('original') or '')).name} : "
+                f"- IMAGE {_media_basename(record.get('original'))} : "
                 f"{record.get('width')}x{record.get('height')}, {record.get('bytes')} octets ; "
                 "copie redimensionnée préparée pour le modèle vision."
             )
@@ -343,7 +354,7 @@ def media_brief(items: Iterable[dict], *, language: str = "fr") -> str:
             if isinstance(frame, dict) and frame.get("at") is not None
         )
         lines.append(
-            f"- VIDÉO {Path(str(record.get('original') or '')).name} : durée {seconds}s, "
+            f"- VIDÉO {_media_basename(record.get('original'))} : durée {seconds}s, "
             f"codec {record.get('codec') or '?'}, audio={'oui' if record.get('audio') else 'non'}, "
             f"{len(frames)} image(s) clé(s) aux instants {ats or '(aucun)'} (jamais la vidéo entière ; "
             "transmises au modèle seulement s'il est mesuré vision)."
