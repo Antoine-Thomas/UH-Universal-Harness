@@ -1,13 +1,12 @@
-"""Garde de rejeu DeepSeek dans la chaîne de repli (``_ChainProvider.chat``).
+"""Rejeu DeepSeek dans la chaîne de repli (``_ChainProvider.chat``).
 
-Contrat vérifié dans le code (``tests/fake_reasoning_server.py``, règle documentée
-DeepSeek) : quand la requête porte ``tools``, chaque message assistant précédent doit
-renvoyer un ``reasoning_content`` non vide — y compris un tour sans appel d'outil.
-Sans ``tools``, le champ est ignoré. Un historique mixte (produit par plusieurs
-fournisseurs, ou antérieur au champ) ne peut pas satisfaire cette règle : DeepSeek
-répondrait 400, et réessayer ne répare rien. La chaîne saute donc ce fournisseur
-avant de l'appeler, journalise la bascule et essaie le suivant ; le transcript n'est
-jamais modifié.
+La documentation DeepSeek dit qu'avec ``tools``, chaque message assistant
+précédent doit renvoyer un ``reasoning_content`` non vide. L'API réelle l'a
+accepté le 2026-12-25 (historique mixte sans raisonnement, stream et bloquant) :
+la chaîne TENTE donc le fournisseur au lieu de le sauter d'office. Si l'API
+répond 400 pour cette cause (``status == 400``, ``hint`` nomme
+``reasoning_content``), la chaîne bascule sur le suivant, journalise la bascule
+et laisse le transcript intact.
 """
 
 from __future__ import annotations
@@ -16,9 +15,11 @@ import copy
 from typing import List, Optional
 
 import pytest
+from fake_reasoning_server import REQUESTS, FakeReasoningServer
 
 from uh.console import _ChainProvider, _reasoning_replay_unavailable
 from uh.providers import ProviderError
+from uh.providers.deepseek import DeepSeekProvider
 
 TOOLS = [
     {
@@ -43,6 +44,19 @@ class StubProvider:
     def chat(self, messages: list, tools: list, *, on_token=None) -> dict:
         self.calls += 1
         return {"role": "assistant", "content": self.answer, "tool_calls": []}
+
+
+class RefusingProvider(StubProvider):
+    """Applique le 400 documenté : refuse un raisonnement manquant."""
+
+    def chat(self, messages: list, tools: list, *, on_token=None) -> dict:
+        self.calls += 1
+        raise ProviderError(
+            "DeepSeek a refusé le tour : le raisonnement d'un tour précédent n'a pas été "
+            "renvoyé (mode thinking).",
+            status=400,
+            hint="reasoning_content absent d'un tour précédent",
+        )
 
 
 class PlainProvider:
@@ -77,12 +91,11 @@ REASONED = {
 
 
 # --------------------------------------------------------------------------- #
-# prédicat (contrat documenté)
+# prédicat (contrat documenté, gardé pour le diagnostic et les tests)
 # --------------------------------------------------------------------------- #
 def test_predicate_flags_a_replay_provider_when_an_assistant_message_lacks_reasoning() -> None:
     deepseek = StubProvider(replay=True)
     assert _reasoning_replay_unavailable(deepseek, history(GAP), TOOLS) is True
-    # Un tour sans appel d'outil compte aussi : la règle ne se limite pas aux tool_calls.
     assert "tool_calls" not in GAP
 
 
@@ -98,7 +111,6 @@ def test_predicate_is_false_for_a_valid_history() -> None:
 
 
 def test_predicate_is_false_without_declared_tools() -> None:
-    """Sans ``tools``, DeepSeek ignore le champ : rien à exiger."""
     deepseek = StubProvider(replay=True)
     assert _reasoning_replay_unavailable(deepseek, history(GAP), []) is False
 
@@ -111,12 +123,36 @@ def test_predicate_is_false_for_a_provider_outside_the_contract() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# chaîne : skip, bascule, transcript intact
+# chaîne : tentative d'abord, bascule seulement sur un refus 400 réel
 # --------------------------------------------------------------------------- #
-def test_incompatible_history_skips_deepseek_and_the_fallback_answers(
+def test_incompatible_history_is_attempted_first_and_answers() -> None:
+    """L'API réelle accepte (25/12) : le fournisseur reçoit la requête et répond."""
+    deepseek = StubProvider("réponse-deepseek", replay=True)
+    fallback = StubProvider("réponse-du-repli")
+    chain = chain_provider([("deepseek", deepseek), ("omnirouter", fallback)])
+
+    result = chain.chat(history(GAP), TOOLS)
+
+    assert result["content"] == "réponse-deepseek"
+    assert deepseek.calls == 1, "l'historique incomplet ne doit plus sauter d'office"
+    assert fallback.calls == 0
+
+
+def test_mixed_history_from_several_providers_is_attempted_first() -> None:
+    deepseek = StubProvider("réponse-deepseek", replay=True)
+    fallback = StubProvider("réponse-du-repli")
+    chain = chain_provider([("deepseek", deepseek), ("omnirouter", fallback)])
+
+    result = chain.chat(history(REASONED, GAP), TOOLS)
+
+    assert result["content"] == "réponse-deepseek"
+    assert deepseek.calls == 1 and fallback.calls == 0
+
+
+def test_a_400_replay_refusal_falls_back_and_names_the_reason(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    deepseek = StubProvider("deepseek-ne-doit-pas-répondre", replay=True)
+    deepseek = RefusingProvider("jamais", replay=True)
     fallback = StubProvider("réponse-du-repli")
     notices: List[str] = []
     chain = chain_provider([("deepseek", deepseek), ("omnirouter", fallback)], notices)
@@ -126,8 +162,8 @@ def test_incompatible_history_skips_deepseek_and_the_fallback_answers(
     result = chain.chat(messages, TOOLS)
 
     assert result["content"] == "réponse-du-repli"
-    assert deepseek.calls == 0, "un fournisseur incompatible ne doit pas être appelé"
-    assert fallback.calls == 1, "le fallback doit être réellement appelé après le skip"
+    assert deepseek.calls == 1, "le refus se constate sur un appel, pas sur une supposition"
+    assert fallback.calls == 1, "le fallback doit être réellement appelé après le refus"
     assert messages == before, "le transcript ne doit pas être modifié"
     err = capsys.readouterr().err
     assert "fallback: deepseek -> omnirouter" in err
@@ -147,20 +183,7 @@ def test_compatible_history_uses_deepseek_first() -> None:
     assert fallback.calls == 0
 
 
-def test_mixed_history_from_several_providers_triggers_the_skip() -> None:
-    """Un tour avec raisonnement et un tour sans : l'historique reste incompatible."""
-    deepseek = StubProvider("jamais", replay=True)
-    fallback = StubProvider("réponse-du-repli")
-    chain = chain_provider([("deepseek", deepseek), ("omnirouter", fallback)])
-
-    result = chain.chat(history(REASONED, GAP), TOOLS)
-
-    assert result["content"] == "réponse-du-repli"
-    assert deepseek.calls == 0
-    assert fallback.calls == 1
-
-
-def test_provider_outside_the_contract_is_not_skipped_even_with_a_gap() -> None:
+def test_provider_outside_the_contract_is_not_affected_by_a_gap() -> None:
     other = PlainProvider("réponse-directe")
     fallback = StubProvider("réponse-du-repli")
     chain = chain_provider([("omnirouter", other), ("deepseek", fallback)])
@@ -172,7 +195,7 @@ def test_provider_outside_the_contract_is_not_skipped_even_with_a_gap() -> None:
     assert fallback.calls == 0
 
 
-def test_without_tools_a_replay_provider_is_not_skipped() -> None:
+def test_without_tools_a_replay_provider_is_called_directly() -> None:
     deepseek = StubProvider("réponse-deepseek", replay=True)
     chain = chain_provider([("deepseek", deepseek)])
 
@@ -182,11 +205,11 @@ def test_without_tools_a_replay_provider_is_not_skipped() -> None:
     assert deepseek.calls == 1
 
 
-def test_each_incompatible_replay_provider_is_skipped_until_a_plain_one_answers(
+def test_each_refusing_provider_is_tried_until_a_plain_one_answers(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    first = StubProvider("jamais-1", replay=True)
-    second = StubProvider("jamais-2", replay=True)
+    first = RefusingProvider("jamais-1", replay=True)
+    second = RefusingProvider("jamais-2", replay=True)
     fallback = StubProvider("réponse-du-repli")
     notices: List[str] = []
     chain = chain_provider(
@@ -196,7 +219,7 @@ def test_each_incompatible_replay_provider_is_skipped_until_a_plain_one_answers(
     result = chain.chat(history(GAP), TOOLS)
 
     assert result["content"] == "réponse-du-repli"
-    assert first.calls == 0 and second.calls == 0
+    assert first.calls == 1 and second.calls == 1
     assert fallback.calls == 1
     err = capsys.readouterr().err
     assert "fallback: deepseek -> mockreplay" in err
@@ -204,8 +227,8 @@ def test_each_incompatible_replay_provider_is_skipped_until_a_plain_one_answers(
     assert len(notices) == 2
 
 
-def test_when_no_compatible_provider_remains_the_error_is_explicit() -> None:
-    deepseek = StubProvider("jamais", replay=True)
+def test_when_every_provider_refuses_the_error_is_explicit_and_actionable() -> None:
+    deepseek = RefusingProvider("jamais", replay=True)
     chain = chain_provider([("deepseek", deepseek)])
 
     with pytest.raises(ProviderError) as failure:
@@ -214,12 +237,57 @@ def test_when_no_compatible_provider_remains_the_error_is_explicit() -> None:
     message = str(failure.value)
     assert "deepseek" in message
     assert "reasoning_content" in message
-    assert deepseek.calls == 0
+    assert "/?panel=keys" in message, "le refus dit ou ajouter un fournisseur gratuit"
+    assert "ouvrez une nouvelle session" in message, "vouvoiement"
+    assert "ajoutez un fournisseur gratuit" in message, "vouvoiement"
+    assert "fournisseur refusé" in message
+    assert "sauté" not in message
+    assert deepseek.calls == 1
 
 
-def test_all_skipped_providers_are_named_in_the_final_error() -> None:
-    first = StubProvider("jamais-1", replay=True)
-    second = StubProvider("jamais-2", replay=True)
+def test_the_real_deepseek_provider_produces_the_replay_hint_and_the_chain_falls_back(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Contrat bout en bout avec le vrai DeepSeekProvider et le faux serveur 400."""
+    with FakeReasoningServer() as server:
+        direct = DeepSeekProvider(
+            model="deepseek-flash",
+            api_key="test-key-not-a-credential",
+            base_url=server.base_url,
+            timeout=10.0,
+        )
+        with pytest.raises(ProviderError) as refusal:
+            direct.chat(history(GAP), TOOLS)
+
+        assert refusal.value.status == 400
+        assert "reasoning_content" in str(refusal.value.hint or "").lower(), (
+            "le vrai provider doit classer le 400 et produire l'indice reasoning_content"
+        )
+        assert REQUESTS, "le faux serveur doit avoir reçu la requête réelle"
+
+        deepseek = DeepSeekProvider(
+            model="deepseek-flash",
+            api_key="test-key-not-a-credential",
+            base_url=server.base_url,
+            timeout=10.0,
+        )
+        fallback = StubProvider("réponse-du-repli")
+        notices: List[str] = []
+        chain = chain_provider([("deepseek", deepseek), ("omnirouter", fallback)], notices)
+
+        result = chain.chat(history(GAP), TOOLS)
+
+        assert result["content"] == "réponse-du-repli"
+        assert fallback.calls == 1, "le 400 réel du vrai provider doit déclencher la bascule"
+        assert notices and "raisonnement" in notices[0]
+        err = capsys.readouterr().err
+        assert "fallback: deepseek -> omnirouter" in err
+        assert "reasoning_content missing from history" in err
+
+
+def test_all_refusing_providers_are_named_in_the_final_error() -> None:
+    first = RefusingProvider("jamais-1", replay=True)
+    second = RefusingProvider("jamais-2", replay=True)
     chain = chain_provider([("deepseek", first), ("mockreplay", second)])
 
     with pytest.raises(ProviderError) as failure:
@@ -227,4 +295,4 @@ def test_all_skipped_providers_are_named_in_the_final_error() -> None:
 
     message = str(failure.value)
     assert "deepseek" in message and "mockreplay" in message
-    assert first.calls == 0 and second.calls == 0
+    assert first.calls == 1 and second.calls == 1

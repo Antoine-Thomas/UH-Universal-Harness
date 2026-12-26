@@ -130,7 +130,8 @@ class RouterProvider(Provider):
     def chat(self, messages: list[dict], tools: list[dict], *, on_token=None) -> dict:
         if not self.pool.states:
             raise ProviderError(
-                "no free provider configured yet: run `uh providers free` to add a key"
+                "aucun fournisseur gratuit configuré : ajoutez une clé dans le panneau "
+                "Fournisseurs (ouvrez /?panel=keys) ou lancez `uh providers free`"
             )
         self._check_remote()
 
