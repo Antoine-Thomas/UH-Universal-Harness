@@ -109,7 +109,12 @@ class ProviderError(RuntimeError):
 
     @property
     def reason(self) -> str:
-        """Short classified reason for fallback lines: ``429 rate limit``."""
+        """Short classified reason for fallback lines: ``429 rate limit``.
+
+        Sans statut HTTP ni kind réseau, un hint propre devient la raison classée
+        (jamais un extrait de requête) ; sans hint, le nom de la classe reste le
+        repli historique.
+        """
         if self.status is not None:
             from ..router.client import classify_status
 
@@ -117,7 +122,7 @@ class ProviderError(RuntimeError):
             return f"{base}: {self.hint}" if self.hint else base
         if self.kind in ("transport", "timeout"):
             return self.kind
-        return type(self).__name__
+        return self.hint or type(self).__name__
 
 
 #: Le drapeau qui donne à ``tools=None`` le sens « aucun outil ». Nommé côté UH

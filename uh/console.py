@@ -1885,6 +1885,13 @@ class _ChainProvider(Provider):
         replay_gap = any("reasoning_content missing" in error for error in errors)
         if len(self.chain) == 1 and first is not None and not replay_gap:
             raise first
+        replay_hint = (
+            "historique de raisonnement incomplet pour le fournisseur refusé : "
+            "ouvrez une nouvelle session ou ajoutez un fournisseur gratuit dans le "
+            "panneau Fournisseurs"
+            if replay_gap
+            else ""
+        )
         raise ProviderError(
             "all providers failed: "
             + "; ".join(errors)
@@ -1894,7 +1901,8 @@ class _ChainProvider(Provider):
                 "dans le panneau Fournisseurs (/?panel=keys)."
                 if replay_gap
                 else ""
-            )
+            ),
+            hint=replay_hint,
         )
 
 
