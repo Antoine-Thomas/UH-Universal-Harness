@@ -1002,7 +1002,9 @@ def test_a_model_pull_runs_in_the_background(
             assert empty.status_code == 400
 
             started = await http.post(
-                "/api/models/pull", json={"name": "qwen2.5:1.5b"}, headers=AUTH
+                "/api/models/pull",
+                json={"name": "qwen2.5:1.5b", "consent": True},
+                headers=AUTH,
             )
             assert started.status_code == 200
             assert started.json()["started"] is True

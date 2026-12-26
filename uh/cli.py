@@ -1276,6 +1276,7 @@ def _chat_namespace(**overrides) -> argparse.Namespace:
         new=False,
         debug=False,
         allow_terminal=False,
+        pull_default_model=False,
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -1573,7 +1574,41 @@ def _run_repl(session: console.ChatSession) -> int:
 
 def cmd_chat(args: argparse.Namespace) -> int:
     cfg = _load_config(args)
-    session, code = _build_chat_session(args, cfg)
+    pull_default_model = bool(getattr(args, "pull_default_model", False))
+    chain: list[tuple[str, Provider]] | None = None
+    model: str | None = None
+    if pull_default_model and not args.provider:
+        # Explicit flag: a first run with no provider may download the default
+        # model without asking; without the flag this command stays fail-closed
+        # and never reaches onboarding.
+        try:
+            chain, model = _build_chain(
+                None,
+                args.model or str(cfg.get("default_model") or "") or None,
+                str(cfg.get("omnirouter_model") or ""),
+                preferred=str(cfg.get("default_provider") or "") or None,
+            )
+        except ProviderError:
+            chain = None
+        if chain is None:
+            from . import onboarding
+
+            choice = onboarding.choose_provider(pull_default_model=True)
+            if choice is None:
+                print(
+                    "uh: no provider available - run `uh providers add <name>` or start Ollama.",
+                    file=sys.stderr,
+                )
+                return EXIT_FAILURE
+            try:
+                provider = _make_provider(choice.kind, choice.model)
+            except ProviderError as exc:
+                print(f"uh: {exc}", file=sys.stderr)
+                return EXIT_FAILURE
+            chain = [(choice.kind, provider)]
+            model = choice.model
+            print(f"uh: {choice.message}", file=sys.stderr)
+    session, code = _build_chat_session(args, cfg, chain=chain, model=model)
     if session is None:
         return code
     try:
@@ -1598,11 +1633,13 @@ def cmd_console(_args: argparse.Namespace) -> int:
     provider (local model, offer to pull one, local router, configured
     provider, or a guided key setup) before the console starts.
     """
+    pull_default_model = bool(getattr(_args, "pull_default_model", False))
     if not (sys.stdin is not None and sys.stdin.isatty()):
-        if banner.should_show():
-            print(banner.render())
-        build_parser().print_help()
-        return EXIT_OK
+        if not pull_default_model:
+            if banner.should_show():
+                print(banner.render())
+            build_parser().print_help()
+            return EXIT_OK
 
     cfg = _load_config(None)
     args = _chat_namespace()
@@ -1622,7 +1659,7 @@ def cmd_console(_args: argparse.Namespace) -> int:
     if chain is None:
         from . import onboarding
 
-        choice = onboarding.choose_provider()
+        choice = onboarding.choose_provider(pull_default_model=pull_default_model)
         if choice is None:
             print(
                 "uh: no provider available - run `uh providers add <name>` or start Ollama.",
@@ -2702,6 +2739,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="never call a remote provider, whatever the config says",
     )
     parser.add_argument(
+        "--pull-default-model",
+        action="store_true",
+        help="explicitly allow downloading qwen2.5:0.5b (~400 MB) on first run",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="print tracebacks instead of short errors",
@@ -2782,6 +2824,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-save",
         action="store_true",
         help="do not record the conversation in the store",
+    )
+    chat.add_argument(
+        "--pull-default-model",
+        action="store_true",
+        help="explicitly allow downloading qwen2.5:0.5b (~400 MB) on first run",
     )
 
     model = sub.add_parser("model", help="manage local models")
