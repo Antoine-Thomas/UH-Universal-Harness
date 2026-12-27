@@ -1572,15 +1572,58 @@ def _run_repl(session: console.ChatSession) -> int:
     return EXIT_OK
 
 
+def _remote_locked_for(args: argparse.Namespace) -> bool:
+    """True when --local-only / UH_ALLOW_REMOTE=0 forbids remote providers."""
+    from .router import policy as router_policy
+
+    return bool(getattr(args, "local_only", False) or router_policy.remote_locked())
+
+
+def _onboard_first_run(
+    *, pull_default_model: bool, local_only: bool
+) -> tuple[list[tuple[str, Provider]] | None, str | None]:
+    """Run onboarding before any fallback chain; return its one-provider chain."""
+    from . import onboarding
+
+    kwargs: dict[str, Any] = {"pull_default_model": pull_default_model}
+    if local_only:
+        kwargs["local_only"] = True
+    choice = onboarding.choose_provider(**kwargs)
+    if choice is None:
+        print(
+            "uh: no provider available - run `uh providers add <name>` or start Ollama.",
+            file=sys.stderr,
+        )
+        return None, None
+    try:
+        provider = _make_provider(choice.kind, choice.model)
+    except ProviderError as exc:
+        print(f"uh: {exc}", file=sys.stderr)
+        return None, None
+    print(f"uh: {choice.message}", file=sys.stderr)
+    return [(choice.kind, provider)], choice.model
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     cfg = _load_config(args)
     pull_default_model = bool(getattr(args, "pull_default_model", False))
+    local_only = _remote_locked_for(args)
+    from . import onboarding
+
     chain: list[tuple[str, Provider]] | None = None
     model: str | None = None
-    if pull_default_model and not args.provider:
-        # Explicit flag: a first run with no provider may download the default
-        # model without asking; without the flag this command stays fail-closed
-        # and never reaches onboarding.
+    first_run = pull_default_model and onboarding.first_run_requires_onboarding()
+    if not args.provider and (local_only or first_run):
+        # First run (or the global local-only lock): onboarding must decide before
+        # any fallback chain is built, so a configured gateway cannot bypass it.
+        chain, model = _onboard_first_run(
+            pull_default_model=pull_default_model, local_only=local_only
+        )
+        if chain is None:
+            return EXIT_FAILURE
+    elif pull_default_model and not args.provider:
+        # Explicit flag with an existing provider chain: keep the normal chain,
+        # and only fall back to onboarding when no chain is usable.
         try:
             chain, model = _build_chain(
                 None,
@@ -1591,23 +1634,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
         except ProviderError:
             chain = None
         if chain is None:
-            from . import onboarding
-
-            choice = onboarding.choose_provider(pull_default_model=True)
-            if choice is None:
-                print(
-                    "uh: no provider available - run `uh providers add <name>` or start Ollama.",
-                    file=sys.stderr,
-                )
+            chain, model = _onboard_first_run(pull_default_model=True, local_only=local_only)
+            if chain is None:
                 return EXIT_FAILURE
-            try:
-                provider = _make_provider(choice.kind, choice.model)
-            except ProviderError as exc:
-                print(f"uh: {exc}", file=sys.stderr)
-                return EXIT_FAILURE
-            chain = [(choice.kind, provider)]
-            model = choice.model
-            print(f"uh: {choice.message}", file=sys.stderr)
     session, code = _build_chat_session(args, cfg, chain=chain, model=model)
     if session is None:
         return code
@@ -1645,35 +1674,32 @@ def cmd_console(_args: argparse.Namespace) -> int:
     args = _chat_namespace()
     chain: list[tuple[str, Provider]] | None = None
     model: str | None = None
+    local_only = _remote_locked_for(_args)
+    from . import onboarding
 
-    try:
-        chain, model = _build_chain(
-            None,
-            str(cfg.get("default_model") or "") or None,
-            str(cfg.get("omnirouter_model") or ""),
-            preferred=str(cfg.get("default_provider") or "") or None,
+    if local_only or onboarding.first_run_requires_onboarding():
+        chain, model = _onboard_first_run(
+            pull_default_model=pull_default_model, local_only=local_only
         )
-    except ProviderError:
-        chain = None
-
-    if chain is None:
-        from . import onboarding
-
-        choice = onboarding.choose_provider(pull_default_model=pull_default_model)
-        if choice is None:
-            print(
-                "uh: no provider available - run `uh providers add <name>` or start Ollama.",
-                file=sys.stderr,
-            )
+        if chain is None:
             return EXIT_FAILURE
+    else:
         try:
-            provider = _make_provider(choice.kind, choice.model)
-        except ProviderError as exc:
-            print(f"uh: {exc}", file=sys.stderr)
-            return EXIT_FAILURE
-        chain = [(choice.kind, provider)]
-        model = choice.model
-        print(f"uh: {choice.message}", file=sys.stderr)
+            chain, model = _build_chain(
+                None,
+                str(cfg.get("default_model") or "") or None,
+                str(cfg.get("omnirouter_model") or ""),
+                preferred=str(cfg.get("default_provider") or "") or None,
+            )
+        except ProviderError:
+            chain = None
+
+        if chain is None:
+            chain, model = _onboard_first_run(
+                pull_default_model=pull_default_model, local_only=local_only
+            )
+            if chain is None:
+                return EXIT_FAILURE
 
     session, code = _build_chat_session(args, cfg, chain=chain, model=model)
     if session is None:

@@ -186,6 +186,11 @@ def _is_interactive(input_fn: Callable[[str], str], interactive: Optional[bool])
     return bool(getattr(sys.stdin, "isatty", lambda: False)())
 
 
+def first_run_requires_onboarding() -> bool:
+    """True when Ollama answers but has no local model installed."""
+    return not _ollama_models() and _ollama_is_up()
+
+
 def choose_provider(
     *,
     stream=None,
@@ -196,9 +201,18 @@ def choose_provider(
     keys_reader: Callable[[], dict] = keys_mod.read_providers,
     pull_default_model: bool = False,
     interactive: Optional[bool] = None,
+    local_only: bool = False,
 ) -> Optional[Choice]:
     """Pick a provider for the first console run. ``None`` when nothing works."""
     err = stream if stream is not None else sys.stderr
+    remote_locked = bool(local_only)
+    if not remote_locked:
+        try:
+            from .router.policy import remote_locked as remote_access_locked
+
+            remote_locked = remote_access_locked()
+        except Exception:  # noqa: BLE001 - a missing policy must not unlock remote
+            remote_locked = True
 
     def say(text: str) -> None:
         print(text, file=err)
@@ -254,7 +268,7 @@ def choose_provider(
             return Choice("ollama", name, "ollama-pulled", f"pulled {name}")
 
     # c. a local gateway already serving models
-    if router_probe():
+    if not remote_locked and router_probe():
         return Choice(
             "omnirouter", OMNIROUTER_DEFAULT_MODEL, "omnirouter", "using local OmniRouter"
         )
@@ -265,20 +279,23 @@ def choose_provider(
     if configured:
         from .providers_admin import local_provider_answers, provider_is_local
 
-        usable = {
-            kind: entry
-            for kind, entry in configured.items()
-            if not (
-                provider_is_local(kind, (entry or {}).get("base_url"))
-                and not local_provider_answers((entry or {}).get("base_url"))
-            )
-        }
+        usable = {}
+        for kind, entry in configured.items():
+            base_url = (entry or {}).get("base_url")
+            local = provider_is_local(kind, base_url)
+            if remote_locked and not local:
+                continue
+            if local and not local_provider_answers(base_url):
+                continue
+            usable[kind] = entry
         if usable:
             kind = sorted(usable)[0]
             model = usable[kind].get("model") or ""
             return Choice(kind, model, "user-provider", f"using configured provider {kind}")
 
     # e. guided setup
+    if remote_locked:
+        return None
     return _guided(stream=err, input_fn=input_fn)
 
 
