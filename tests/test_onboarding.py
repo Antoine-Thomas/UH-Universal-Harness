@@ -287,18 +287,27 @@ def test_the_cli_chat_with_the_flag_onboards_on_first_run(
     monkeypatch.setattr(cli, "_build_chat_session", fake_session)
     assert cli.main(["chat", "--once"]) == 0
     assert seen == [], "without the flag chat never onboards or downloads"
-    assert cli.main(["chat", "--once", "--pull-default-model"]) == 0
-    assert seen == [True]
-    assert captured["model"] == "qwen2.5:0.5b"
+    for argv in (
+        ["chat", "--once", "--pull-default-model"],
+        ["--pull-default-model", "chat", "--once"],
+    ):
+        seen.clear()
+        captured.clear()
+        assert cli.main(argv) == 0
+        assert seen == [True], f"the flag was lost for {argv}"
+        assert captured["model"] == "qwen2.5:0.5b"
 
 
 def test_the_cli_parser_exposes_pull_default_model() -> None:
     from uh import cli
 
-    args = cli.build_parser().parse_args(["--pull-default-model"])
-    assert args.pull_default_model is True
-    chat_args = cli.build_parser().parse_args(["chat", "--pull-default-model"])
-    assert chat_args.pull_default_model is True
+    parser = cli.build_parser()
+    assert parser.parse_args(["--pull-default-model"]).pull_default_model is True
+    after = parser.parse_args(["chat", "--pull-default-model"])
+    assert after.pull_default_model is True
+    before = parser.parse_args(["--pull-default-model", "chat"])
+    assert before.pull_default_model is True, "the chat subparser must not reset the root flag"
+    assert parser.parse_args(["chat"]).pull_default_model is False
 
 
 def test_branch_b_pull_failure_falls_through_to_the_router(
