@@ -3,17 +3,19 @@
 Resolution order, first hit wins:
 
 a. Ollama reachable **with** at least one model -> use the first one;
-b. Ollama reachable, no model -> pull the zero-config model
-   (``ZERO_CONFIG_MODEL``), announced on stderr, no prompt;
+b. Ollama reachable, no model -> ask before pulling the zero-config model
+   (``ZERO_CONFIG_MODEL``); ``--pull-default-model`` skips the question, a
+   remembered refusal skips the download, and a non-interactive run never pulls
+   without that flag;
 c. a local OmniRouter gateway that answers ``GET /v1/models`` -> use it;
 d. a provider the user already added with ``uh providers add`` -> use it;
 e. nothing available -> guided assistant: show where to get a free key, take
    the values, store them in ``$UH_HOME/keys.toml`` (0600).
 
-The zero-config pull is automatic but announced; nothing is ever *sent* to a
-remote provider without consent, and the guided setup still asks before
-writing. Every probe is short-timeout: onboarding must never hang a console
-that has a working setup.
+A refusal is stored in ``$UH_HOME/onboarding.json`` so the next launch does not
+ask again. Nothing is ever downloaded, *sent* to a remote provider, or written
+without consent. Every probe is short-timeout: onboarding must never hang a
+console that has a working setup.
 
 The size shown for a model is approximate: a remote model's exact size is not
 knowable before the pull (Ollama answers 404 on ``/api/show`` for a model that
@@ -22,11 +24,14 @@ is not local).
 
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
 from . import keys as keys_mod
+from .config import uh_home
 from .providers import ProviderError
 from .providers.ollama import list_models, pull_model
 from .providers.omnirouter import DEFAULT_MODEL as OMNIROUTER_DEFAULT_MODEL
@@ -41,7 +46,7 @@ from .providers.omnirouter import list_remote_models
 # console now nudges once when a post-tool answer comes back empty
 # (console.run_text), which covers the measured failure mode. Re-measure if
 # the nudge ever goes away.
-ZERO_CONFIG_MODEL = ("qwen2.5:0.5b", "~400 MB")
+ZERO_CONFIG_MODEL = ("qwen2.5:0.5b", "~400 Mo")
 
 FREE_KEY_HINTS: tuple[tuple[str, str], ...] = (
     ("OpenRouter", "https://openrouter.ai/keys"),
@@ -81,6 +86,106 @@ def _ask(prompt: str, input_fn: Callable[[str], str]) -> str:
         return ""
 
 
+def refusal_path() -> Path:
+    """Where the remembered default-model refusal lives (outside config.toml)."""
+    return uh_home() / "onboarding.json"
+
+
+def default_model_refused() -> bool:
+    """True when the operator already refused the zero-config download."""
+    try:
+        payload = json.loads(refusal_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(payload, dict) and payload.get("default_model_refused") is True)
+
+
+def remember_default_model_refusal() -> Path:
+    """Persist the refusal in ``$UH_HOME/onboarding.json`` and return its path."""
+    path = refusal_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict = {}
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(existing, dict):
+            payload.update(existing)
+    except (OSError, ValueError):
+        pass
+    payload["default_model_refused"] = True
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _accepted(answer: str) -> bool:
+    return answer.strip().lower() in {"o", "oui", "y", "yes"}
+
+
+def _refused(answer: str) -> bool:
+    return answer.strip().lower() in {"n", "non"}
+
+
+def _format_bytes(value: float) -> str:
+    if value >= 1_000_000_000:
+        return f"{value / 1_000_000_000:.1f} Go"
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f} Mo"
+    if value >= 1_000:
+        return f"{value / 1_000:.1f} Ko"
+    return f"{int(value)} o"
+
+
+def _pull_with_progress(
+    name: str,
+    pull: Callable[[str, Callable[[dict], None]], None],
+    stream,
+) -> bool:
+    """Download ``name`` and print the progression Ollama reports; never lie on failure."""
+    last_line: list[str] = []
+
+    def report(event: dict) -> None:
+        if not isinstance(event, dict):
+            return
+        status = str(event.get("status") or "").strip()
+        completed = event.get("completed")
+        total = event.get("total")
+        if (
+            isinstance(completed, (int, float))
+            and not isinstance(completed, bool)
+            and isinstance(total, (int, float))
+            and not isinstance(total, bool)
+            and total > 0
+        ):
+            percent = max(0, min(100, int(completed * 100 / total)))
+            line = (
+                f"  {status or 'téléchargement'} : {percent}% "
+                f"({_format_bytes(float(completed))} / {_format_bytes(float(total))})"
+            )
+        elif status:
+            line = f"  {status}"
+        else:
+            return
+        if last_line and last_line[-1] == line:
+            return
+        last_line.append(line)
+        print(line, file=stream)
+
+    try:
+        pull(name, report)
+    except ProviderError as exc:
+        print(f"  échec du téléchargement : {exc}", file=stream)
+        return False
+    return True
+
+
+def _is_interactive(input_fn: Callable[[str], str], interactive: Optional[bool]) -> bool:
+    if interactive is not None:
+        return bool(interactive)
+    if input_fn is not input:
+        # Injected input is the test/embedding path: it exists to answer the prompt.
+        return True
+    return bool(getattr(sys.stdin, "isatty", lambda: False)())
+
+
 def choose_provider(
     *,
     stream=None,
@@ -89,6 +194,8 @@ def choose_provider(
     router_probe: Callable[[], bool] = _omnirouter_ready,
     pull: Callable[[str, Callable[[dict], None]], None] = pull_model,
     keys_reader: Callable[[], dict] = keys_mod.read_providers,
+    pull_default_model: bool = False,
+    interactive: Optional[bool] = None,
 ) -> Optional[Choice]:
     """Pick a provider for the first console run. ``None`` when nothing works."""
     err = stream if stream is not None else sys.stderr
@@ -101,16 +208,49 @@ def choose_provider(
     if models:
         return Choice("ollama", models[0], "ollama-existing", f"using local model {models[0]}")
 
-    # b. Ollama up but empty: pull the zero-config model, announced, automatic
+    # b. Ollama up but empty: never download without consent or an explicit flag.
     if _ollama_is_up():
         name, size = ZERO_CONFIG_MODEL
-        say("Ollama is running but no model is installed.")
-        say(f"  downloading {name} ({size}, approximate) so you can start right away ...")
-        try:
-            pull(name, lambda event: None)
-        except ProviderError as exc:
-            say(f"  pull failed: {exc}")
+        should_pull = False
+        if pull_default_model:
+            say(f"Option --pull-default-model : téléchargement de {name} ({size}) ...")
+            should_pull = True
+        elif default_model_refused():
+            say(
+                f"Téléchargement de {name} ignoré : refus mémorisé "
+                "(relancez avec --pull-default-model pour l'autoriser)."
+            )
+        elif _is_interactive(input_fn, interactive):
+            answer = _ask(
+                f"Aucun modèle local trouvé. Télécharger {name} ({size}) ? [o/N] ",
+                input_fn,
+            )
+            if _accepted(answer):
+                say(f"Téléchargement de {name} ({size}) ...")
+                should_pull = True
+            elif _refused(answer):
+                try:
+                    path = remember_default_model_refusal()
+                except OSError as exc:
+                    say(
+                        "Téléchargement refusé : rien n'a été téléchargé. "
+                        f"Refus non mémorisé ({type(exc).__name__}: {exc})."
+                    )
+                else:
+                    say(
+                        f"Téléchargement refusé : rien n'a été téléchargé. Refus mémorisé dans {path}."
+                    )
+            else:
+                say(
+                    "Téléchargement non lancé (pas maintenant) : rien n'a été téléchargé. "
+                    "Répondez « o » pour télécharger ou « n » pour refuser durablement."
+                )
         else:
+            say(
+                f"Aucun modèle local trouvé : téléchargement de {name} non lancé en mode "
+                "non interactif (ajoutez --pull-default-model pour l'autoriser)."
+            )
+        if should_pull and _pull_with_progress(name, pull, err):
             return Choice("ollama", name, "ollama-pulled", f"pulled {name}")
 
     # c. a local gateway already serving models

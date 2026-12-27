@@ -4480,7 +4480,7 @@ async function loadCapabilities() {
           pull.textContent = "démarrage…";
           await api("/api/models/pull", {
             method: "POST",
-            body: JSON.stringify({ name: data.recommended_model }),
+            body: JSON.stringify({ name: data.recommended_model, consent: true }),
           });
           setTimeout(() => loadCapabilities().catch(() => {}), 3000);
         });
@@ -9062,6 +9062,14 @@ const OLLAMA_DOWNLOAD = "https://ollama.com/download";
 const TGI_DOCS = "https://huggingface.co/docs/text-generation-inference";
 const SMALL_LOCAL_MODEL = "qwen2.5:0.5b";
 
+function localModelSize(value) {
+  const number = Number(value) || 0;
+  if (number >= 1e9) return `${(number / 1e9).toFixed(1)} Go`;
+  if (number >= 1e6) return `${(number / 1e6).toFixed(1)} Mo`;
+  if (number >= 1e3) return `${(number / 1e3).toFixed(1)} Ko`;
+  return `${Math.round(number)} o`;
+}
+
 function localLink(href, label, primary = false) {
   const link = document.createElement("a");
   link.href = href;
@@ -9138,30 +9146,109 @@ async function loadLocalPanel() {
   if (ollama.running) {
     const models = ollama.models || [];
     if (!models.length) {
-      guide.appendChild(
+      const defaultModel = (setup && setup.default_model) || {};
+      const modelSize = defaultModel.size || "~400 Mo";
+      const card = el("section", "consent-card");
+      card.dataset.consent = "default-model";
+      card.appendChild(el("h4", null, "Télécharger un modèle local ?"));
+      card.appendChild(
         el(
           "p",
           "data-note",
-          "Aucun modèle téléchargé : prenez le plus petit pour démarrer tout de suite."
+          `Aucun modèle local n'est installé. Télécharger ${SMALL_LOCAL_MODEL} (${modelSize}) pour démarrer ? Rien n'est téléchargé avant votre clic.`
         )
       );
-      const pull = el("button", "data-button primary", `Télécharger ${SMALL_LOCAL_MODEL} (~400 Mo)`);
+      if (defaultModel.refused) {
+        card.appendChild(
+          el("p", "panel-hint", "Vous avez déjà refusé ce téléchargement ; vous pouvez le lancer plus tard depuis l'onglet Modèles.")
+        );
+      }
+      const actions = el("div", "local-actions");
+      const note = el("p", "panel-hint", "");
+      const pull = el("button", "data-button primary", `Télécharger ${SMALL_LOCAL_MODEL} (${modelSize})`);
       pull.type = "button";
+      const later = el("button", "ghost", "Pas maintenant");
+      later.type = "button";
+      let timer = null;
+      const stopTimer = () => {
+        if (timer !== null) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+      };
+      const showProgress = (state) => {
+        const progress = (state.pull_progress || {})[SMALL_LOCAL_MODEL];
+        const error = (state.pull_errors || {})[SMALL_LOCAL_MODEL];
+        if (error) {
+          note.textContent = `échec du téléchargement : ${error}`;
+          note.className = "panel-hint warn";
+          pull.textContent = `Télécharger ${SMALL_LOCAL_MODEL} (${modelSize})`;
+          pull.disabled = false;
+          stopTimer();
+          return;
+        }
+        if ((state.pulling || []).includes(SMALL_LOCAL_MODEL)) {
+          if (progress && progress.total > 0) {
+            const percent = Math.min(100, Math.floor((progress.completed * 100) / progress.total));
+            note.textContent = `${percent}% (${localModelSize(progress.completed)} / ${localModelSize(progress.total)})`;
+          } else {
+            note.textContent = "téléchargement en cours…";
+          }
+          return;
+        }
+        note.textContent = "téléchargement terminé ou interrompu — vérifiez l'onglet Modèles.";
+        note.className = "panel-hint";
+        stopTimer();
+      };
       pull.addEventListener("click", async () => {
         pull.disabled = true;
         pull.textContent = "téléchargement lancé…";
+        note.textContent = "";
         try {
           await api("/api/models/pull", {
             method: "POST",
-            body: JSON.stringify({ name: SMALL_LOCAL_MODEL }),
+            body: JSON.stringify({ name: SMALL_LOCAL_MODEL, consent: true }),
           });
-          pull.textContent = "téléchargé (regardez l'onglet Modèles)";
+          stopTimer();
+          timer = window.setInterval(async () => {
+            try {
+              showProgress(await api("/api/models"));
+            } catch (error) {
+              note.textContent = `progression indisponible : ${error.message}`;
+              stopTimer();
+            }
+          }, 1000);
         } catch (error) {
-          pull.textContent = `refusé : ${error.message}`;
+          note.textContent = `téléchargement refusé : ${error.message}`;
+          note.className = "panel-hint warn";
+          pull.textContent = `Télécharger ${SMALL_LOCAL_MODEL} (${modelSize})`;
           pull.disabled = false;
         }
       });
-      guide.appendChild(pull);
+      later.addEventListener("click", async () => {
+        try {
+          const result = await api("/api/setup/default-model/refused", {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          if (result && result.remembered === true) {
+            note.textContent = "Refus mémorisé. Aucun téléchargement n'a été lancé.";
+            note.className = "panel-hint";
+            later.disabled = true;
+          } else {
+            const reason = (result && result.error) || "erreur inconnue";
+            note.textContent = `Refus non mémorisé : ${reason}. Aucun téléchargement n'a été lancé.`;
+            note.className = "panel-hint warn";
+          }
+        } catch (error) {
+          note.textContent = `refus non enregistré : ${error.message}`;
+          note.className = "panel-hint warn";
+        }
+      });
+      actions.append(pull, later);
+      card.appendChild(actions);
+      card.appendChild(note);
+      guide.appendChild(card);
     } else {
       // The row is the button. A "Utiliser" per line duplicated the header menu,
       // and a third way to say the same thing is a third thing to explain.

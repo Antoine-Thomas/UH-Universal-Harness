@@ -755,6 +755,8 @@ def create_app(
     app.state.active = {}  # dict[str, ChatSession]: in-flight turns
     app.state.session_models = {}  # dict[str, tuple[str, str]]: per-session model
     app.state.pulling = set()  # model names a background `ollama pull` is fetching
+    app.state.pull_errors = {}
+    app.state.pull_progress = {}
     app.state.settings = type(
         "Settings",
         (),
@@ -4244,6 +4246,7 @@ def create_app(
         """Is the machine able to answer a turn at all, and what would it take?"""
         from .. import ollama_spawn
         from ..config import load as load_config
+        from ..onboarding import ZERO_CONFIG_MODEL, default_model_refused
         from ..providers_admin import catalog, read_providers
 
         cfg = load_config()
@@ -4252,6 +4255,7 @@ def create_app(
         configured = read_providers()
         keyed = sorted(name for name, entry in configured.items() if entry.get("keys"))
         need = not bool(ollama.get("running")) and not keyed
+        default_name, default_size = ZERO_CONFIG_MODEL
         return {
             "needed": need,
             "provider": provider,
@@ -4261,9 +4265,26 @@ def create_app(
                 "installed": bool(ollama.get("installed")),
                 "models": list(ollama.get("models") or [])[:12],
             },
+            "default_model": {
+                "name": default_name,
+                "size": default_size,
+                "refused": bool(default_model_refused()),
+                "pulling": default_name in app.state.pulling,
+            },
             "cloud": sorted(catalog()),
             "huggingface_models": _HF_MODELS,
         }
+
+    @app.post("/api/setup/default-model/refused", dependencies=[Depends(require_token)])
+    async def refuse_default_model() -> dict:
+        """Remember a cockpit refusal so the default model is not proposed again as automatic."""
+        from .. import onboarding
+
+        try:
+            path = await asyncio.to_thread(onboarding.remember_default_model_refusal)
+        except OSError as exc:
+            return {"remembered": False, "error": str(exc)}
+        return {"remembered": True, "path": str(path)}
 
     @app.post("/api/setup", dependencies=[Depends(require_token)])
     async def setup_apply(payload: Annotated[dict, Body()]) -> dict:
@@ -4884,31 +4905,51 @@ def create_app(
             "ollama": local,
             "providers": all_provider_kinds(),
             "pulling": sorted(app.state.pulling),
+            "pull_progress": dict(app.state.pull_progress),
+            "pull_errors": dict(app.state.pull_errors),
         }
 
     @app.post("/api/models/pull", dependencies=[Depends(require_token)])
     async def pull_model_endpoint(payload: dict) -> dict:
-        """Start `ollama pull` in a background thread; the UI polls /api/models.
+        """Start `ollama pull` after the operator's explicit click; the UI polls /api/models.
 
+        The route never starts a download on its own; the request is the consent.
         Two at a time at most: three concurrent pulls saturate a home connection
         and the browser cannot show progress for any of them anyway.
         """
         name = str((payload or {}).get("name") or "").strip()
         if not name:
             raise HTTPException(status_code=400, detail="name is required")
+        if payload.get("consent") is not True:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "téléchargement refusé : le consentement explicite "
+                    "(bouton « Télécharger ») est obligatoire"
+                ),
+            )
         if name in app.state.pulling:
             return {"started": False, "name": name, "reason": "already pulling"}
         if len(app.state.pulling) >= 2:
             raise HTTPException(status_code=429, detail="two downloads are already running")
         app.state.pulling.add(name)
+        app.state.pull_errors.pop(name, None)
+        app.state.pull_progress.pop(name, None)
 
         def work() -> None:
             from ..providers.ollama import pull_model
 
             try:
-                pull_model(name, on_event=lambda event: None)
-            except ProviderError:
-                pass  # a failed pull is visible as "not installed", not as a crash
+                pull_model(
+                    name,
+                    on_event=lambda event: app.state.pull_progress.__setitem__(
+                        name, event if isinstance(event, dict) else {}
+                    ),
+                )
+            except ProviderError as exc:
+                app.state.pull_errors[name] = str(exc)
+            else:
+                app.state.pull_errors.pop(name, None)
             finally:
                 app.state.pulling.discard(name)
 

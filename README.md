@@ -107,9 +107,11 @@ is kept.
 
 ## First run
 
-Nothing configured, in order: an installed Ollama model; else `qwen2.5:0.5b` pulled
-automatically (~400 MB, smallest tool-capable); else a local OmniRouter gateway; else a provider
-you added; else a guided setup that explains where to get a free key and stores it in
+Nothing configured, in order: an installed Ollama model; else UH asks before downloading
+`qwen2.5:0.5b` (~400 MB, smallest tool-capable) — answer `o` to download, `N` to refuse and
+remember that refusal; `uh --pull-default-model` allows the download without asking, and a
+non-interactive run never downloads without that flag; else a local OmniRouter gateway; else a
+provider you added; else a guided setup that explains where to get a free key and stores it in
 `$UH_HOME/keys.toml` (mode 0600). UH ships **no key**: a published key is a stolen key.
 
 ```bash

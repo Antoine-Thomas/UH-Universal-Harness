@@ -22,6 +22,22 @@ pip install -e ".[dev]"
 uh --version
 ```
 
+## First run and the default model
+
+When Ollama is running without a model, UH asks before downloading `qwen2.5:0.5b` (~400 MB):
+
+```text
+Aucun modèle local trouvé. Télécharger qwen2.5:0.5b (~400 Mo) ? [o/N]
+```
+
+- `o` downloads it with progress; `N` (the default) downloads nothing and remembers the
+  refusal in `$UH_HOME/onboarding.json`.
+- `uh --pull-default-model` is the explicit flag that allows the download without asking.
+- In a non-interactive shell (no TTY), UH never downloads without `--pull-default-model`.
+- UH stays usable after a refusal: use another configured provider, or `uh model pull` later.
+- In the cockpit, the local panel shows a consent card with the model and its size; nothing is
+  downloaded before the click on the button.
+
 ## Upgrade
 
 ```bash

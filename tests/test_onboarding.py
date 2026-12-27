@@ -32,7 +32,7 @@ def test_branch_a_uses_an_installed_model(home: Path) -> None:
     assert (choice.kind, choice.model, choice.source) == ("ollama", "qwen3:8b", "ollama-existing")
 
 
-def test_branch_b_pulls_the_zero_config_model_without_asking(
+def test_branch_b_asks_before_downloading_and_remembers_a_refusal(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
@@ -49,17 +49,256 @@ def test_branch_b_pulls_the_zero_config_model_without_asking(
         input_fn=fake_input,
         ollama_probe=lambda: [],
         pull=lambda name, cb: pulled.append(name),
-        router_probe=lambda: False,
+        router_probe=lambda: True,
         keys_reader=lambda: {},
     )
 
-    assert choice is not None and choice.source == "ollama-pulled"
-    assert pulled == [choice.model] == [onboarding.ZERO_CONFIG_MODEL[0]]
-    assert choice.model == "qwen2.5:0.5b"
-    assert asked == [], "the zero-config pull is automatic: no prompt"
+    assert choice is not None and choice.kind == "omnirouter"
+    assert pulled == [], "a refusal must not download anything"
+    assert (
+        asked
+        and "Aucun modèle local trouvé. Télécharger qwen2.5:0.5b (~400 Mo) ? [o/N]" in asked[0]
+    )
+    assert onboarding.default_model_refused()
     output = stream.getvalue()
-    assert "downloading qwen2.5:0.5b" in output
-    assert "~400 MB" in output  # the size is announced before the download
+    assert "Téléchargement refusé" in output
+    assert "Refus mémorisé" in output
+
+    # Second launch: the remembered refusal is not asked again.
+    again_asked: list[str] = []
+    again = onboarding.choose_provider(
+        stream=io.StringIO(),
+        input_fn=lambda prompt: again_asked.append(prompt) or "o",
+        ollama_probe=lambda: [],
+        pull=lambda name, cb: pulled.append(name),
+        router_probe=lambda: True,
+        keys_reader=lambda: {},
+    )
+    assert again is not None and again.kind == "omnirouter"
+    assert again_asked == [] and pulled == []
+
+
+@pytest.mark.parametrize("answer", ["", "   ", "peut-être", "no"])
+def test_an_empty_or_unclear_answer_is_not_remembered(
+    home: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
+    pulled: list[str] = []
+    stream = io.StringIO()
+
+    choice = onboarding.choose_provider(
+        stream=stream,
+        input_fn=lambda prompt: answer,
+        ollama_probe=lambda: [],
+        pull=lambda name, cb: pulled.append(name),
+        router_probe=lambda: True,
+        keys_reader=lambda: {},
+    )
+
+    assert choice is not None and choice.kind == "omnirouter"
+    assert pulled == []
+    assert not onboarding.default_model_refused(), "seul un refus explicite est mémorisé"
+    assert not (home / "onboarding.json").exists()
+    assert "pas maintenant" in stream.getvalue()
+
+
+def test_eof_at_the_prompt_is_not_remembered(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
+    pulled: list[str] = []
+    stream = io.StringIO()
+
+    def eof(prompt: str) -> str:
+        raise EOFError
+
+    choice = onboarding.choose_provider(
+        stream=stream,
+        input_fn=eof,
+        ollama_probe=lambda: [],
+        pull=lambda name, cb: pulled.append(name),
+        router_probe=lambda: True,
+        keys_reader=lambda: {},
+    )
+
+    assert choice is not None and choice.kind == "omnirouter"
+    assert pulled == []
+    assert not onboarding.default_model_refused()
+    assert not (home / "onboarding.json").exists()
+    assert "pas maintenant" in stream.getvalue()
+
+
+def test_branch_b_pulls_after_an_explicit_yes_with_progress(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
+    pulled: list[str] = []
+
+    def fake_pull(name: str, cb) -> None:
+        pulled.append(name)
+        cb({"status": "pulling", "completed": 200_000_000, "total": 400_000_000})
+
+    stream = io.StringIO()
+    choice = onboarding.choose_provider(
+        stream=stream,
+        input_fn=lambda prompt: "o",
+        ollama_probe=lambda: [],
+        pull=fake_pull,
+        router_probe=lambda: True,
+        keys_reader=lambda: {},
+    )
+
+    assert choice is not None
+    assert (choice.kind, choice.model, choice.source) == (
+        "ollama",
+        "qwen2.5:0.5b",
+        "ollama-pulled",
+    )
+    assert pulled == ["qwen2.5:0.5b"]
+    output = stream.getvalue()
+    assert "50%" in output and "200.0 Mo" in output and "400.0 Mo" in output
+
+
+def test_branch_b_non_interactive_without_flag_never_downloads(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    pulled: list[str] = []
+    stream = io.StringIO()
+
+    choice = onboarding.choose_provider(
+        stream=stream,
+        ollama_probe=lambda: [],
+        pull=lambda name, cb: pulled.append(name),
+        router_probe=lambda: True,
+        keys_reader=lambda: {},
+    )
+
+    assert choice is not None and choice.kind == "omnirouter"
+    assert pulled == []
+    assert not onboarding.default_model_refused(), "non-interactive skip is not a refusal"
+    assert "non interactif" in stream.getvalue()
+
+
+def test_branch_b_explicit_flag_downloads_without_prompt(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    pulled: list[str] = []
+    stream = io.StringIO()
+
+    choice = onboarding.choose_provider(
+        stream=stream,
+        ollama_probe=lambda: [],
+        pull=lambda name, cb: pulled.append(name),
+        router_probe=lambda: False,
+        keys_reader=lambda: {},
+        pull_default_model=True,
+    )
+
+    assert choice is not None and choice.source == "ollama-pulled"
+    assert pulled == ["qwen2.5:0.5b"]
+    assert "--pull-default-model" in stream.getvalue()
+
+
+def test_a_refusal_write_failure_is_reported_without_blocking(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(onboarding, "_ollama_is_up", lambda: True)
+
+    def broken_refusal() -> Path:
+        raise OSError("disque en lecture seule")
+
+    monkeypatch.setattr(onboarding, "remember_default_model_refusal", broken_refusal)
+    pulled: list[str] = []
+    stream = io.StringIO()
+    choice = onboarding.choose_provider(
+        stream=stream,
+        input_fn=lambda prompt: "n",
+        ollama_probe=lambda: [],
+        pull=lambda name, cb: pulled.append(name),
+        router_probe=lambda: True,
+        keys_reader=lambda: {},
+    )
+    assert choice is not None and choice.kind == "omnirouter"
+    assert pulled == []
+    output = stream.getvalue()
+    assert "Refus non mémorisé" in output and "disque en lecture seule" in output
+    assert "Refus mémorisé" not in output
+
+
+def test_the_cli_console_noninteractive_only_onboards_with_the_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from uh import cli
+
+    monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    seen: list[bool] = []
+
+    def fake_choose(*, pull_default_model: bool = False) -> onboarding.Choice:
+        seen.append(pull_default_model)
+        return onboarding.Choice("ollama", "qwen2.5:0.5b", "ollama-pulled", "pulled")
+
+    monkeypatch.setattr(onboarding, "choose_provider", fake_choose)
+    monkeypatch.setattr(
+        cli, "_build_chain", lambda *a, **k: (_ for _ in ()).throw(ProviderError("none"))
+    )
+    monkeypatch.setattr(cli, "_make_provider", lambda kind, model: object())
+    captured: dict[str, object] = {}
+
+    def fake_session(args, cfg, *, chain=None, model=None, announce=True):
+        captured["model"] = model
+        return None, 0
+
+    monkeypatch.setattr(cli, "_build_chat_session", fake_session)
+    assert cli.main([]) == 0
+    assert seen == [], "piped uh must stay help-only without the explicit flag"
+    assert cli.main(["--pull-default-model"]) == 0
+    assert seen == [True]
+    assert captured["model"] == "qwen2.5:0.5b"
+
+
+def test_the_cli_chat_with_the_flag_onboards_on_first_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from uh import cli
+
+    monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    seen: list[bool] = []
+
+    def fake_choose(*, pull_default_model: bool = False) -> onboarding.Choice:
+        seen.append(pull_default_model)
+        return onboarding.Choice("ollama", "qwen2.5:0.5b", "ollama-pulled", "pulled")
+
+    monkeypatch.setattr(onboarding, "choose_provider", fake_choose)
+    monkeypatch.setattr(cli, "_load_config", lambda args: {})
+    monkeypatch.setattr(
+        cli, "_build_chain", lambda *a, **k: (_ for _ in ()).throw(ProviderError("none"))
+    )
+    monkeypatch.setattr(cli, "_make_provider", lambda kind, model: object())
+    captured: dict[str, object] = {}
+
+    def fake_session(args, cfg, *, chain=None, model=None, announce=True):
+        captured["model"] = model
+        return None, 0
+
+    monkeypatch.setattr(cli, "_build_chat_session", fake_session)
+    assert cli.main(["chat", "--once"]) == 0
+    assert seen == [], "without the flag chat never onboards or downloads"
+    assert cli.main(["chat", "--once", "--pull-default-model"]) == 0
+    assert seen == [True]
+    assert captured["model"] == "qwen2.5:0.5b"
+
+
+def test_the_cli_parser_exposes_pull_default_model() -> None:
+    from uh import cli
+
+    args = cli.build_parser().parse_args(["--pull-default-model"])
+    assert args.pull_default_model is True
+    chat_args = cli.build_parser().parse_args(["chat", "--pull-default-model"])
+    assert chat_args.pull_default_model is True
 
 
 def test_branch_b_pull_failure_falls_through_to_the_router(
@@ -73,13 +312,14 @@ def test_branch_b_pull_failure_falls_through_to_the_router(
     stream = io.StringIO()
     choice = onboarding.choose_provider(
         stream=stream,
+        input_fn=lambda prompt: "o",
         ollama_probe=lambda: [],
         pull=failing_pull,
         router_probe=lambda: True,
         keys_reader=lambda: {},
     )
 
-    assert "pull failed: boom" in stream.getvalue()
+    assert "échec du téléchargement : boom" in stream.getvalue()
     assert choice is not None and choice.kind == "omnirouter"
 
 
