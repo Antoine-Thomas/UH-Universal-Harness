@@ -2056,6 +2056,45 @@ const LAYOUT_KEY = "uh.layout.v1";
 const LAYOUT_DEFAULTS = { sidebar: null, right: null, sidebarCollapsed: false };
 const LAYOUT_LIMITS = { sidebar: [180, 460], right: [200, 560] };
 
+const TEXT_SIZE_KEY = "uh.text.size.v1";
+const TEXT_SIZES = ["standard", "large", "xlarge"];
+
+function textSizePref() {
+  try {
+    const stored = window.localStorage.getItem(TEXT_SIZE_KEY) || "standard";
+    return TEXT_SIZES.includes(stored) ? stored : "standard";
+  } catch {
+    return "standard";
+  }
+}
+
+function applyTextSize(size = textSizePref()) {
+  const normalized = TEXT_SIZES.includes(size) ? size : "standard";
+  document.documentElement.dataset.textSize = normalized;
+  for (const input of document.querySelectorAll('input[name="uh-text-size"]')) {
+    input.checked = input.value === normalized;
+  }
+  return normalized;
+}
+
+function saveTextSize(size) {
+  const normalized = applyTextSize(size);
+  try {
+    window.localStorage.setItem(TEXT_SIZE_KEY, normalized);
+  } catch {
+    /* private mode: the size still applies until reload */
+  }
+}
+
+function wireTextSize() {
+  applyTextSize();
+  for (const input of document.querySelectorAll('input[name="uh-text-size"]')) {
+    input.addEventListener("change", () => {
+      if (input.checked) saveTextSize(input.value);
+    });
+  }
+}
+
 function layoutPrefs() {
   try {
     return { ...LAYOUT_DEFAULTS, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") };
@@ -8237,6 +8276,7 @@ async function boot() {
   // as a closed window.
   startLease();
   wireLayout();
+  wireTextSize();
   wireAttachments();
   wireMic();
   voiceCockpit.wire();
@@ -8367,6 +8407,7 @@ function dismissSplash() {
 
 setTimeout(dismissSplash, SPLASH_LIMIT_MS);
 
+applyTextSize();
 boot()
   .then(dismissSplash)
   .catch((error) => {
