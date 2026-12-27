@@ -2828,6 +2828,7 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument(
         "--pull-default-model",
         action="store_true",
+        default=argparse.SUPPRESS,
         help="explicitly allow downloading qwen2.5:0.5b (~400 MB) on first run",
     )
 
