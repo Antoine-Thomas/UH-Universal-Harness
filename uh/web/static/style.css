@@ -593,7 +593,7 @@ body {
   .session-list li.session { padding-right: 96px; }
   .session-actions { opacity: 1; }  /* no hover on a touch screen */
   .composer textarea { font-size: 16px; }  /* iOS zooms under 16 px */
-  .warning { font-size: 13px; }
+  .warning { font-size: var(--fs-md); }
 
   /* Dreams: the badge is a notification, and on a phone the panel is still one
      tap away through "Rêves"; a 420 px floating card becomes a full sheet. */
@@ -1609,6 +1609,7 @@ html[data-theme="dark"] .text-size-option:focus-within { outline-color: var(--br
   text-transform: uppercase;
   color: var(--muted);
 }
+.mode-card .panel-hint { font-size: var(--fs-xs); }
 .mode-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .mode-btn {
   flex: 1 1 120px;

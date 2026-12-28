@@ -1110,6 +1110,19 @@ def test_priority_decision_approval_and_error_surfaces_use_the_scale() -> None:
 
 
 @KEEP
+def test_mobile_warning_banner_scales_warning_text() -> None:
+    css = CSS.read_text(encoding="utf-8")
+    assert ".warning { font-size: var(--fs-md); }" in css
+    assert ".warning { font-size: 13px; }" not in css
+
+
+@KEEP
+def test_mode_card_hints_use_the_typography_scale() -> None:
+    css = CSS.read_text(encoding="utf-8")
+    assert ".mode-card .panel-hint { font-size: var(--fs-xs); }" in css
+
+
+@KEEP
 def test_the_text_size_control_is_accessible_in_the_decision_panel() -> None:
     html = INDEX.read_text(encoding="utf-8")
     script = script_text()
