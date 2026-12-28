@@ -207,10 +207,18 @@ def test_only_execute_code_gets_the_long_budget(served) -> None:
     assert toolset._call_timeout("desktop_snapshot", {}) == 5.0
 
 
-def test_another_tool_is_still_cut_at_its_own_timeout(served) -> None:
+def test_another_tool_is_still_cut_at_its_own_timeout(served, monkeypatch) -> None:
     """The margin must not leak to the generic route: a hung tool still fails fast."""
     _Handler.routes = {"/tools/desktop_snapshot": (2.5, {"ok": True})}
-    toolset = served(timeout=1.0)
+    # Le budget d'approbation ne doit pas consommer le timeout de transport mesuré :
+    # on établit le contrat et le nonce avec un budget confortable, puis on ne garde
+    # que le POST réel de desktop_snapshot sous le timeout de 1 s.
+    toolset = served(timeout=5.0)
+    assert toolset._contract_refusal() is None
+    nonce = toolset._mint_approval({}, tool="desktop_snapshot")
+    assert nonce == "nonce-timeout"
+    monkeypatch.setattr(toolset, "_mint_approval", lambda *_args, **_kwargs: nonce)
+    toolset.timeout = 1.0
 
     result = toolset.call("desktop_snapshot", {})
 
