@@ -1969,7 +1969,7 @@ def create_app(
         """Proxy of UHB ``GET /runs``: UH shows, UHB decides."""
         from .. import uhb_runs
 
-        return uhb_runs.status()
+        return await asyncio.to_thread(uhb_runs.status)
 
     @app.post("/api/runs", dependencies=[Depends(require_token)])
     async def runs_action(payload: dict) -> dict:
@@ -1981,16 +1981,19 @@ def create_app(
             run_id = str(payload.get("run") or "").strip()
             if not run_id:
                 raise HTTPException(status_code=400, detail="run requis")
-            return uhb_runs.close(
-                run_id, bool(payload.get("keep")), str(payload.get("summary") or "")
+            return await asyncio.to_thread(
+                uhb_runs.close,
+                run_id,
+                bool(payload.get("keep")),
+                str(payload.get("summary") or ""),
             )
         if action == "prune":
-            return uhb_runs.prune(bool(payload.get("apply")))
+            return await asyncio.to_thread(uhb_runs.prune, bool(payload.get("apply")))
         if action == "restore":
             revision = str(payload.get("revision") or "").strip()
             if not revision:
                 raise HTTPException(status_code=400, detail="revision requise")
-            return uhb_runs.restore(revision)
+            return await asyncio.to_thread(uhb_runs.restore, revision)
         raise HTTPException(status_code=400, detail="action must be close, prune or restore")
 
     # -- media and model capability ---------------------------------------- #
@@ -3059,7 +3062,7 @@ def create_app(
                 "sentence": sentence,
                 "reason": "UHB is disabled (UH_UHB_URL is empty or not loopback)",
             }
-        payload = Uhbtoolset(url, timeout=1.0).status()
+        payload = await asyncio.to_thread(lambda: Uhbtoolset(url, timeout=1.0).status())
         state, sentence = uhb_state_of(url, payload)
         if state != UHB_STATE_OK:
             return {
@@ -3571,7 +3574,7 @@ def create_app(
             if url is not None:
                 from .. import memory_actions
 
-                asked = memory_actions.rag_status(url)
+                asked = await asyncio.to_thread(memory_actions.rag_status, url)
                 if asked["status"] == 200 and asked["payload"]:
                     data["rag"] = {**asked["payload"], "via": "uhb"}
         except Exception:  # noqa: BLE001 - a memory view never fails a load
@@ -3636,14 +3639,16 @@ def create_app(
     async def memory_rag_reload() -> JSONResponse:
         from .. import memory_actions
 
-        result = memory_actions.rag_reload(_uhb_url())
+        result = await asyncio.to_thread(memory_actions.rag_reload, _uhb_url())
         return JSONResponse(status_code=int(result["status"]), content=result["payload"])
 
     @app.get("/api/memory/siyuan/blocks", dependencies=[Depends(require_token)])
     async def memory_siyuan_blocks(path: str = "", limit: int = 20) -> JSONResponse:
         from .. import memory_actions
 
-        result = memory_actions.siyuan_blocks(_uhb_url(), path=path, limit=limit)
+        result = await asyncio.to_thread(
+            memory_actions.siyuan_blocks, _uhb_url(), path=path, limit=limit
+        )
         return JSONResponse(status_code=int(result["status"]), content=result["payload"])
 
     @app.get("/api/memory/graph", dependencies=[Depends(require_token)])

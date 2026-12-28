@@ -67,8 +67,27 @@ def _detail(response: httpx.Response) -> str:
     return ""
 
 
+def _gate_refusal() -> str:
+    from .toolsets.uhb import _runtime_gate_refusal
+
+    return _runtime_gate_refusal()
+
+
+def _incompatible(kind: str, refusal: str) -> dict:
+    return {
+        "status": 503,
+        "payload": {
+            "error": f"UHB incompatible : {refusal}",
+            "kind": kind,
+        },
+    }
+
+
 def rag_reload(url: str, timeout: float = RELOAD_TIMEOUT) -> dict:
     """Ask UHB to reload the RAG index. Returns the body to send, plus a status."""
+    refusal = _gate_refusal()
+    if refusal:
+        return _incompatible("uhb_incompatible", refusal)
     target = f"{url.rstrip('/')}/rag/reindex"
     try:
         with _client(timeout) as http:
@@ -122,6 +141,9 @@ def rag_status(url: str, timeout: float = BLOCKS_TIMEOUT) -> dict:
     the index. Reporting "not built" while the service answers 4893 fragments was
     a contradiction the panel showed for real, so the proxy wins when it answers.
     """
+    refusal = _gate_refusal()
+    if refusal:
+        return _incompatible("uhb_incompatible", refusal)
     target = f"{url.rstrip('/')}/rag/status"
     try:
         with _client(timeout) as http:
@@ -141,6 +163,9 @@ def siyuan_blocks(
     url: str, path: str = "", limit: int = DEFAULT_BLOCKS, timeout: float = BLOCKS_TIMEOUT
 ) -> dict:
     """Ask UHB for SiYuan blocks. Returns the body to send, plus a status."""
+    refusal = _gate_refusal()
+    if refusal:
+        return _incompatible("uhb_incompatible", refusal)
     wanted = max(1, min(int(limit or DEFAULT_BLOCKS), MAX_BLOCKS))
     target = f"{url.rstrip('/')}/siyuan/blocks"
     params = {"limit": str(wanted)}

@@ -66,26 +66,6 @@ than the one `uh` runs on. Where a connection lives (and where it does not), and
 that keep a shared interpreter quiet, are in
 [docs/INSTALL.md](docs/INSTALL.md#where-to-connect-things).
 
-### Full stack: UH + UHB
-
-```bash
-git clone https://github.com/Antoine-Thomas/UHB-Universal-Harness-Backend.git
-cd UHB-Universal-Harness-Backend
-python -m venv .venv && .venv/Scripts/python -m pip install -e .
-python -m uhb.entrypoints.server --port 8101 --mode dev     # terminal 1
-```
-
-```bash
-uh                                                          # terminal 2, in your project
-you> which model would UHB use for "refactor the parser"?   # -> uhb_route, no token spent
-```
-
-UH looks for UHB on `http://127.0.0.1:8101`; point elsewhere with `UH_UHB_URL` (loopback only —
-a remote URL is refused, never contacted). `uh web` starts UHB itself when it finds a checkout
-(`UH_UHB_PATH` for an unusual folder), waits 5 s on `GET /status`, and kills it with the UI;
-if it fails, one warning line and the `uhb` tools are simply absent. `uh web --no-uhb` is the
-honest way to see UH alone.
-
 ### Upgrading or reinstalling (Windows)
 
 `uh upgrade` does the whole pass: it stops the other UH processes (they hold `uh.exe`, which is
@@ -120,6 +100,35 @@ uh keys add <name>            # stored in $UH_HOME/keys.toml, never printed back
 uh model list|pull <name>     # local models, with progress on stderr
 uh chat [prompt]              # streamed, saved; --once for one line
 uh sessions search <query>    # FTS5 across every message
+```
+
+### Optional backend: UH + UHB
+
+Your first turn needs only UH. Once it works, add UHB when you want the optional backend
+(routing across providers, unified approvals, the second brain):
+
+```bash
+uh setup --full        # checks Python/UH/UHB compatibility, then asks before installing UHB
+uh doctor              # UHB row shows the detected version and the supported range
+```
+
+`uh setup --full` installs `uhb-harness` in the environment that actually runs UH — through
+`pipx inject` when UH was installed with `pipx`, otherwise `python -m pip install` — and never
+installs without explicit consent (`--yes` for non-interactive use). The supported matrix is
+UH 1.11.x × UHB >=0.4.0,<1.0.0 × Python 3.10–3.13: see
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). UH looks for UHB on `http://127.0.0.1:8101`;
+point elsewhere with `UH_UHB_URL` (loopback only — a remote URL is refused, never contacted).
+`uh web` starts UHB itself when it finds a checkout (`UH_UHB_PATH` for an unusual folder), waits
+5 s on `GET /status`, and kills it with the UI; if it fails, one warning line and the `uhb` tools
+are simply absent. `uh web --no-uhb` is the honest way to see UH alone.
+
+For a source checkout instead of the installed package:
+
+```bash
+git clone https://github.com/Antoine-Thomas/UHB-Universal-Harness-Backend.git
+cd UHB-Universal-Harness-Backend
+python -m venv .venv && .venv/Scripts/python -m pip install -e .
+python -m uhb.entrypoints.server --port 8101 --mode dev     # terminal 1
 ```
 
 ## What it contains

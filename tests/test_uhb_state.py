@@ -27,7 +27,7 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 STATUS_OK = {
     "connected": True,
-    "version": "1.9.2",
+    "version": "0.4.0",
     "mode": "chat",
     "harness": {"name": "claude"},
     "providers": [],
