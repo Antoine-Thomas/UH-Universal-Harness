@@ -1579,6 +1579,46 @@ def _remote_locked_for(args: argparse.Namespace) -> bool:
     return bool(getattr(args, "local_only", False) or router_policy.remote_locked())
 
 
+def _local_only_chain(
+    model: str,
+) -> tuple[list[tuple[str, Provider]] | None, str | None]:
+    """Build a single local Ollama provider for an already chosen local model."""
+    try:
+        provider = _make_provider("ollama", model)
+    except ProviderError as exc:
+        print(f"uh: {exc}", file=sys.stderr)
+        return None, None
+    return [("ollama", provider)], model
+
+
+def _requested_local_model(
+    explicit_model: str | None, cfg: uh_config.Config
+) -> tuple[str | None, str | None]:
+    """Return the local model to keep, or a refusal reason for an explicit miss.
+
+    An explicit ``--model`` is authoritative: if it is not installed, refusing
+    is better than silently running another model. A configured default_model
+    is kept only when it names an installed local model; a cloud default must
+    not block the local-only path.
+    """
+    explicit = str(explicit_model or "").strip() or None
+    configured = str(cfg.get("default_model") or "").strip() or None
+    requested = explicit or configured
+    if requested is None:
+        return None, None
+    try:
+        installed = [str(item["name"]) for item in list_models()]
+    except ProviderError as exc:
+        if explicit is not None:
+            return None, f"modèle local demandé introuvable : {requested} ({exc})"
+        return None, None
+    if requested in installed:
+        return requested, None
+    if explicit is not None:
+        return None, f"modèle local demandé introuvable : {requested}"
+    return None, None
+
+
 def _onboard_first_run(
     *, pull_default_model: bool, local_only: bool
 ) -> tuple[list[tuple[str, Provider]] | None, str | None]:
@@ -1613,9 +1653,25 @@ def cmd_chat(args: argparse.Namespace) -> int:
     chain: list[tuple[str, Provider]] | None = None
     model: str | None = None
     first_run = pull_default_model and onboarding.first_run_requires_onboarding()
-    if not args.provider and (local_only or first_run):
-        # First run (or the global local-only lock): onboarding must decide before
-        # any fallback chain is built, so a configured gateway cannot bypass it.
+    if not args.provider and local_only:
+        # Keep an explicitly chosen (or locally configured) model instead of
+        # letting onboarding substitute the first installed tag.
+        requested, error = _requested_local_model(getattr(args, "model", None), cfg)
+        if error is not None:
+            print(f"uh: {error}", file=sys.stderr)
+            return EXIT_FAILURE
+        if requested is not None:
+            chain, model = _local_only_chain(requested)
+        else:
+            chain, model = _onboard_first_run(
+                pull_default_model=pull_default_model, local_only=True
+            )
+        if chain is None:
+            return EXIT_FAILURE
+    elif not args.provider and first_run:
+        # First run without the global local-only lock: onboarding must decide
+        # before any fallback chain is built, so a configured gateway cannot
+        # bypass it.
         chain, model = _onboard_first_run(
             pull_default_model=pull_default_model, local_only=local_only
         )
@@ -1677,10 +1733,21 @@ def cmd_console(_args: argparse.Namespace) -> int:
     local_only = _remote_locked_for(_args)
     from . import onboarding
 
-    if local_only or onboarding.first_run_requires_onboarding():
-        chain, model = _onboard_first_run(
-            pull_default_model=pull_default_model, local_only=local_only
-        )
+    if local_only:
+        requested, error = _requested_local_model(None, cfg)
+        if error is not None:
+            print(f"uh: {error}", file=sys.stderr)
+            return EXIT_FAILURE
+        if requested is not None:
+            chain, model = _local_only_chain(requested)
+        else:
+            chain, model = _onboard_first_run(
+                pull_default_model=pull_default_model, local_only=True
+            )
+        if chain is None:
+            return EXIT_FAILURE
+    elif onboarding.first_run_requires_onboarding():
+        chain, model = _onboard_first_run(pull_default_model=pull_default_model, local_only=False)
         if chain is None:
             return EXIT_FAILURE
     else:
@@ -2856,6 +2923,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=argparse.SUPPRESS,
         help="explicitly allow downloading qwen2.5:0.5b (~400 MB) on first run",
+    )
+    chat.add_argument(
+        "--local-only",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="never call a remote provider, whatever the config says",
     )
 
     model = sub.add_parser("model", help="manage local models")

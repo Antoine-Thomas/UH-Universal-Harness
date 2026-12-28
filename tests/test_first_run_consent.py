@@ -326,3 +326,137 @@ def test_first_run_output_never_announces_router_fallback_before_decision(
     captured = capsys.readouterr()
     assert "fallback: ollama -> omnirouter" not in captured.err
     assert pulled == []
+
+
+def test_local_only_preserves_explicit_installed_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = [{"name": "qwen2.5:7b"}, {"name": "qwen2.5:0.5b"}, {"name": "qwen3:8b"}]
+    calls: list[tuple[str, str]] = []
+    record: dict = {}
+    monkeypatch.setattr(cli, "list_models", lambda: models)
+    monkeypatch.setattr(
+        cli, "_make_provider", lambda kind, model: calls.append((kind, model)) or _StubProvider()
+    )
+    monkeypatch.setattr(cli, "_build_chat_session", _fake_session(record))
+    monkeypatch.setattr(
+        onboarding,
+        "choose_provider",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("onboarding must not run")),
+    )
+    assert cli.main(["chat", "--local-only", "--model", "qwen2.5:7b", "--once"]) == 0
+    assert calls == [("ollama", "qwen2.5:7b")]
+    assert record["model"] == "qwen2.5:7b"
+    assert [kind for kind, _ in record["chain"]] == ["ollama"]
+
+
+def test_local_only_preserves_configured_installed_default_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = [{"name": "qwen2.5:7b"}, {"name": "qwen2.5:0.5b"}]
+    calls: list[tuple[str, str]] = []
+    record: dict = {}
+    monkeypatch.setattr(cli, "_load_config", lambda args: {"default_model": "qwen2.5:7b"})
+    monkeypatch.setattr(cli, "list_models", lambda: models)
+    monkeypatch.setattr(
+        cli, "_make_provider", lambda kind, model: calls.append((kind, model)) or _StubProvider()
+    )
+    monkeypatch.setattr(cli, "_build_chat_session", _fake_session(record))
+    monkeypatch.setattr(
+        onboarding,
+        "choose_provider",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("onboarding must not run")),
+    )
+    assert cli.main(["--local-only", "chat", "--once"]) == 0
+    assert calls == [("ollama", "qwen2.5:7b")]
+    assert record["model"] == "qwen2.5:7b"
+
+
+def test_local_only_explicit_missing_model_refuses_without_substitution(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    models = [{"name": "qwen2.5:7b"}, {"name": "qwen3:8b"}]
+    calls: list[tuple[str, str]] = []
+    onboarded: list[dict] = []
+    monkeypatch.setattr(cli, "list_models", lambda: models)
+    monkeypatch.setattr(
+        cli, "_make_provider", lambda kind, model: calls.append((kind, model)) or _StubProvider()
+    )
+    monkeypatch.setattr(
+        onboarding, "choose_provider", lambda **kwargs: onboarded.append(kwargs) or None
+    )
+    assert cli.main(["chat", "--local-only", "--model", "absent:1b", "--once"]) == 1
+    out = capsys.readouterr()
+    assert "modèle local demandé introuvable : absent:1b" in out.err
+    assert calls == []
+    assert onboarded == []
+
+
+def test_local_only_without_model_still_onboards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    onboarded: list[tuple[bool, bool]] = []
+    record: dict = {}
+
+    def fake_choose(*, pull_default_model: bool = False, local_only: bool = False):
+        onboarded.append((pull_default_model, local_only))
+        return onboarding.Choice("ollama", "qwen2.5:7b", "ollama-existing")
+
+    monkeypatch.setattr(cli, "_load_config", lambda args: {})
+    monkeypatch.setattr(cli, "list_models", lambda: [])
+    monkeypatch.setattr(
+        cli, "_make_provider", lambda kind, model: calls.append((kind, model)) or _StubProvider()
+    )
+    monkeypatch.setattr(cli, "_build_chat_session", _fake_session(record))
+    monkeypatch.setattr(onboarding, "choose_provider", fake_choose)
+    assert cli.main(["--local-only", "chat", "--once"]) == 0
+    assert onboarded == [(False, True)]
+    assert calls == [("ollama", "qwen2.5:7b")]
+
+
+def test_allow_remote_zero_preserves_explicit_local_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = [{"name": "qwen2.5:7b"}, {"name": "qwen2.5:0.5b"}]
+    calls: list[tuple[str, str]] = []
+    record: dict = {}
+    monkeypatch.setenv("UH_ALLOW_REMOTE", "0")
+    monkeypatch.setattr(cli, "list_models", lambda: models)
+    monkeypatch.setattr(
+        cli, "_make_provider", lambda kind, model: calls.append((kind, model)) or _StubProvider()
+    )
+    monkeypatch.setattr(cli, "_build_chat_session", _fake_session(record))
+    monkeypatch.setattr(
+        onboarding,
+        "choose_provider",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("onboarding must not run")),
+    )
+    assert cli.main(["chat", "--model", "qwen2.5:7b", "--once"]) == 0
+    assert calls == [("ollama", "qwen2.5:7b")]
+    assert record["model"] == "qwen2.5:7b"
+
+
+def test_local_only_ignores_a_configured_cloud_default_for_local_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    onboarded: list[dict] = []
+    record: dict = {}
+    monkeypatch.setattr(cli, "_load_config", lambda args: {"default_model": "deepseek-flash"})
+    monkeypatch.setattr(cli, "list_models", lambda: [{"name": "qwen2.5:7b"}])
+    monkeypatch.setattr(
+        cli, "_make_provider", lambda kind, model: calls.append((kind, model)) or _StubProvider()
+    )
+    monkeypatch.setattr(cli, "_build_chat_session", _fake_session(record))
+    monkeypatch.setattr(
+        onboarding,
+        "choose_provider",
+        lambda **kwargs: (
+            onboarded.append(kwargs) or onboarding.Choice("ollama", "qwen2.5:7b", "ollama-existing")
+        ),
+    )
+    assert cli.main(["--local-only", "chat", "--once"]) == 0
+    assert onboarded == [{"pull_default_model": False, "local_only": True}]
+    assert calls == [("ollama", "qwen2.5:7b")]
+    assert record["model"] == "qwen2.5:7b"
