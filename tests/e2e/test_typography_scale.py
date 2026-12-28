@@ -138,3 +138,53 @@ def test_text_size_at_200_percent_zoom_in_both_themes(browser, server, theme: st
         assert box is not None and box["width"] > 0 and box["height"] > 0
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize(
+    ("viewport", "width", "height"), [("mobile", 640, 900), ("desktop", 1280, 800)]
+)
+def test_warning_banners_and_mode_card_hints_scale_in_both_layouts(
+    browser, server, theme: str, viewport: str, width: int, height: int
+) -> None:
+    context, page = open_app(browser, server)
+    try:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate(
+            """theme => {
+                document.documentElement.dataset.theme = theme;
+                document.body.insertAdjacentHTML(
+                    'beforeend',
+                    '<div id="scale-warning" class="warning">Alerte</div>' +
+                    '<div class="mode-card" id="scale-mode-card">' +
+                    '<div id="scale-mode-hint" class="panel-hint">Instructions du mode</div>' +
+                    '</div>'
+                );
+            }""",
+            theme,
+        )
+        mobile = viewport == "mobile"
+        warning_standard = 13.0 if mobile else 12.0
+        hint_standard = 11.0
+        expected = {
+            "standard": (warning_standard, hint_standard),
+            "large": (warning_standard * 1.125, hint_standard * 1.125),
+            "xlarge": (warning_standard * 1.25, hint_standard * 1.25),
+        }
+        for value, (warning_size, hint_size) in expected.items():
+            page.evaluate(
+                """size => {
+                    const radio = document.querySelector(
+                        `input[name="uh-text-size"][value="${size}"]`
+                    );
+                    radio.checked = true;
+                    radio.dispatchEvent(new Event("change", { bubbles: true }));
+                }""",
+                value,
+            )
+            assert page.evaluate("document.documentElement.dataset.textSize") == value
+            assert _font_size(page, "#scale-warning") == pytest.approx(warning_size, rel=0.01)
+            assert _font_size(page, "#scale-mode-hint") == pytest.approx(hint_size, rel=0.01)
+            assert page.evaluate("document.documentElement.dataset.theme") == theme
+    finally:
+        context.close()
