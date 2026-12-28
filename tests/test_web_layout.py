@@ -1065,3 +1065,60 @@ def test_system_notices_are_live_regions_and_modals_trap_the_focus() -> None:
     assert "function installModalAccessibility" in script
     assert 'setAttribute("aria-modal", "true")' in script
     assert re.search(r":focus-visible\s*\{", CSS.read_text(encoding="utf-8"))
+
+
+@KEEP
+def test_the_typography_scale_declares_three_sizes_and_tokens() -> None:
+    css = CSS.read_text(encoding="utf-8")
+    for token in (
+        "--font-scale: 1;",
+        "--fs-2xs:",
+        "--fs-xs:",
+        "--fs-sm:",
+        "--fs-md:",
+        "--fs-base:",
+        "--fs-lg:",
+        "--fs-xl:",
+        "--fs-display:",
+    ):
+        assert token in css, token
+    assert 'html[data-text-size="large"] { --font-scale: 1.125; }' in css
+    assert 'html[data-text-size="xlarge"] { --font-scale: 1.25; }' in css
+
+
+@KEEP
+def test_priority_decision_approval_and_error_surfaces_use_the_scale() -> None:
+    css = CSS.read_text(encoding="utf-8")
+    selectors = {
+        ".decision-headline": "--fs-base",
+        ".decision-model": "--fs-md",
+        ".decision-note": "--fs-xs",
+        ".decision-title": "--fs-xs",
+        ".panel-label": "--fs-xs",
+        ".approval-card": "--fs-sm",
+        ".warning": "--fs-sm",
+        ".error-detail": "--fs-xs",
+        ".mode-card": "--fs-lg",
+    }
+    for selector, token in selectors.items():
+        match = re.search(
+            re.escape(selector) + r"\s*\{[^}]*font-size:\s*var\(" + re.escape(token) + r"\)",
+            css,
+            re.S,
+        )
+        assert match, f"{selector} must read var({token})"
+
+
+@KEEP
+def test_the_text_size_control_is_accessible_in_the_decision_panel() -> None:
+    html = INDEX.read_text(encoding="utf-8")
+    script = script_text()
+    assert 'name="uh-text-size"' in html
+    for value, label in (("standard", "Standard"), ("large", "Grand"), ("xlarge", "Très grand")):
+        assert f'value="{value}"' in html
+        assert label in html
+    assert "Taille du texte" in html
+    assert "uh.text.size.v1" in script
+    assert "document.documentElement.dataset.textSize" in script
+    assert 'addEventListener("change"' in script
+    assert "saveTextSize" in script
