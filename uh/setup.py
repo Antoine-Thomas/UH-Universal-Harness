@@ -95,6 +95,95 @@ def _last_line(text: str) -> str:
     return lines[-1][:300] if lines else ""
 
 
+class SetupInterpreterError(RuntimeError):
+    """Interpréteur cible UHB invalide ou incompatible : ``uh setup`` refuse."""
+
+
+def _probe_python_version(executable: str, *, timeout: float = 10.0) -> tuple[int, int]:
+    """Lit la version d'un interpréteur Python sans l'importer dans ce processus."""
+    code = "import sys;print('PYTHON_VERSION=%d.%d' % sys.version_info[:2])"
+    try:
+        completed = subprocess.run(
+            [executable, "-c", code],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SetupInterpreterError(
+            f"UH_UHB_PYTHON invalide : {executable!r} inaccessible ou non exécutable "
+            f"({exc}) — refus fail-closed."
+        ) from exc
+    if completed.returncode != 0:
+        detail = _last_line(completed.stderr) or _last_line(completed.stdout) or "sonde en échec"
+        raise SetupInterpreterError(
+            f"UH_UHB_PYTHON invalide : {executable!r} ne répond pas comme un interpréteur "
+            f"Python ({detail}) — refus fail-closed."
+        )
+    version = ""
+    for line in (completed.stdout or "").splitlines():
+        if line.startswith("PYTHON_VERSION="):
+            version = line.partition("=")[2].strip()
+    match = re.match(r"^(\d+)\.(\d+)$", version)
+    if not match:
+        raise SetupInterpreterError(
+            f"UH_UHB_PYTHON invalide : version Python illisible pour {executable!r} — "
+            "refus fail-closed."
+        )
+    return int(match.group(1)), int(match.group(2))
+
+
+def resolve_setup_interpreter() -> str:
+    """Interpréteur cible de UHB pour ``uh setup``, indépendant du paquet installé.
+
+    Une surcharge explicite ``UH_UHB_PYTHON`` est honorée et vérifiée (fichier
+    exécutable, version >= 3.10) sans jamais exiger que ``uhb`` y soit déjà
+    importable : c'est précisément l'interpréteur où il faut l'installer. Sans
+    surcharge, on reprend le choix de ``uhb_spawn`` (interpréteur où UHB est
+    importable), avec ``sys.executable`` en dernier recours comme auparavant.
+    """
+    raw = (os.environ.get("UH_UHB_PYTHON") or "").strip()
+    if raw:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            if any(sep in raw for sep in ("/", "\\")):
+                path = Path.cwd() / path
+            else:
+                found = shutil.which(raw)
+                if found is None:
+                    raise SetupInterpreterError(
+                        f"UH_UHB_PYTHON invalide : {raw!r} introuvable dans PATH — "
+                        "refus fail-closed."
+                    )
+                path = Path(found)
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise SetupInterpreterError(
+                f"UH_UHB_PYTHON invalide : {str(path)!r} n'est pas un interpréteur "
+                "Python exécutable — refus fail-closed."
+            )
+        executable = str(path)
+        major, minor = _probe_python_version(executable)
+        if (major, minor) < MIN_PYTHON:
+            raise SetupInterpreterError(
+                f"UH_UHB_PYTHON incompatible : Python {major}.{minor} dans {executable!r}, "
+                f"attendu >=3.10 — refus fail-closed."
+            )
+        return executable
+
+    from . import uhb_spawn
+
+    try:
+        selected = uhb_spawn.installed_interpreter()
+    except Exception as exc:  # noqa: BLE001 - un doute ferme la porte
+        raise SetupInterpreterError(
+            f"interpréteur UHB introuvable ({type(exc).__name__}: {exc}) — refus fail-closed."
+        ) from exc
+    return selected or sys.executable
+
+
 def probe_installed_uhb(
     python: Optional[str] = None,
     *,
