@@ -3448,15 +3448,17 @@ Statuts employés, et eux seuls :
 Trois critiques reçues sur les approbations *human-in-the-loop*. Audit en lecture seule,
 le 05/12, sur `fix/approval-bound-to-call` (UH, PR #113) et
 `fix/approval-policy-single-source` (UHB) : à cette date, rien n'était codé pour ce lot.
-**État reconcilié le 2026-12-29 :** les mécanismes principaux sont désormais livrés par
-UHB PR #31 (`5864b9c`) et UH PR #126 (`b63f5fc`) ; le point c reste partiellement ouvert
-sur `POLICY_VERSION` dans le journal, et les mécanismes livrés ne doivent pas être refaits.
+**État reconcilié le 2026-12-29 :** les points a et b sont livrés et publiés sur
+`origin/main` via UHB PR #31 (`5864b9c`) et UH PR #126 (`b63f5fc`). Le point c est livré,
+testé et intégré localement dans UHB au commit `bc922bf` ; il n'est pas encore publié sur
+`origin/main` (UHB `origin/main` = `7c4a8f0`). Les mécanismes livrés ne doivent pas être
+refaits.
 
 | # | Point soulevé | État mesuré au 2026-12-29 | Ce qui manque |
 | --- | --- | --- | --- |
 | **a** | *Bump-and-retry* : un agent modifie l'état pour invalider l'approbation et forcer un nouveau plan | **Livré par UHB PR #31** : `consume_approval()` invalide toutes les nonces en attente via `_invalidate_all()` et rend `target_state_changed` ; preuves `uhb/tests/test_target_binding.py::test_a_changed_target_invalidates_every_pending_nonce` et `::test_the_invalidation_runs_while_the_registry_lock_is_held`. Le nom `StaleStateDetected` n'est pas utilisé ; le comportement couvert est équivalent. | Rien à coder pour l'invalidation ; vérifier la portée exacte lors de la prochaine revue. |
 | **b** | *Noisy abort* : journaliser l'empreinte attendue, l'empreinte observée et le chemin | **Livré par UHB PR #31** : la ligne de journal porte `expected`, `observed`, `path`, `cwd`, `invalidated` et `reason=target_state_changed` ; le 409 HTTP ne porte que le code. Preuve : `uhb/tests/test_target_binding.py::test_the_journal_line_carries_expected_observed_path_and_cwd`. | Rien pour a/b ; ne jamais exposer les empreintes au modèle. |
-| **c** | Séparer une erreur de *payload* (canoniseur) d'une erreur de *cible* (le monde a changé), et journaliser la version du canoniseur | **Partiellement livré par UHB PR #31 et UH PR #126** : codes distincts `canonical_payload_drift` (payload) et `target_state_changed` (cible), plus `target_unreadable`, `target_outside_workspace` et `approval_capacity` ; traductions UH dans `uh/toolsets/uhb.py::_REFUSAL_PHRASES` ; preuves `test_a_payload_drift_invalidates_nothing`, `tests/test_uhb_refusal_phrases.py`. | **Reste ouvert : `POLICY_VERSION` (version du canoniseur) n'est pas journalisée dans la ligne de refus** ; à ajouter avec un test rouge. |
+| **c** | Séparer une erreur de *payload* (canoniseur) d'une erreur de *cible* (le monde a changé), et journaliser la version du canoniseur | **Livré, testé et intégré localement (UHB `bc922bf`, sur base des codes UHB PR #31 / UH PR #126)** : codes distincts `canonical_payload_drift` (payload) et `target_state_changed` (cible), plus `target_unreadable`, `target_outside_workspace` et `approval_capacity` ; journalisation de `policy={POLICY_VERSION}` dans les journaux locaux des refus (invalidation, mint, échec du vérificateur, `_refuse_tool`, branches desktop/execute) ; traductions UH dans `uh/toolsets/uhb.py::_REFUSAL_PHRASES` ; preuves `test_a_payload_drift_invalidates_nothing`, `tests/test_uhb_refusal_phrases.py`, et tests UHB de journalisation G54-c. **Non publié sur `origin/main`** (UHB `origin/main` ne contient pas `bc922bf`). | **Reste à publier** : branche/PR UHB, CI, puis mise à jour du statut publié ; ne pas présenter c ni G54 comme fusionné/publié avant merge. |
 
 **Ce qui tient déjà, et ne doit pas être défait par ce lot** : nonce à usage unique brûlé
 au refus, empreinte couvrant outil + paramètres + `cwd` + mode + politique, refus typé
