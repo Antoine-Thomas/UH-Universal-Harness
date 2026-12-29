@@ -8208,6 +8208,7 @@ function wireComposer() {
     submitComposer();
   });
   $("stop").addEventListener("click", stopTurn);
+  $("reload-page").addEventListener("click", () => window.location.reload());
   $("new-session").addEventListener("click", newSession);
   $("new-folder").addEventListener("click", newFolder);
   $("menu-toggle").addEventListener("click", () => $("sidebar").classList.toggle("open"));

@@ -122,6 +122,18 @@ def test_the_drawer_has_a_handle_and_the_banner_exists() -> None:
 
 
 @KEEP
+def test_the_topbar_has_a_reload_page_button_that_reloads_the_page() -> None:
+    """U1: a reload is a normal gesture, not a hidden error-card fallback."""
+    page = INDEX.read_text(encoding="utf-8")
+    topbar = page.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
+    assert 'id="reload-page"' in topbar
+    assert 'aria-label="Recharger la page"' in topbar
+    assert ">Recharger la page</button>" in topbar
+    script = script_text()
+    assert '$("reload-page").addEventListener("click", () => window.location.reload());' in script
+
+
+@KEEP
 def test_the_remote_banner_is_wired_to_the_capabilities_endpoint() -> None:
     script = script_text()
 

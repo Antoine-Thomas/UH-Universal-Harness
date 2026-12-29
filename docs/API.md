@@ -312,7 +312,7 @@ tab-telemetry  telemetry-panel  telemetry-view
 layout  menu-toggle  messages  mode-badge  mode-badge-label  model-advanced  model-note  model-select  new-folder  new-session  palette  privacy-badge
 palette-input  palette-list  panel-toggle  providers-close  providers-hint  providers-list
 install-badge  providers-open  providers-panel  router-settings  search  quit-uh
-remote-banner  search-results  send  session-list  session-title  sidebar
+remote-banner  reload-page  search-results  send  session-list  session-title  sidebar
 sidebar-toggle
 splash  splitter-left  splitter-right  status-provider  stop  tab-keys  tab-models
 tab-conn  tab-decision  tab-memory  tab-uhb  terminal-warning  theme-toggle  uhb-panel
