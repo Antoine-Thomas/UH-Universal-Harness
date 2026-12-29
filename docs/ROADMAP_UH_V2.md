@@ -1095,10 +1095,10 @@ dont `test_intent.py`, `test_intent_wiring.py`, les jeux P1/P1b/P1c et
   `PHASE_T10_REPORT.md`.
 - **Phase A : 31/31 PASS** (`PHASE_A_CHECKS.json`, `PHASE_A_REPORT.md`) et stabilité 45 s
   avec superviseur et cinq instances vivants (`PHASE_A_STABILITY.txt`).
-- **Isolation Ollama** : correctif testé dans `uh/capabilities.py` (la sonde `/api/show`
+- **Isolation Ollama** : correctif dans `uh/capabilities.py` (la sonde `/api/show`
   passe par `UH_OLLAMA_URL` au lieu de `127.0.0.1:11434`) et test de non-régression
   `tests/test_capabilities_ollama_endpoint.py` (échec avant, passe après ; 86 tests
-  pertinents verts), **non encore fusionné**.
+  pertinents verts), **fusionné dans `main` par PR #212 (`7ff6079`) le 2026-12-29**.
 - **Environnement** : arrêté après validation (5 ports fermés, superviseur sorti, aucun
   processus de mission résiduel ; `C:\Users\searc\P3-15_VALIDATION\ENV_STATE.json`
   `status=stopped`).
@@ -1148,7 +1148,7 @@ the fusion or the validation programme. They queue behind P1/P2 and never before
   `tests/e2e/test_p3_14_role.py` (3 cas Chromium : choix, rechargement, changement en cours de
   session, texte libre conservé).
 
-### P3-16 Cockpit Projects, Run Lifecycle & Extensions - a+b DELIVERED, c+d open (opened 2026-11-19, closed in part 2026-11-20)
+### P3-16 Cockpit Projects, Run Lifecycle & Extensions — DONE (a+b+c+d delivered; opened 2026-11-19, closed 2026-11-21)
 
 *Numbering note, written down so the trail stays readable:* the operator asked for this lot
 as « P3-14 », but **P3-14 is taken** (caractere & role per project, delivered 2026-11-18,
@@ -1158,14 +1158,16 @@ PR #27) and **P3-15 was in progress at the time** (intent orchestration; DONE si
 (`feat/p3-14-runs-lifecycle` on UHB, `feat/p3-14-cockpit-projects` on UH); renaming is a
 two-command change if the operator prefers the opposite.
 
-**Status, measured 2026-11-20.**
+**Status, reconciled 2026-12-29 against `main` (historical measurement of 2026-11-20 kept below).**
 
 | Lot | State | Evidence |
 |---|---|---|
-| **P3-16a** runs lifecycle (UHB) | **delivered, in `main`** | `64dc06c` then `e21e63f`, `28d7bf8`, `39cc54b`; PR #20 merged as `a502787`; CI **12/12** (windows 3.10-3.13, macos 3.10-3.13, ubuntu 3.10-3.13) |
-| **P3-16b** cockpit projects (UH) | **delivered locally, not pushed** | `0d98c43`, `6600534`, `71535ea`, `874a10c` on `feat/p3-16-cockpit-projects`, ahead 4; the merge on `main` (`bdfb358`, PR #30) stops at `9b162e3`, so the attachment modal and the import block are **not on GitHub yet** |
-| **P3-16c** crons, files, git, infra | open | — |
-| **P3-16d** extensions manager + Gate D | open | — |
+| **P3-16a** runs lifecycle (UHB) | **delivered, in `main`** | `64dc06c` then `e21e63f`, `28d7bf8`, `39cc54b`; PR #20 merged as `a502787`; PR #21 (`3ea361d`) fixed manifest restoration; CI **12/12** (windows 3.10-3.13, macos 3.10-3.13, ubuntu 3.10-3.13); D-1 to D-3 DONE |
+| **P3-16b** cockpit projects (UH) | **delivered, in `main`** | `0d98c43`, `6600534`, `71535ea`, `874a10c` on the original branch, then merged through PR #30 (`bdfb358`), PR #31 (`d634cff`), PR #32 (`19f8706`), PR #33 (`daf9855`) and PR #34 (`54c21ec`); projects routes and `tests/test_projects*.py` present; D-4 and D-5 DONE |
+| **P3-16c** crons, files, git, infra | **delivered, in `main`** | `e01c1c6`, `5586b8b`, `2bc73ea`, `4036d30`, `a787959`, PR #31/#32/#33; routes `/api/schedules`, `/api/git/*`, `/api/infra`; `tests/e2e/test_tasks_panel.py`, `tests/e2e/test_p3_16_tasks_extensions_ui.py`; D-6 and D-7 DONE |
+| **P3-16d** extensions manager + Gate D | **delivered, in `main`** | `bf29de0`, PR #33/#34 (`daf9855`, `54c21ec`); `tests/test_extensions.py`, `tests/e2e/test_extensions_panel.py`; D-8 and D-9 DONE |
+
+**Preuves D-1 à D-9** : toutes sont `DONE` dans `docs/VALIDATION_MATRIX.md` (Porte D, relevé du 2026-11-21) ; aucun sous-lot n'est déclaré DONE au-delà de ces preuves enregistrées. Les anciennes mentions d'un état partiel décrivaient la situation du 2026-11-20, avant les PR #30 à #34 ; elles ne sont plus l'état courant.
 
 Two defects the CI found in P3-16a, kept here because they are the kind that only a second
 environment reveals:
@@ -1207,7 +1209,7 @@ be a defect, even if it worked.
   matches the run's files; 50 consecutive runs leave a stable count; a killed run leaves no
   half-written directory (or is swept on the next start).
 
-#### P3-16b (UH) - projects and Git in the cockpit - **DONE locally 2026-11-20, not pushed**
+#### P3-16b (UH) - projects and Git in the cockpit - **DONE (merged in `main`; original delivery 2026-11-20)**
 
 - A **« Projets »** view: active projects with their path, current branch, a compact
   `git status` (clean / modified / ahead / behind), the last commit, a one-click workspace
@@ -1216,7 +1218,7 @@ be a defect, even if it worked.
 - Proof before closing: switching project without restarting the server, and the status shown
   by the panel **byte-identical** to `git status --porcelain` run in a terminal.
 
-#### P3-16c (UH + UHB) - crons, files, git, infra
+#### P3-16c (UH + UHB) - crons, files, git, infra - **DONE (merged in `main`)**
 
 - **Crons**: list of scheduled tasks (`uh dream`, run purge, RAG reindex), next run, last run,
   logs, and manual trigger.
@@ -1228,7 +1230,7 @@ be a defect, even if it worked.
 - Proof before closing: one cron triggered by hand from the UI with its output shown; one
   service stopped on purpose and reported as unreachable without a blank panel.
 
-#### P3-16d (UH + UHB) - extensions manager and Gate D
+#### P3-16d (UH + UHB) - extensions manager and Gate D - **DONE (merged in `main`; D-8/D-9)**
 
 - One panel for **extensions**: MCP servers, skills, the UHB tool catalogue - activation,
   hot reload, a test call, and a diagnostic that says *why* an extension is refused.
@@ -3406,8 +3408,8 @@ Statuts employés, et eux seuls :
 | Lot | Objet | Propriétaire | Dépend de | Statut | Critère d'acceptation |
 | --- | --- | --- | --- | --- | --- |
 | **G26** | Audit fonctionnel complet (matrice bouton→gestionnaire→route→service→permission→résultat→test) | UH | — | **TERMINÉ + VÉRIFIÉ** | `docs/audits/full-functional-reverse-engineering.md` + 3 matrices CSV ; 0 bouton mort, 2 P1 reproduits |
-| **G27** | P0-6 : whitelist par mode, refus 403 typés, corrélation `tool_call_id`, refus multiples | UHB | G26 | À DÉVELOPPER | tests de refus (parallèle, multiple, boucle), preuve que UH ne décide pas |
-| **G28** | `describe_tools` : registre, schémas, catégories, API, panneau « Outils » | UHB (API) ; panneau = lot UH séparé | G27 | À DÉVELOPPER | un outil décrit = un outil exécutable ; panneau sans copie du catalogue |
+| **G27** | P0-6 : whitelist par mode, refus 403 typés, corrélation `tool_call_id`, refus multiples | UHB | G26 | **PARTIEL — mécanismes présents ; critères à vérifier** | Présent sur `main` : whitelist et 403 typés côté UHB, corrélation `tool_call_id`, `_REFUSAL_LIMIT = 3` côté UH. À vérifier avant DONE : refus parallèle, multiple et en boucle, et preuve que UH ne décide pas |
+| **G28** | `describe_tools` : registre, schémas, catégories, API, panneau « Outils » | UHB (API) ; panneau = lot UH séparé | G27 | **PARTIEL — mécanismes présents ; critères à vérifier** | Présent sur `main` : `describe_tools` en pass-through, `/api/tools/status`, panneau Outils. À vérifier avant DONE : un outil décrit = un outil exécutable et panneau sans copie du catalogue |
 | **G29** | `tool_discovery_engine` : intention → classement → `request.tools`, abstention | UHB | G28 | À DÉVELOPPER | jamais tous les outils ; score explicable ; abstention testée |
 | **G30** | Apprentissage contrôlé (stats, scoring versionné, rollback) | UHB | G29 | À DÉVELOPPER | permissions jamais apprises ; jeu de référence + comparaison avant/après |
 | **G31** | Couche média UHB (`providers/jobs/artifacts/models/workflows`, `job_id` persisté) | UHB | G27 | À DÉVELOPPER | contrat `ImageGenerationProvider` respecté par 2 moteurs |
@@ -3426,6 +3428,8 @@ Statuts employés, et eux seuls :
 | **G44** | Distribution Windows/Linux (manifeste, rollback, désinstallation sans perte) | dépôt produit | G43 | DÉPENDANT | installation propre sur une machine vierge |
 | **G45** | Déploiement serveur (systemd, TLS, proxy, quotas, users, supervision GPU) | dépôt produit | G43, G44 | DÉPENDANT | service supervisé, sauvegarde/restauration prouvées |
 
+**Vérification du 2026-12-29** : G27 et G28 ne sont pas déclarés DONE ; les mécanismes listés sont présents sur `main`, mais leurs critères d'acceptation complets restent à vérifier. G29 (`tool_discovery_engine`) et G30 (apprentissage contrôlé) restent non commencés : aucun code de ce type n'existe sur `main`.
+
 ### Les huit retours terrain (explicites, numérotés)
 
 | Lot | Objet | Propriétaire | Statut | Critère d'acceptation |
@@ -3437,19 +3441,22 @@ Statuts employés, et eux seuls :
 | **G50** | Rêves : aperçu « ce que UH ferait » → approbation → trace, carte de décision partagée avec G47 | UH | G47 | À DÉVELOPPER |
 | **G51** | Voix : installation isolée (hors interpréteur global), une ligne d'état, progression + annulation, VRAM mesurée | UH | — | À DÉVELOPPER |
 | **G52** | Performance : un seul rendu par chargement, clic→premier rendu mesuré, contexte compact | UH | G48 | À DÉVELOPPER |
-| **G53** | Interface : textes (« Clé API » → « Fournisseurs »), cohérence, contrastes, formulaires MCP replié
+| **G53** | Interface : textes (« Clé API » → « Fournisseurs »), cohérence, contrastes, formulaires MCP repliés | UH | décision tu/vous | DÉPENDANT (décision éditoriale) |
 
 ### G54 — durcissement des approbations (retours Reddit, 05/12)
 
 Trois critiques reçues sur les approbations *human-in-the-loop*. Audit en lecture seule,
 le 05/12, sur `fix/approval-bound-to-call` (UH, PR #113) et
-`fix/approval-policy-single-source` (UHB) : rien n'est codé pour ce lot.
+`fix/approval-policy-single-source` (UHB) : à cette date, rien n'était codé pour ce lot.
+**État reconcilié le 2026-12-29 :** les mécanismes principaux sont désormais livrés par
+UHB PR #31 (`5864b9c`) et UH PR #126 (`b63f5fc`) ; le point c reste partiellement ouvert
+sur `POLICY_VERSION` dans le journal, et les mécanismes livrés ne doivent pas être refaits.
 
-| # | Point soulevé | État mesuré | Ce qui manque |
+| # | Point soulevé | État mesuré au 2026-12-29 | Ce qui manque |
 | --- | --- | --- | --- |
-| **a** | *Bump-and-retry* : un agent modifie l'état pour invalider l'approbation et forcer un nouveau plan | Le nonce est **consommé même en cas de refus** (`consume_approval` fait le `pop` avant de comparer) : pas de seconde tentative sur le même nonce. Mais un refus ne dit pas *pourquoi* l'action diffère, et rien n'invalide les autres nonces en attente quand l'état du monde change | Une notion explicite d'état périmé (`StaleStateDetected`) : un refus qui annule **toutes** les approbations en attente de cette portée, au lieu de rejeter une action à la fois. Aujourd'hui c'est un rejet, pas une invalidation |
-| **b** | *Noisy abort* : journaliser l'empreinte attendue, l'empreinte observée et le chemin | `_refuse_tool` n'écrit que `status`, la phrase et le mode. L'empreinte tronquée (12 caractères) n'apparaît qu'au **mint**, jamais au refus. Le 409 `approval_params_mismatch` ne porte ni attendu ni observé | Les deux empreintes dans le journal (jamais dans la réponse au modèle), et le `cwd` qui a servi au calcul |
-| **c** | Séparer une erreur de *payload* (canoniseur) d'une erreur de *cible* (le monde a changé), et journaliser la version du canoniseur | Un seul code, `approval_params_mismatch`, couvre les deux cas. `POLICY_VERSION` voyage **dans** l'empreinte (donc une divergence produit un refus) mais n'est jamais écrite dans le refus | Deux codes distincts — divergence de canonisation (versions de politique différentes) *vs* cible modifiée — et la version de politique dans le message de journal |
+| **a** | *Bump-and-retry* : un agent modifie l'état pour invalider l'approbation et forcer un nouveau plan | **Livré par UHB PR #31** : `consume_approval()` invalide toutes les nonces en attente via `_invalidate_all()` et rend `target_state_changed` ; preuves `uhb/tests/test_target_binding.py::test_a_changed_target_invalidates_every_pending_nonce` et `::test_the_invalidation_runs_while_the_registry_lock_is_held`. Le nom `StaleStateDetected` n'est pas utilisé ; le comportement couvert est équivalent. | Rien à coder pour l'invalidation ; vérifier la portée exacte lors de la prochaine revue. |
+| **b** | *Noisy abort* : journaliser l'empreinte attendue, l'empreinte observée et le chemin | **Livré par UHB PR #31** : la ligne de journal porte `expected`, `observed`, `path`, `cwd`, `invalidated` et `reason=target_state_changed` ; le 409 HTTP ne porte que le code. Preuve : `uhb/tests/test_target_binding.py::test_the_journal_line_carries_expected_observed_path_and_cwd`. | Rien pour a/b ; ne jamais exposer les empreintes au modèle. |
+| **c** | Séparer une erreur de *payload* (canoniseur) d'une erreur de *cible* (le monde a changé), et journaliser la version du canoniseur | **Partiellement livré par UHB PR #31 et UH PR #126** : codes distincts `canonical_payload_drift` (payload) et `target_state_changed` (cible), plus `target_unreadable`, `target_outside_workspace` et `approval_capacity` ; traductions UH dans `uh/toolsets/uhb.py::_REFUSAL_PHRASES` ; preuves `test_a_payload_drift_invalidates_nothing`, `tests/test_uhb_refusal_phrases.py`. | **Reste ouvert : `POLICY_VERSION` (version du canoniseur) n'est pas journalisée dans la ligne de refus** ; à ajouter avec un test rouge. |
 
 **Ce qui tient déjà, et ne doit pas être défait par ce lot** : nonce à usage unique brûlé
 au refus, empreinte couvrant outil + paramètres + `cwd` + mode + politique, refus typé
@@ -3457,12 +3464,13 @@ au refus, empreinte couvrant outil + paramètres + `cwd` + mode + politique, ref
 étape.
 
 **Critère d'acceptation** : un test rouge par point avant correctif ; les empreintes
-n'apparaissent que dans le journal serveur, jamais dans le texte rendu au modèle ; un
-`StaleStateDetected` invalide toutes les approbations de la portée concernée ; et un test
+n'apparaissent que dans le journal serveur, jamais dans le texte rendu au modèle ; le refus
+d'état périmé (`target_state_changed`, équivalent fonctionnel de l'ancien nom
+`StaleStateDetected`) invalide toutes les approbations de la portée concernée ; et un test
 prouve qu'un refus de canonisation et un refus de cible produisent deux codes différents.
 
 **Propriétaire** : UHB pour a, b et c (c'est UHB qui décide), UH pour la traduction des
-codes et les phrases fixes (`_REFUSAL_PHRASES`, déjà en place pour les codes existants).s | UH | décision tu/vous | DÉPENDANT (décision éditoriale) |
+codes et les phrases fixes (`_REFUSAL_PHRASES`, déjà en place pour les codes existants).
 
 ### Décision d'architecture en attente (hors GO)
 
@@ -3680,9 +3688,9 @@ format, mypy verts ; suite complète et mutations consignées dans le rapport de
 
 | ID | Attente | Critère d'acceptation | État |
 | --- | --- | --- | --- |
-| **U1** | Bouton « Recharger la page » dans l'en-tête | présent dans `index.html` (topbar), recharge sans perdre la conversation (prouvé par rechargement réel : même `sessionId`, messages restaurés) | à faire (seul bouton existant : `app.js:486`, dans une carte d'erreur) |
+| **U1** | Bouton « Recharger la page » dans l'en-tête | présent dans `index.html` (topbar), recharge sans perdre la conversation (prouvé par rechargement réel : même `sessionId`, messages restaurés) | non livré — PR #209 ouverte (`214f1de` sur `origin/fix/topbar-reload-button`), non fusionnée ; seul bouton existant : `app.js:486`, dans une carte d'erreur |
 | **U2** | « Rejouer le dernier tour » pour **tout** échec fournisseur | réutilise l'offre du lot A (`retry` + `_retry_allowed`), n'empile pas deux fois le message utilisateur | à faire — l'offre d'aujourd'hui ne couvre que `kind == "ollama"` |
-| **U3** | « Libérer la VRAM » | `/api/ps` → `keep_alive: 0`, MiB avant/après affichés, phrase explicite **avant** le clic, refus si le moteur ne sait pas décharger | à faire (aucun `keep_alive` dans `uh/`) |
+| **U3** | « Libérer la VRAM » | `/api/ps` → `keep_alive: 0`, MiB avant/après affichés, phrase explicite **avant** le clic, refus si le moteur ne sait pas décharger | livré — PR #152 fusionnée (`a57204c`) ; `tests/test_vram_holder.py` et bouton `machine.js` présents |
 | **U4** | Recherche web : diagnostic des moteurs | liste brave/tavily/searxng/duckduckgo configurés ou non, en français, accès direct à la configuration ; un 202 « throttled » ne dit plus « Rechargez la page » | à faire (`app.js:392` renvoie le texte générique) |
 | **U5** | Un outil qui échoue est dit à l'écran **et** au modèle | l'erreur remonte comme résultat d'outil lisible ; le modèle ne répond pas comme s'il avait cherché | à vérifier (le journal `tool_dropped` existe, le chemin d'erreur d'outil est à mesurer) |
 | **U6** | Console serveur cachée | lancement `pythonw`/`-WindowStyle Hidden`, journal dans `$UH_HOME`, jeton **jamais** en clair, arrêt par le bail existant | à faire — `uh-web.ps1` existe (et cache déjà la fenêtre), mais **aucun `.lnk`** ne le lance |
