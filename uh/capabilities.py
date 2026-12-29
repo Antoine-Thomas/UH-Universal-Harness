@@ -126,7 +126,12 @@ def _from_omnirouter(provider: str) -> Optional[Dict[str, Dict[str, Any]]]:
 
 
 def _from_ollama(provider: str, model: str) -> Optional[Dict[str, Any]]:
-    base = _base_url(provider) or "http://127.0.0.1:11434"
+    # Same endpoint as the chat provider: UH_OLLAMA_URL (isolated in tests and
+    # in a mission). Never fall back to a literal localhost port: a configured
+    # UH_OLLAMA_URL must be the only server this probe talks to.
+    from .providers.ollama import base_url as ollama_base_url
+
+    base = ollama_base_url()
     cached = _cached(f"show:{provider}:{model}")
     if cached is not None:
         return cached

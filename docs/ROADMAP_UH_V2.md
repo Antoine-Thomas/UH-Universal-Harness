@@ -1023,7 +1023,7 @@ mattering commercially.
 
 ## P3 - Functional evolutions (opened 2026-11-18)
 
-### P3-15 Intelligent orchestration of tools and Skills — IN PROGRESS (real validation open)
+### P3-15 Intelligent orchestration of tools and Skills — DONE (validated 2026-12-29)
 
 **Why this exists.** Today a turn is offered *every* tool of *every* toolset
 (`uh/agent.py:100 _tool_definitions` walks the whole catalog, no mode filter, no
@@ -1075,15 +1075,36 @@ is not executing: the toolset object is handed over untouched, UHB keeps the
 authority, and no code path here calls a tool.
 
 **State ladder (kept explicit on purpose):** routeur préparé ✔ · routeur câblé ✔
-(sous drapeau) · drapeau **désactivé** dans l'installation de l'opérateur ✘ (volontaire) ·
-validation complète ✘ (pas de tour réel multi-fournisseurs) · déploiement effectif ✘.
+(sous drapeau) · **validation complète ✔ (T7 et T10 validés le 2026-12-29)** · drapeau
+**désactivé** dans l'installation de l'opérateur ✘ (volontaire) · déploiement effectif ✘.
 
 **Tests (mesurés le 2026-12-29 sur `f94fa22`):** `tests/test_intent*.py` : **104 passed**,
 dont `test_intent.py`, `test_intent_wiring.py`, les jeux P1/P1b/P1c et
-`test_web_intent_images.py` ; drapeau désactivé par défaut. **Reste à prouver** : un tour réel
-avec un vrai fournisseur (T10 bout en bout) et un refus UHB constaté sur un outil
-sélectionné mais non autorisé (T7 réel). La clôture opérationnelle du lot reste donc
-ouverte.
+`test_web_intent_images.py` ; drapeau désactivé par défaut.
+
+**Validation réelle close le 2026-12-29 (rapports et preuves archivés sous
+`C:\Users\searc\P3-15_VALIDATION\evidence\`) :**
+- **T7 — VALIDATED** : refus réel UHB en mode `review`, HTTP 403
+  `mode 'review' has no tool 'execute_code'`, aucune exécution, aucun run créé ;
+  18/18 contrôles dans `T7_REFUSAL.json`, rapport `PHASE_T7_REPORT.md`.
+- **T10 — VALIDATED** : deux fournisseurs réellement distincts sollicités (Ollama isolé
+  `qwen2.5-coder:7b` et OmniRouter `gemini-3-flash-preview`, configuré `auto/best-free`),
+  deux appels complétés, décisions d'intention et sélections d'outils identiques
+  (`toolsets=["file"]`, `tools=["read_file"]`, offerts `["read_file"]`, retenus `[]`) ;
+  12/12 contrôles dans `T10_COMPARISON.json`, `model_calls=2`, rapport
+  `PHASE_T10_REPORT.md`.
+- **Phase A : 31/31 PASS** (`PHASE_A_CHECKS.json`, `PHASE_A_REPORT.md`) et stabilité 45 s
+  avec superviseur et cinq instances vivants (`PHASE_A_STABILITY.txt`).
+- **Isolation Ollama** : correctif testé dans `uh/capabilities.py` (la sonde `/api/show`
+  passe par `UH_OLLAMA_URL` au lieu de `127.0.0.1:11434`) et test de non-régression
+  `tests/test_capabilities_ollama_endpoint.py` (échec avant, passe après ; 86 tests
+  pertinents verts), **non encore fusionné**.
+- **Environnement** : arrêté après validation (5 ports fermés, superviseur sorti, aucun
+  processus de mission résiduel ; `C:\Users\searc\P3-15_VALIDATION\ENV_STATE.json`
+  `status=stopped`).
+- **Cycle de vie des processus** : la cause exacte des arrêts du premier T10 reste
+  **inconnue** et n'est pas déclarée résolue ; diagnostic borné dans
+  `PROCESS_LIFECYCLE_DIAGNOSTIC.md`.
 
 ### Status sync of the work already on `main` (verified 2026-11-18, `958e13c`)
 
@@ -1096,7 +1117,7 @@ ouverte.
 | conversation resilience (transcript notice) | done, verified | P1-12, PR #23, `tests/test_transcript_notice.py` (7) + e2e |
 | character & role per project | done, verified | P3-14, PR #27, `tests/test_roles.py` (9) + 3 e2e |
 | tool-call serialisation per provider | **implemented but not validated** | audit 2026-11-18: `type` missing, `arguments` shape depends on stream mode → DeepSeek 422 / Ollama 400 reproduced |
-| intent orchestration (this lot) | in progress (real validation open) | PR #84 merged (`c1d7243`); `tests/test_intent*.py` 104 passed on `f94fa22`; real T7/T10 proofs missing |
+| intent orchestration (this lot) | done, validated 2026-12-29 | PR #84 merged (`c1d7243`); `tests/test_intent*.py` 104 passed on `f94fa22`; T7 VALIDATED (18/18), T10 VALIDATED (12/12), Phase A 31/31 — `C:\Users\searc\P3-15_VALIDATION\evidence\PHASE_T7_REPORT.md`, `PHASE_T10_REPORT.md`, `PHASE_A_CHECKS.json` |
 
 
 
@@ -1131,7 +1152,8 @@ the fusion or the validation programme. They queue behind P1/P2 and never before
 
 *Numbering note, written down so the trail stays readable:* the operator asked for this lot
 as « P3-14 », but **P3-14 is taken** (caractere & role per project, delivered 2026-11-18,
-PR #27) and **P3-15 is in progress** (intent orchestration). The lot therefore carries
+PR #27) and **P3-15 was in progress at the time** (intent orchestration; DONE since
+2026-12-29). The lot therefore carries
 **P3-16** in this document while the branches keep the requested names
 (`feat/p3-14-runs-lifecycle` on UHB, `feat/p3-14-cockpit-projects` on UH); renaming is a
 two-command change if the operator prefers the opposite.
@@ -3995,7 +4017,7 @@ nettement supérieur** (revues, CI, attentes de runners, corrections de PR, merg
 | --- | --- |
 | P0-5 approbations | Priorité actuelle |
 | CI et fiabilité (runners macOS, timeouts) | Selon résultats des runs |
-| Orchestration intelligente outils/Skills (P3-15) | Chantier architectural |
+| Orchestration intelligente outils/Skills (P3-15) | DONE 2026-12-29 |
 | **UH Visual Studio (VS-0 → VS-7)** | **Nouveau chantier architectural** |
 | UX et navigation | Lots complémentaires |
 
