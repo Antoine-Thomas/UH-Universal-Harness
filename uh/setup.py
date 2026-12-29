@@ -620,6 +620,21 @@ def runtime_refusal(
     return "" if verdict.compatible else verdict.detail
 
 
+def _same_interpreter(left: Optional[str], right: Optional[str]) -> bool:
+    """Compare two interpreter paths without resolving venv symlinks.
+
+    A symlink in each venv may point to the same base Python while selecting a
+    different environment through ``sys.prefix``; resolving it would wrongly
+    make two distinct environments look identical.
+    """
+    if not left or not right:
+        return False
+    try:
+        return os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
+    except (OSError, ValueError):
+        return left == right
+
+
 def install_command(
     *,
     prefix: Optional[str] = None,
@@ -631,8 +646,13 @@ def install_command(
 
     ``upgrade=True`` force la mise à jour d'un UHB déjà installé : ``pip
     install -U`` ou ``pipx inject --force`` selon le mode d'installation de UH.
+    ``pipx inject`` targets UH's pipx-managed ``uh-harness`` environment only:
+    when ``python`` selects a different interpreter (``UH_UHB_PYTHON``), the
+    package must be installed into that interpreter instead.
     """
-    if is_pipx_environment(prefix):
+    if is_pipx_environment(prefix) and (
+        python is None or _same_interpreter(python, sys.executable)
+    ):
         command = [pipx or shutil.which("pipx") or "pipx", "inject"]
         if upgrade:
             command.append("--force")

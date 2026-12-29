@@ -249,6 +249,54 @@ def test_resolve_setup_interpreter_fails_closed_when_uhb_spawn_raises(
     assert "fail-closed" in captured.err
 
 
+def test_setup_in_pipx_environment_installs_into_the_override_interpreter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    target, target_site = _make_python_env(tmp_path, "uhb-pipx-override")
+    monkeypatch.setenv("UH_UHB_PYTHON", str(target))
+    monkeypatch.setattr(setup_mod, "is_pipx_environment", lambda prefix=None: True)
+    _no_server_no_checkout(monkeypatch)
+    probes = _spy_probes(monkeypatch)
+    commands: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        commands.append(list(command))
+        _write_fake_uhb_package(target_site, "0.4.0")
+        return 0, "Successfully installed uhb-harness-0.4.0", ""
+
+    monkeypatch.setattr(setup_mod, "run_command", fake_run)
+    code = cli.main(["setup", "--full", "--yes"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert commands == [[str(target), "-m", "pip", "install", "uhb-harness>=0.4.0,<1.0.0"]]
+    assert "inject" not in " ".join(commands[0])
+    assert all(python == str(target) for python in probes)
+    assert "installation terminée" in captured.out
+
+
+def test_setup_in_pipx_environment_keeps_pipx_inject_for_uh_itself(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("UH_UHB_PYTHON", raising=False)
+    monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", lambda: sys.executable)
+    monkeypatch.setattr(setup_mod, "is_pipx_environment", lambda prefix=None: True)
+    monkeypatch.setattr(setup_mod.shutil, "which", lambda name: "/fake/bin/pipx")
+    _no_server_no_checkout(monkeypatch)
+    monkeypatch.setattr(
+        setup_mod,
+        "probe_installed_uhb",
+        lambda python=None: setup_mod.UhbStatus(present=False),
+    )
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    code = cli.main(["setup"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "/fake/bin/pipx inject uh-harness" in captured.out
+    assert f"{sys.executable} -m pip" not in captured.out
+    assert called == []
+
+
 def test_version_range_is_fail_closed() -> None:
     assert setup_mod.parse_version("0.4.0") == (0, 4, 0)
     assert setup_mod.parse_version("v0.4") == (0, 4, 0)
@@ -386,6 +434,57 @@ def test_install_command_uses_pipx_inject_for_a_pipx_venv(
         "-m",
         "pip",
         "install",
+        "uhb-harness>=0.4.0,<1.0.0",
+    ]
+
+
+def test_install_command_uses_selected_python_when_it_differs_from_pipx_uh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipx_prefix = tmp_path / "pipx" / "venvs" / "uh-harness"
+    monkeypatch.setattr(
+        setup_mod.shutil,
+        "which",
+        lambda name: (_ for _ in ()).throw(
+            AssertionError("pipx ne doit pas être sondé pour un autre interpréteur")
+        ),
+    )
+    command = setup_mod.install_command(prefix=str(pipx_prefix), python="/other/venv/bin/python")
+    assert command == [
+        "/other/venv/bin/python",
+        "-m",
+        "pip",
+        "install",
+        "uhb-harness>=0.4.0,<1.0.0",
+    ]
+    upgraded = setup_mod.install_command(
+        prefix=str(pipx_prefix), python="/other/venv/bin/python", upgrade=True
+    )
+    assert upgraded == [
+        "/other/venv/bin/python",
+        "-m",
+        "pip",
+        "install",
+        "-U",
+        "uhb-harness>=0.4.0,<1.0.0",
+    ]
+
+
+def test_install_command_keeps_pipx_inject_when_python_is_uh_itself(
+    tmp_path: Path,
+) -> None:
+    pipx_prefix = tmp_path / "pipx" / "venvs" / "uh-harness"
+    command = setup_mod.install_command(
+        prefix=str(pipx_prefix),
+        python=str(Path(sys.executable)),
+        pipx="/fake/pipx",
+        upgrade=True,
+    )
+    assert command == [
+        "/fake/pipx",
+        "inject",
+        "--force",
+        "uh-harness",
         "uhb-harness>=0.4.0,<1.0.0",
     ]
 
