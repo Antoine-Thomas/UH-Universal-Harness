@@ -1023,7 +1023,7 @@ mattering commercially.
 
 ## P3 - Functional evolutions (opened 2026-11-18)
 
-### P3-15 Intelligent orchestration of tools and Skills — IN PROGRESS (worktree)
+### P3-15 Intelligent orchestration of tools and Skills — IN PROGRESS (real validation open)
 
 **Why this exists.** Today a turn is offered *every* tool of *every* toolset
 (`uh/agent.py:100 _tool_definitions` walks the whole catalog, no mode filter, no
@@ -1053,12 +1053,16 @@ never as the way to discover a capability.
  cannot shadow a tool or a security rule;
  (g) ambiguous short request → **ask**, never pick arbitrarily.
 
-**Already prepared in the worktree** (`feat/intent-orchestration`, not pushed): the
-router `uh/intent.py` and `tests/test_intent.py` (**12 passed**), with a real-catalog
-smoke test that caught two defects the unit doubles had hidden — the real catalog
-holds Toolset *objects* (`'FileToolset' object is not iterable`), and naive lexical
-skill matching proposed `blender-physics-mantaflow-sim` for "recherche les dernières
-informations" (shared word: "rendu"). Both fixed; thresholds now measured.
+**Merged implementation (verified 2026-12-29, `f94fa22`).** The router and its
+wiring continued on `feat/g16-p1-intent-router` and were merged in **PR #84**
+(`c1d7243`): `uh/intent.py`, the real-catalog tests and the follow-up offer tests
+are on `main`. The old `feat/intent-orchestration` branch and its `wt-intent`
+worktree are absent from this checkout (`wt-intent` is an empty directory, not a
+Git worktree); this is a workspace fact, not a code regression. On `main`,
+`tests/test_intent*.py` give **104 passed**. The original router defects are kept
+here as history: the real catalog holds Toolset *objects* and naive lexical skill
+matching proposed `blender-physics-mantaflow-sim` for "recherche les dernières
+informations"; both were fixed and thresholds measured.
 
 **Wired behind `UH_INTENT_ROUTING=1` (off by default).** The pass-through is
 `ChatSession._intent_toolsets()` on `uh/console.py` — the single place where
@@ -1074,12 +1078,12 @@ authority, and no code path here calls a tool.
 (sous drapeau) · drapeau **désactivé** dans l'installation de l'opérateur ✘ (volontaire) ·
 validation complète ✘ (pas de tour réel multi-fournisseurs) · déploiement effectif ✘.
 
-**Tests:** `tests/test_intent.py` (12) + `tests/test_intent_wiring.py` (12), suite
-complète **1574 passed / 2 skipped** drapeau **désactivé** (`test_line_endings`
-a attrapé mes fichiers en CRLF, corrigés en LF). `ruff` et `mypy uh` propres (70
-fichiers). **Reste à prouver** : un tour réel avec un vrai fournisseur (T10 bout en
-bout) et un refus UHB constaté sur un outil sélectionné mais non autorisé (T7 réel).
-No push, no PR, no merge.
+**Tests (mesurés le 2026-12-29 sur `f94fa22`):** `tests/test_intent*.py` : **104 passed**,
+dont `test_intent.py`, `test_intent_wiring.py`, les jeux P1/P1b/P1c et
+`test_web_intent_images.py` ; drapeau désactivé par défaut. **Reste à prouver** : un tour réel
+avec un vrai fournisseur (T10 bout en bout) et un refus UHB constaté sur un outil
+sélectionné mais non autorisé (T7 réel). La clôture opérationnelle du lot reste donc
+ouverte.
 
 ### Status sync of the work already on `main` (verified 2026-11-18, `958e13c`)
 
@@ -1092,7 +1096,7 @@ No push, no PR, no merge.
 | conversation resilience (transcript notice) | done, verified | P1-12, PR #23, `tests/test_transcript_notice.py` (7) + e2e |
 | character & role per project | done, verified | P3-14, PR #27, `tests/test_roles.py` (9) + 3 e2e |
 | tool-call serialisation per provider | **implemented but not validated** | audit 2026-11-18: `type` missing, `arguments` shape depends on stream mode → DeepSeek 422 / Ollama 400 reproduced |
-| intent orchestration (this lot) | in progress (worktree) | 12 unit tests, wiring pending |
+| intent orchestration (this lot) | in progress (real validation open) | PR #84 merged (`c1d7243`); `tests/test_intent*.py` 104 passed on `f94fa22`; real T7/T10 proofs missing |
 
 
 
