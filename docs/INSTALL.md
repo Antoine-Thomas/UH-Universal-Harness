@@ -13,6 +13,18 @@ uh doctor            # python, httpx, git, a local model or a provider key, the 
 uh web               # the cockpit, at http://127.0.0.1:8765
 ```
 
+UH runs alone for the first turn. When you want the optional backend, install UHB in
+the environment that actually runs UH (consent is asked before any installation):
+
+```bash
+uh setup --full        # pipx inject when UH is from pipx, otherwise python -m pip install
+uh doctor              # fails if a detected UH/UHB pair is incompatible
+```
+
+`uh setup --full --yes` is the explicit non-interactive consent form. The supported
+matrix is in [docs/COMPATIBILITY.md](COMPATIBILITY.md); a Python below 3.10 or a UHB
+outside `>=0.4.0,<1.0.0` is refused before any call to UHB.
+
 From a checkout, for development:
 
 ```bash

@@ -591,8 +591,19 @@ def ensure(
     if _RUNNING is not None and _RUNNING.alive():
         return _RUNNING
     check = checker or status_ok
+    from . import setup as setup_mod
+
     if port_open(target):
-        # Someone else's UHB, or a leftover: do not fight it - but do not adopt it in
+        # Someone else's UHB, or a leftover: judge its own /status before use.
+        try:
+            refusal = setup_mod.runtime_refusal(probe_server=True)
+        except Exception as exc:  # noqa: BLE001 - un doute ferme la porte
+            raise SpawnError(
+                f"compatibilité UHB illisible : GET /status impossible ({exc})"
+            ) from exc
+        if refusal:
+            raise SpawnError(f"UHB incompatible : {refusal}")
+        # A compatible UHB already listening: do not fight it - but do not adopt it in
         # silence either. A UHB from a previous session is an older backend behind a
         # newer UI, which is invisible until a route answers 404.
         recorded = stop_recorded_hint()
@@ -621,6 +632,12 @@ def ensure(
             raise SpawnError(_no_backend_message())
     else:
         python = interpreter(checkout)
+    try:
+        refusal = setup_mod.runtime_refusal(python=python, checkout=checkout, probe_server=False)
+    except Exception as exc:  # noqa: BLE001 - un doute sur la version ferme la porte
+        raise SpawnError(f"compatibilité UHB illisible : lancement refusé ({exc})") from exc
+    if refusal:
+        raise SpawnError(f"UHB incompatible : lancement refusé. {refusal}")
     command = build_command(_port(target), checkout, mode, python=python)
     cwd = checkout if checkout is not None else spawn_cwd()
     spawn = runner or _spawn
@@ -844,6 +861,10 @@ def request_shutdown(
     base = (url_value or url() or "").rstrip("/")
     token = shutdown_token()
     if not base or not token:
+        return False
+    from .toolsets.uhb import _runtime_gate_refusal
+
+    if _runtime_gate_refusal():
         return False
     headers = {"content-type": "application/json", "X-UHB-Token": token}
     body = {"confirm": True, "stop": ["self"]}

@@ -627,6 +627,31 @@ def _client(timeout: float, client: Optional[httpx.Client]) -> Iterator[httpx.Cl
         yield made
 
 
+def _runtime_gate_refusal() -> str:
+    """Un UHB incompatible avec celui réellement utilisé ferme le client avant HTTP.
+
+    Le verdict (serveur existant via GET /status, sinon checkout prioritaire puis
+    paquet installé) et son cache court vivent dans ``uh.setup`` ; toute
+    installation/mise à jour par ``uh setup --full`` l'invalide.
+    """
+    from .. import setup as setup_mod
+
+    try:
+        return setup_mod.runtime_refusal()
+    except Exception as exc:  # noqa: BLE001 - un doute ferme la porte
+        return f"compatibilité UHB illisible ({exc})"
+
+
+def _compatibility_error(refusal: str) -> Dict[str, Any]:
+    return {
+        "error": f"UHB incompatible : {refusal}",
+        "type": "forbidden",
+        "kind": "forbidden",
+        "status": 409,
+        "reason": "compatibility",
+    }
+
+
 def probe(
     url: Optional[str] = None,
     timeout: float = TIMEOUT,
@@ -639,6 +664,8 @@ def probe(
     """
     target = url or resolve_url()
     if not target:
+        return False
+    if _runtime_gate_refusal():
         return False
     try:
         with _client(timeout, client) as http:
@@ -862,6 +889,8 @@ class Uhbtoolset:
         url = resolve_url()
         if url is None:
             return None
+        if _runtime_gate_refusal():
+            return None
         check = probe_fn or probe
         if not check(url):
             return None
@@ -871,6 +900,9 @@ class Uhbtoolset:
 
     def call(self, name: str, args: Optional[dict] = None) -> dict:
         arguments = dict(args or {})
+        gate_refusal = _runtime_gate_refusal()
+        if gate_refusal:
+            return _compatibility_error(gate_refusal)
         if name == "uhb_status":
             return self.status()
         if name == "uhb_modes":
@@ -1024,6 +1056,10 @@ class Uhbtoolset:
         (cette cible est une notion de fichier propre à execute_code).
         """
         self._approval_error = ""
+        refusal = _runtime_gate_refusal()
+        if refusal:
+            self._approval_error = f"UHB incompatible : {refusal}"
+            return None
         if tool != EXECUTE_TOOL and not tool.startswith(DESKTOP_PREFIX):
             self._approval_error = f"{tool} does not take an approval"
             return None
@@ -1158,6 +1194,9 @@ class Uhbtoolset:
         object; everything else goes to the generic one. The transport differs,
         the authority does not: UHB checks the mode in both cases.
         """
+        refusal = _runtime_gate_refusal()
+        if refusal:
+            return _compatibility_error(refusal)
         path = "/tools/execute" if name == EXECUTE_TOOL else f"/tools/{name}"
         body: Dict[str, Any] = dict(arguments or {})
         if name == EXECUTE_TOOL:
@@ -1240,6 +1279,8 @@ class Uhbtoolset:
         """
         if not isinstance(url, str) or not ARTIFACT_PATH.match(url) or ".." in unquote(url):
             return None
+        if _runtime_gate_refusal():
+            return None
         limit = min(int(max_bytes), ARTIFACT_MAX_BYTES)
         if limit <= 0:
             return None
@@ -1275,6 +1316,9 @@ class Uhbtoolset:
         « rien ne répond » à propos d'un processus qui tourne et réfléchit. Le
         timeout est donc distingué ici, au seul endroit qui voit l'exception.
         """
+        refusal = _runtime_gate_refusal()
+        if refusal:
+            return _compatibility_error(refusal)
         try:
             with _client(self.timeout, self.client) as http:
                 response = http.get(f"{self.url}{path}")
@@ -1319,6 +1363,9 @@ class Uhbtoolset:
             body["mode"] = mode.strip()
         if complexity.strip():
             body["complexity"] = complexity.strip()
+        refusal = _runtime_gate_refusal()
+        if refusal:
+            return _compatibility_error(refusal)
         try:
             with _client(self.timeout, self.client) as http:
                 response = http.post(f"{self.url}/route", json=body)

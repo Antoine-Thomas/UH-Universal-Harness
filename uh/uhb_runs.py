@@ -23,6 +23,11 @@ def base_url() -> str:
 
 
 def _call(method: str, path: str, payload: Optional[dict] = None) -> Dict[str, Any]:
+    from .toolsets.uhb import _runtime_gate_refusal
+
+    refusal = _runtime_gate_refusal()
+    if refusal:
+        return {"ok": False, "reason": f"UHB incompatible : {refusal}", "runs": []}
     url = f"{base_url()}{path}"
     try:
         with httpx.Client(timeout=TIMEOUT) as client:

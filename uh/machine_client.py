@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 import httpx
 
-from .toolsets.uhb import resolve_url
+from .toolsets.uhb import _runtime_gate_refusal, resolve_url
 
 #: Where UHB publishes the three answers the panel needs.
 SCAN_PATH = "/machine/scan"
@@ -45,6 +45,9 @@ class MachineRefused(RuntimeError):
 
 
 def _base_url() -> str:
+    refusal = _runtime_gate_refusal()
+    if refusal:
+        raise MachineUnavailable(f"UHB incompatible : {refusal}")
     url = resolve_url()
     if not url:
         raise MachineUnavailable(
@@ -136,7 +139,7 @@ def start_pull(
 
 def pull_status(run_id: str, client: Optional[httpx.Client] = None) -> dict[str, Any]:
     """Where UHB says that download stands."""
-    url = _base_url()
+    url = _base_url()  # compatibility gate before any HTTP
     own = client is None
     http = client or httpx.Client(timeout=PULL_TIMEOUT)
     try:

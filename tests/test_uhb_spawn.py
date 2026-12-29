@@ -67,6 +67,7 @@ def checkout(tmp_path: Path) -> Path:
     root = tmp_path / "uhb-checkout"
     (root / "uhb" / "entrypoints").mkdir(parents=True)
     (root / "uhb" / "entrypoints" / "server.py").write_text("", encoding="utf-8")
+    (root / "uhb" / "__init__.py").write_text('__version__ = "0.4.0"\n', encoding="utf-8")
     return root
 
 
@@ -120,7 +121,10 @@ def test_disabled_means_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_listening_port_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uh import setup as setup_mod
+
     monkeypatch.setattr(uhb_spawn, "port_open", lambda *a, **k: True)
+    monkeypatch.setattr(setup_mod, "runtime_refusal", lambda *a, **k: "")
     calls: list = []
     monkeypatch.setattr(uhb_spawn, "find_checkout", lambda: calls.append("looked") or None)
 
@@ -557,6 +561,15 @@ def test_without_a_checkout_the_installed_package_is_started(
     monkeypatch.setattr(uhb_spawn, "port_open", lambda *a, **k: False)
     monkeypatch.setattr(uhb_spawn, "candidate_checkouts", lambda: [])
     monkeypatch.setattr(uhb_spawn, "installed_interpreter", lambda: sys.executable)
+    from uh import setup as setup_mod
+
+    monkeypatch.setattr(
+        setup_mod,
+        "probe_installed_uhb",
+        lambda python=None: setup_mod.UhbStatus(
+            present=True, version="0.4.0", source="interpreter"
+        ),
+    )
     seen: list = []
 
     def runner(command, cwd, log):

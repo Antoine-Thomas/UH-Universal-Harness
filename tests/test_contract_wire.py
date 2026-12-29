@@ -57,7 +57,7 @@ class FakeUHB:
             def do_GET(self) -> None:
                 payload: dict[str, Any] = {
                     "connected": True,
-                    "version": "9.9.9",
+                    "version": "0.4.0",
                     "mode": "chat",
                     "harness": {"name": "fake"},
                     "providers": [],

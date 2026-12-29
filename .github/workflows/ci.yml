@@ -152,8 +152,12 @@ jobs:
   # Hors matrix, volontairement : ce job pèse ~1 min et ne dépend pas de la version de
   # Python, alors qu'il doublerait le coût de chaque combinaison.
   integration-uhb:
-    name: integration with a real UHB
+    name: integration with a real UHB / py${{ matrix.python }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v4
@@ -176,7 +180,7 @@ jobs:
 
       - uses: actions/setup-python@v4
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
 
       - name: Install UH and UHB
         # UHB's own dependencies are just httpx; the checkout is installed editable so

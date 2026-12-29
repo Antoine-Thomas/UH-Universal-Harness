@@ -57,6 +57,9 @@ class FakeUHB:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
+                if self.path == "/status":
+                    self._answer({"status": "ok", "version": "0.4.0"}, 200)
+                    return
                 outer.requests.append(("GET", self.path, {}))
                 self._answer({"id": "run-1", "state": "downloading"}, outer.status)
 

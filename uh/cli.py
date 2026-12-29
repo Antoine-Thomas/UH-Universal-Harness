@@ -509,6 +509,23 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
 
     rows.append(("INFO", "keys", file_mode()))
 
+    # 12. UHB compatibility: optional when absent, blocking when incompatible.
+    from . import setup as setup_mod
+
+    try:
+        verdict = setup_mod.runtime_verdict()
+    except Exception as exc:  # noqa: BLE001 - un doute ferme la porte
+        rows.append(("FAIL", "uhb", f"verdict de compatibilité UHB impossible ({exc})"))
+        failures += 1
+    else:
+        if verdict.state == "absent":
+            rows.append(("INFO", "uhb", verdict.detail))
+        elif verdict.compatible:
+            rows.append(("OK", "uhb", verdict.detail))
+        else:
+            rows.append(("FAIL", "uhb", verdict.detail))
+            failures += 1
+
     width = max(len(label) for _, label, _ in rows)
     print(f"UH doctor - uh {__version__}")
     print(f"  host: {platform.system()} {platform.release()} / {platform.machine()}")
@@ -531,6 +548,106 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- #
 # providers
 # --------------------------------------------------------------------------- #
+def cmd_setup(args: argparse.Namespace) -> int:
+    """`uh setup [--full]`: compatibilité et installation consentie de UHB."""
+    from . import setup as setup_mod
+
+    if not setup_mod.python_supported():
+        _, detail = setup_mod.assess(setup_mod.UhbStatus(present=False))
+        print(f"uh setup: {detail}", file=sys.stderr)
+        return EXIT_FAILURE
+
+    verdict = setup_mod.setup_verdict()
+    upgrading = False
+    if verdict.state == "absent":
+        print("uh setup: UHB absent de l'environnement de UH.")
+    elif verdict.compatible:
+        print(f"uh setup: {verdict.detail}")
+        print("uh setup: UHB est déjà disponible dans l'environnement de UH.")
+        return EXIT_OK
+    else:
+        print(f"uh setup: {verdict.detail}")
+        if verdict.source != "interpreter":
+            print(
+                "uh setup: couple UH/UHB incompatible : aucun appel à UHB ne sera fait.",
+                file=sys.stderr,
+            )
+            return EXIT_FAILURE
+        upgrading = True
+        print(
+            "uh setup: couple UH/UHB incompatible : aucun appel à UHB ne sera fait "
+            "tant que UHB n'est pas mis à jour.",
+            file=sys.stderr,
+        )
+
+    command = setup_mod.install_command(upgrade=upgrading)
+    print(f"uh setup: interpréteur de UH : {sys.executable}")
+    if upgrading:
+        print(f"uh setup: commande de mise à jour proposée : {' '.join(command)}")
+    else:
+        print(f"uh setup: commande proposée : {' '.join(command)}")
+    if not getattr(args, "full", False):
+        action = "mettre à jour" if upgrading else "installer"
+        print(f"uh setup: relancez avec `uh setup --full` pour {action} UHB après accord.")
+        return EXIT_FAILURE if upgrading else EXIT_OK
+
+    consent = bool(getattr(args, "yes", False))
+    if not consent:
+        interactive = sys.stdin is not None and hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
+        if not interactive:
+            print(
+                "uh setup: mode non interactif : aucune installation sans `--yes` "
+                "(consentement explicite requis).",
+                file=sys.stderr,
+            )
+            return EXIT_FAILURE
+        verb = "Mettre à jour" if upgrading else "Installer"
+        try:
+            answer = input(
+                f"{verb} {setup_mod.UHB_REQUIREMENT} dans l'environnement de UH ? [o/N] "
+            )
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        consent = answer.strip().lower() in {"o", "oui", "y", "yes"}
+    if not consent:
+        action = "mise à jour" if upgrading else "installation"
+        print(f"uh setup: {action} refusée : rien n'a été modifié. UH reste utilisable sans UHB.")
+        return EXIT_OK
+
+    if upgrading:
+        print("uh setup: mise à jour de UHB dans l'environnement de UH ...")
+    else:
+        print("uh setup: installation de UHB dans l'environnement de UH ...")
+    setup_mod.invalidate_runtime_cache()
+    code, stdout, stderr = setup_mod.run_command(command)
+    setup_mod.invalidate_runtime_cache()
+    if stdout.strip():
+        print(stdout.rstrip())
+    if stderr.strip():
+        print(stderr.rstrip(), file=sys.stderr)
+    if code != 0:
+        action = "la mise à jour" if upgrading else "l'installation"
+        print(f"uh setup: {action} a échoué (code {code}).", file=sys.stderr)
+        return EXIT_FAILURE
+
+    after = setup_mod.probe_installed_uhb()
+    if not after.present:
+        print(
+            "uh setup: après installation, uhb n'est toujours pas importable dans "
+            f"l'environnement de UH ({after.detail or 'raison inconnue'}).",
+            file=sys.stderr,
+        )
+        return EXIT_FAILURE
+    compatible, detail = setup_mod.assess(after)
+    print(f"uh setup: {detail}")
+    if not compatible:
+        print("uh setup: version installée incompatible : UH ne l'appellera pas.", file=sys.stderr)
+        return EXIT_FAILURE
+    action = "mise à jour" if upgrading else "installation"
+    print(f"uh setup: {action} terminée ; UH peut maintenant utiliser UHB.")
+    return EXIT_OK
+
+
 def _make_provider(kind: str, model: str) -> Provider:
     """Build the provider named by ``kind``. Seam used by the tests."""
     return build_provider(kind, model)
@@ -2845,6 +2962,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("doctor", help="check the local environment (python, httpx, git, ollama, store)")
 
+    setup_cmd = sub.add_parser(
+        "setup", help="check UH/UHB compatibility and install UHB in UH's environment"
+    )
+    setup_cmd.add_argument(
+        "--full",
+        action="store_true",
+        help="install UHB into UH's interpreter environment after explicit consent",
+    )
+    setup_cmd.add_argument(
+        "--yes",
+        action="store_true",
+        help="explicit consent for the UHB installation (non-interactive use)",
+    )
+
     show_map = sub.add_parser(
         "map", help="where everything lives: chats, dreams, outputs, skills, workspace"
     )
@@ -3244,6 +3375,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "doctor":
             return cmd_doctor(args)
+        if args.command == "setup":
+            return cmd_setup(args)
         if args.command == "map":
             return cmd_map(args)
         if args.command == "skills":

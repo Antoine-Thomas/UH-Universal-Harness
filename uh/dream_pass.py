@@ -207,6 +207,10 @@ class DreamScheduler:
 
     # -- helpers ----------------------------------------------------------- #
     def _url(self) -> Optional[str]:
+        from .toolsets.uhb import _runtime_gate_refusal
+
+        if _runtime_gate_refusal():
+            return None
         if self._uhb_url is not None:
             return self._uhb_url.rstrip("/") or None
         from .toolsets.uhb import resolve_url
