@@ -224,6 +224,31 @@ def test_resolve_setup_interpreter_without_override_follows_uhb_spawn(
     assert probes and all(python == str(target) for python in probes)
 
 
+def test_resolve_setup_interpreter_fails_closed_when_uhb_spawn_raises(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("UH_UHB_PYTHON", raising=False)
+
+    def broken() -> None:
+        raise RuntimeError("sonde installed_interpreter cassée")
+
+    monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", broken)
+    with pytest.raises(setup_mod.SetupInterpreterError) as caught:
+        setup_mod.resolve_setup_interpreter()
+    assert "RuntimeError" in str(caught.value)
+    assert "fail-closed" in str(caught.value)
+
+    _no_server_no_checkout(monkeypatch)
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    code = cli.main(["setup", "--full", "--yes"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert called == []
+    assert "RuntimeError" in captured.err
+    assert "fail-closed" in captured.err
+
+
 def test_version_range_is_fail_closed() -> None:
     assert setup_mod.parse_version("0.4.0") == (0, 4, 0)
     assert setup_mod.parse_version("v0.4") == (0, 4, 0)
