@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,201 @@ def _write_fake_uhb_package(root: Path, version: str) -> None:
         f"Metadata-Version: 2.1\nName: uhb-harness\nVersion: {version}\n",
         encoding="utf-8",
     )
+
+
+def _make_python_env(root: Path, name: str, version: str | None = None) -> tuple[Path, Path]:
+    """A real, offline virtualenv; optionally with a fake importable ``uhb``."""
+    env = root / name
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(env)],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    executable = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    found = subprocess.run(
+        [
+            str(executable),
+            "-c",
+            "import sysconfig; print(sysconfig.get_path('purelib'))",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    site = Path(found.stdout.strip())
+    if version is not None:
+        _write_fake_uhb_package(site, version)
+    return executable, site
+
+
+def _no_server_no_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    _loopback_gate(monkeypatch, port_open=False)
+    monkeypatch.setattr(
+        setup_mod,
+        "probe_checkout_uhb",
+        lambda checkout=None: setup_mod.UhbStatus(present=False),
+    )
+
+
+def _spy_probes(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
+    probes: list[str | None] = []
+    original = setup_mod.probe_installed_uhb
+
+    def spy(python: str | None = None, **kwargs: Any):
+        probes.append(python)
+        return original(python, **kwargs)
+
+    monkeypatch.setattr(setup_mod, "probe_installed_uhb", spy)
+    return probes
+
+
+def test_resolve_setup_interpreter_honors_override_without_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target, _ = _make_python_env(tmp_path, "uhb-empty")
+    monkeypatch.setenv("UH_UHB_PYTHON", str(target))
+    monkeypatch.setattr(
+        "uh.uhb_spawn.installed_interpreter",
+        lambda: (_ for _ in ()).throw(AssertionError("le paquet ne doit pas décider")),
+    )
+    assert setup_mod.resolve_setup_interpreter() == str(target)
+    assert setup_mod.probe_installed_uhb(str(target)).present is False
+
+
+def test_setup_uses_the_override_interpreter_when_uhb_is_installed_there(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    other, _ = _make_python_env(tmp_path, "uh-other", "0.3.9")
+    target, _ = _make_python_env(tmp_path, "uhb-target", "0.4.0")
+    monkeypatch.setenv("UH_UHB_PYTHON", str(target))
+    _no_server_no_checkout(monkeypatch)
+    probes = _spy_probes(monkeypatch)
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    code = cli.main(["setup", "--full", "--yes"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "0.4.0" in captured.out
+    assert "commande proposée" not in captured.out
+    assert called == []
+    assert probes and all(python == str(target) for python in probes)
+    assert str(other) not in probes
+    assert str(target) != sys.executable
+
+
+def test_setup_proposes_installation_in_the_empty_override_interpreter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    other, other_site = _make_python_env(tmp_path, "uh-other", "0.4.0")
+    target, target_site = _make_python_env(tmp_path, "uhb-empty")
+    monkeypatch.setenv("UH_UHB_PYTHON", str(target))
+    _no_server_no_checkout(monkeypatch)
+    probes = _spy_probes(monkeypatch)
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    code = cli.main(["setup"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "UHB absent" in captured.out
+    assert f"{target} -m pip install" in captured.out
+    assert called == []
+    assert probes and all(python == str(target) for python in probes)
+    assert str(other) not in probes
+    assert not (target_site / "uhb").exists()
+    assert (other_site / "uhb").exists()
+
+
+def test_setup_full_installs_then_verifies_in_the_override_interpreter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    other, other_site = _make_python_env(tmp_path, "uh-other", "0.4.0")
+    target, target_site = _make_python_env(tmp_path, "uhb-empty")
+    monkeypatch.setenv("UH_UHB_PYTHON", str(target))
+    _no_server_no_checkout(monkeypatch)
+    probes = _spy_probes(monkeypatch)
+    commands: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        commands.append(list(command))
+        _write_fake_uhb_package(target_site, "0.4.0")
+        return 0, "Successfully installed uhb-harness-0.4.0", ""
+
+    monkeypatch.setattr(setup_mod, "run_command", fake_run)
+    code = cli.main(["setup", "--full", "--yes"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert commands == [[str(target), "-m", "pip", "install", "uhb-harness>=0.4.0,<1.0.0"]]
+    assert all(python == str(target) for python in probes)
+    assert str(other) not in probes
+    assert "installation terminée" in captured.out
+    assert "Successfully installed" in captured.out
+    assert (target_site / "uhb").exists()
+    assert setup_mod.probe_installed_uhb(str(other)).version == "0.4.0"
+
+
+def test_setup_fails_closed_on_an_invalid_override_without_installing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing-python"
+    monkeypatch.setenv("UH_UHB_PYTHON", str(missing))
+    _no_server_no_checkout(monkeypatch)
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    with pytest.raises(setup_mod.SetupInterpreterError):
+        setup_mod.resolve_setup_interpreter()
+    code = cli.main(["setup", "--full", "--yes"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert called == []
+    assert "UH_UHB_PYTHON" in captured.err
+    assert "fail-closed" in captured.err
+
+
+def test_setup_fails_closed_on_an_override_python_below_the_floor(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    target, _ = _make_python_env(tmp_path, "uhb-old-python")
+    monkeypatch.setenv("UH_UHB_PYTHON", str(target))
+    monkeypatch.setattr(setup_mod, "_probe_python_version", lambda executable, timeout=10.0: (3, 9))
+    _no_server_no_checkout(monkeypatch)
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    with pytest.raises(setup_mod.SetupInterpreterError) as caught:
+        setup_mod.resolve_setup_interpreter()
+    assert "3.9" in str(caught.value) and ">=3.10" in str(caught.value)
+    code = cli.main(["setup", "--full", "--yes"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert called == []
+    assert "3.9" in captured.err and ">=3.10" in captured.err
+
+
+def test_resolve_setup_interpreter_without_override_follows_uhb_spawn(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.delenv("UH_UHB_PYTHON", raising=False)
+    monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", lambda: "/fake/uhb/python")
+    assert setup_mod.resolve_setup_interpreter() == "/fake/uhb/python"
+    monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", lambda: None)
+    assert setup_mod.resolve_setup_interpreter() == sys.executable
+
+    target, _ = _make_python_env(tmp_path, "uhb-spawn-selected")
+    monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", lambda: str(target))
+    _no_server_no_checkout(monkeypatch)
+    probes = _spy_probes(monkeypatch)
+    called: list[Any] = []
+    monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
+    code = cli.main(["setup"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert f"{target} -m pip install" in captured.out
+    assert called == []
+    assert probes and all(python == str(target) for python in probes)
 
 
 def test_version_range_is_fail_closed() -> None:

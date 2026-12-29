@@ -557,7 +557,13 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"uh setup: {detail}", file=sys.stderr)
         return EXIT_FAILURE
 
-    verdict = setup_mod.setup_verdict()
+    try:
+        target_python = setup_mod.resolve_setup_interpreter()
+    except setup_mod.SetupInterpreterError as exc:
+        print(f"uh setup: {exc}", file=sys.stderr)
+        return EXIT_FAILURE
+
+    verdict = setup_mod.setup_verdict(python=target_python)
     upgrading = False
     if verdict.state == "absent":
         print("uh setup: UHB absent de l'environnement de UH.")
@@ -580,8 +586,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    command = setup_mod.install_command(upgrade=upgrading)
+    command = setup_mod.install_command(python=target_python, upgrade=upgrading)
     print(f"uh setup: interpréteur de UH : {sys.executable}")
+    if target_python != sys.executable:
+        print(f"uh setup: interpréteur UHB cible : {target_python}")
     if upgrading:
         print(f"uh setup: commande de mise à jour proposée : {' '.join(command)}")
     else:
@@ -630,7 +638,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"uh setup: {action} a échoué (code {code}).", file=sys.stderr)
         return EXIT_FAILURE
 
-    after = setup_mod.probe_installed_uhb()
+    after = setup_mod.probe_installed_uhb(target_python)
     if not after.present:
         print(
             "uh setup: après installation, uhb n'est toujours pas importable dans "
