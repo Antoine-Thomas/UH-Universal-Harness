@@ -13,6 +13,7 @@ the page can show - never an exception that reaches the chat:
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -266,11 +267,16 @@ def piper_speak(text: str) -> bytes:
 
 
 def whisper_available() -> bool:
+    """Is faster-whisper installed? A presence probe, not a native import.
+
+    Importing faster_whisper loads ctranslate2 and the Intel runtime; doing that
+    from a capability page would make a mere availability check install a console
+    control handler in UH for no reason. Resolution failures are fail-closed.
+    """
     try:
-        import faster_whisper  # noqa: F401
-    except Exception:  # noqa: BLE001 - an absent optional dependency is a fact, not an error
+        return importlib.util.find_spec("faster_whisper") is not None
+    except Exception:  # noqa: BLE001 - fail-closed: an unresolvable module is unavailable
         return False
-    return True
 
 
 _MODEL = None  # loaded once: a dictation is short, reloading costs more than it saved

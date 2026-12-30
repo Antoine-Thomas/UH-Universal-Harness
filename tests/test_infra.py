@@ -137,8 +137,8 @@ def test_an_open_port_is_listening() -> None:
         server.bind(("127.0.0.1", 0))
         server.listen(1)
         port = server.getsockname()[1]
-        report = uh_infra.probe(f"http://127.0.0.1:{port}")
-    assert report["listening"] is True
+        report = uh_infra.probe(f"http://127.0.0.1:{port}", timeout=2.0)
+    assert report["listening"] is True, report
     assert report["port"] == port
 
 
