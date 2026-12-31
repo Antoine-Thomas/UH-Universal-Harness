@@ -113,8 +113,8 @@ mentions `wazuh`/`ossec`.
 ## 6. The control plane (UHB), if you want policy
 
 ```powershell
-# terminal 1 - from a UHB checkout
-python -m uhb.entrypoints.server --port 8101 --mode dev
+# terminal 1 - from the UHB checkout, with its .venv active (or .\.venv\Scripts\uhb.exe)
+uhb run --port 8101 --mode dev
 
 # terminal 2 - UH, in the project you want to work on
 uh
