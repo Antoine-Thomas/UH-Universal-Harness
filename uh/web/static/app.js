@@ -1905,6 +1905,29 @@ async function checkMediaFit() {
   }
 }
 
+// The open conversation survives a page reload: the header button (or F5) has to
+// bring the user back to the conversation they were reading, not to the newest
+// one. The id is cleared when that session is deleted, and boot() falls back to
+// the newest session when the stored id is gone from the list.
+const LAST_SESSION_KEY = "uh.session.last";
+
+function rememberSession(id) {
+  try {
+    if (id) window.localStorage.setItem(LAST_SESSION_KEY, id);
+    else window.localStorage.removeItem(LAST_SESSION_KEY);
+  } catch (error) {
+    // stockage refusé : le rechargement retombe sur la session la plus récente
+  }
+}
+
+function lastSessionId() {
+  try {
+    return window.localStorage.getItem(LAST_SESSION_KEY) || "";
+  } catch (error) {
+    return "";
+  }
+}
+
 // One session-creation path, memoised: two concurrent callers used to POST two
 // sessions and the second answer re-pointed `state.sessionId` in the middle of a
 // turn, which is how a message ended up in a session nobody was reading.
@@ -1917,6 +1940,7 @@ async function ensureSession() {
     try {
       const data = await api("/api/sessions", { method: "POST", body: JSON.stringify({}) });
       state.sessionId = data.session.id;
+      rememberSession(state.sessionId);
       return state.sessionId;
     } finally {
       sessionPending = null;
@@ -2387,6 +2411,7 @@ async function deleteSession(session) {
   await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
   if (state.sessionId === session.id) {
     state.sessionId = null;
+    rememberSession(null);
     $("messages").textContent = "";
     $("session-title").textContent = "Aucune conversation";
     updateGauge([]);
@@ -2416,6 +2441,7 @@ async function newFolder() {
 async function openSession(id) {
   if (recorder || micStream) stopDictation("changement de session");
   state.sessionId = id;
+  rememberSession(id);
   state.attachments = [];
   renderAttachments();
   const data = await api(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200`);
@@ -2519,6 +2545,7 @@ async function newSession() {
   if (recorder || micStream) stopDictation("changement de session");
   const data = await api("/api/sessions", { method: "POST", body: JSON.stringify({}) });
   state.sessionId = data.session.id;
+  rememberSession(state.sessionId);
   state.attachments = [];
   // Une nouvelle session repart de zéro : sans ça, la première bulle héritait du numéro
   // de tour de la session précédente (« Tour #7 » sur une conversation vide).
@@ -8208,6 +8235,7 @@ function wireComposer() {
     submitComposer();
   });
   $("stop").addEventListener("click", stopTurn);
+  $("reload-page").addEventListener("click", () => window.location.reload());
   $("new-session").addEventListener("click", newSession);
   $("new-folder").addEventListener("click", newFolder);
   $("menu-toggle").addEventListener("click", () => $("sidebar").classList.toggle("open"));
@@ -8335,10 +8363,14 @@ async function boot() {
   const badge = $("mode-badge");
   if (badge) badge.addEventListener("click", () => toggleModeFromBadge().catch(() => {}));
   showRemoteBanner().catch(() => {});
-  // Open the most recent session on first load: an empty pane on arrival looks
-  // like a broken app, and the session the user left is the one they want.
-  const newest = document.querySelector("#session-list li[data-id]");
-  if (!state.sessionId && newest) await bootStep("open-last", () => openSession(newest.dataset.id));
+  // Reopen the conversation the user left (the header reload button must not
+  // switch them elsewhere); a stored id that no longer exists falls back to the
+  // most recent session, and an empty list still shows the first-run hint.
+  const rows = [...document.querySelectorAll("#session-list li[data-id]")];
+  const newest = rows[0];
+  const remembered = rows.find((row) => row.dataset.id === lastSessionId());
+  const wanted = remembered || newest;
+  if (!state.sessionId && wanted) await bootStep("open-last", () => openSession(wanted.dataset.id));
   if (!state.sessionId && !newest) firstRunHint();
   if (state.sessionId) await bootStep("approvals", loadPendingApprovals);
   if (location.hash === "#providers") openProviders();

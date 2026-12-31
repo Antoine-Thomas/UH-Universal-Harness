@@ -3180,19 +3180,25 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
 /* ---------- Lot UX 2A : densité et mise en page (aucun texte modifié) ---------- */
 /* Desktop : topbar plus dense, 2 rangées, sans retirer un contrôle. Les contrôles
    secondaires restent des enfants flex via `display: contents`. */
-.topbar { position: relative; padding: 4px 10px; gap: 6px; row-gap: 4px; align-items: center; }
-.topbar .title { flex: 1 1 70px; font-size: 13px; }
+/* Desktop : le bandeau doit tenir sur deux rangées même panneau ouvert (≈ 660 px
+   utiles à 1280) et sous les métriques de police Linux, plus larges que Windows :
+   chaque rangée garde une marge plutôt que d'être remplie au pixel près. Le bouton
+   Recharger la page reprend donc la taille des autres boutons du bandeau, et
+   l'écart passe de 6 à 4 px. */
+.topbar { position: relative; padding: 4px 10px; gap: 4px; row-gap: 4px; align-items: center; }
+.topbar .title { flex: 1 1 40px; font-size: 13px; }
 .topbar-extra, .topbar-status { display: contents; }
 .topbar-more-btn { display: none; position: relative; }
 #panel-toggle { order: 20; }
 #data-open { order: 21; }
 #stop { order: 22; }
 #dreams-open { order: 23; }
-.topbar .privacy-badge { max-width: min(300px, 100%); }
+.topbar .privacy-badge { max-width: min(230px, 100%); }
 .topbar .model-select { max-width: 250px; width: auto; }
 .topbar .role-select { max-width: 100px; width: 100px; margin-left: 0; }
 .topbar .gauge { width: 80px; }
-.topbar .data-open, .topbar .stop, .topbar .dreams-open { padding: 4px 5px; font-size: 11px; }
+.topbar .data-open, .topbar .stop, .topbar .dreams-open,
+.topbar #reload-page { padding: 4px 5px; font-size: 11px; }
 .topbar .model-advanced { padding: 4px 6px; }
 
 @media (max-width: 768px) {
@@ -3221,6 +3227,10 @@ html[data-theme="dark"] .notice-action { color: #1c1210; }
     gap: 4px; min-width: 0;
   }
   .topbar-status .privacy-badge { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .topbar-status > #reload-page {
+    flex: 0 0 auto; min-width: 44px; min-height: 44px; padding: 0; font-size: 0;
+  }
+  .topbar-status > #reload-page::before { content: "↻"; font-size: 18px; line-height: 1; }
   .topbar-status > #stop {
     display: none; flex: 0 0 auto; align-items: center; justify-content: center;
     min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 12px;
