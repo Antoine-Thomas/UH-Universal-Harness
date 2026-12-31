@@ -127,6 +127,7 @@ def run_turn(
     *,
     answer=None,
     stop_after: int | None = None,
+    answers: List[bool] | None = None,
 ) -> Dict[str, Any]:
     """POST a chat, answer (or not) every approval frame, collect the events."""
     events: List[Dict[str, Any]] = []
@@ -152,9 +153,19 @@ def run_turn(
                 events.append({"event": event, **data})
                 if event == "approval":
                     seen.append(str(data["id"]))
-                    wanted = len(seen) <= (stop_after or 0)
-                    if answer is not None and wanted:
-                        answering.post(f"/api/mcp/approvals/{data['id']}", json={"allow": answer})
+                    if answers is not None:
+                        if len(seen) <= len(answers):
+                            answering.post(
+                                f"/api/mcp/approvals/{data['id']}",
+                                json={"allow": answers[len(seen) - 1]},
+                            )
+                    elif answer is not None:
+                        wanted = len(seen) <= (stop_after or 0)
+                        if wanted:
+                            answering.post(
+                                f"/api/mcp/approvals/{data['id']}",
+                                json={"allow": answer},
+                            )
     return {"events": events, "session": session, "tickets": seen}
 
 
@@ -224,15 +235,10 @@ def test_each_call_asks_again(tmp_path, monkeypatch) -> None:
     """Approving one call must not authorise the next one."""
     port = free_port()
     app, _provider = make_app(tmp_path, monkeypatch, tool_calls=2, port=port)
-    original = mcp_http.APPROVAL_TIMEOUT
-    mcp_http.APPROVAL_TIMEOUT = 0.5
-    try:
-        with FakeMCP() as fake:
-            connect(tmp_path, fake.url)
-            with serve(app, port) as base:
-                result = run_turn(base, answer=True, stop_after=1)
-    finally:
-        mcp_http.APPROVAL_TIMEOUT = original
+    with FakeMCP() as fake:
+        connect(tmp_path, fake.url)
+        with serve(app, port) as base:
+            result = run_turn(base, answers=[True, False])
 
     tickets = result["tickets"]
     assert len(tickets) == 2, "every call asks, even after an approval"
