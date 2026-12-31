@@ -125,11 +125,24 @@ are simply absent. `uh web --no-uhb` is the honest way to see UH alone.
 For a source checkout instead of the installed package:
 
 ```bash
+# POSIX
 git clone https://github.com/Antoine-Thomas/UHB-Universal-Harness-Backend.git
 cd UHB-Universal-Harness-Backend
-python -m venv .venv && .venv/Scripts/python -m pip install -e .
-uhb run --port 8101 --mode dev     # terminal 1
+python -m venv .venv && .venv/bin/python -m pip install -e .
+.venv/bin/uhb run --port 8101 --mode dev     # terminal 1
 ```
+
+```powershell
+# Windows (PowerShell)
+git clone https://github.com/Antoine-Thomas/UHB-Universal-Harness-Backend.git
+Set-Location UHB-Universal-Harness-Backend
+python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\uhb.exe run --port 8101 --mode dev     # terminal 1
+```
+
+`uhb` lives in the virtualenv, so invoke it by that path or activate the environment
+first (`source .venv/bin/activate`, or `.\.venv\Scripts\Activate.ps1` on Windows):
+activating also puts `uhb` on `PATH`.
 
 ## What it contains
 
