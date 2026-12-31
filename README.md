@@ -128,7 +128,7 @@ For a source checkout instead of the installed package:
 git clone https://github.com/Antoine-Thomas/UHB-Universal-Harness-Backend.git
 cd UHB-Universal-Harness-Backend
 python -m venv .venv && .venv/Scripts/python -m pip install -e .
-python -m uhb.entrypoints.server --port 8101 --mode dev     # terminal 1
+uhb run --port 8101 --mode dev     # terminal 1
 ```
 
 ## What it contains
