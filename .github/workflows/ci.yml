@@ -98,11 +98,14 @@ jobs:
     # Ce n'est pas un délai de test allongé : c'est le budget du job. Les délais des
     # tests eux-mêmes (30 s, etc.) ne sont pas touchés.
     # `matrix` est autorisé dans `timeout-minutes` (référence des contextes GitHub).
+    #
+    # Windows n'est plus ici : il vit dans le job `e2e-windows` ci-dessous,
+    # éclaté en trois shards (Windows seulement ; ubuntu reste d'un seul tenant).
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +133,80 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: uh-web-log-${{ matrix.os }}
+          path: |
+            **/uh-web.log
+            **/uh-web.log.*
+          if-no-files-found: ignore
+
+  # Windows e2e, éclaté en trois shards (décision GO55/GO56 : Windows seulement,
+  # listes de fichiers explicites, aucun plugin de sharding).
+  #
+  # Les trois listes sont PROVISOIRES : elles viennent d'un modèle établi en GO55
+  # (top-20 des durées CI + 6,93 s par test restant). Elles ne prétendent pas être
+  # mesurées. Le run de calibrage (`--durations=0` + JUnit publié en artefact)
+  # fournira les 285 durées réelles ; les listes seront rééquilibrées ensuite, sur
+  # ces mesures (GO58), sans rien changer d'autre.
+  #
+  # Chaque shard est une machine distincte : aucun état partagé entre eux (les
+  # serveurs prennent un port éphémère par test, UH_HOME sous tmp_path).
+  e2e-windows:
+    name: e2e / windows-latest (${{ matrix.shard }}/3)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+        include:
+          - shard: 1
+            files: >-
+              tests/e2e/test_engine_charge_button.py tests/e2e/test_engine_panel_resilience.py tests/e2e/test_error_then_done.py tests/e2e/test_fallback_consent.py tests/e2e/test_git_init.py tests/e2e/test_keys_dom.py tests/e2e/test_link_card_real_turn.py tests/e2e/test_link_card_theme.py tests/e2e/test_machine_panel.py tests/e2e/test_machine_pull_follow.py tests/e2e/test_media_cards.py tests/e2e/test_p3_14_role.py tests/e2e/test_p3_16_tasks_extensions_ui.py tests/e2e/test_p5_ui_point2.py tests/e2e/test_privacy_notice.py tests/e2e/test_reasoning_never_returned.py tests/e2e/test_tasks_panel.py tests/e2e/test_topbar_reload.py tests/e2e/test_ux_lot1.py tests/e2e/test_ux_lot2a.py
+          - shard: 2
+            files: >-
+              tests/e2e/test_aesthetics_panel.py tests/e2e/test_audio_fallback_sentence.py tests/e2e/test_engine_picker_ui.py tests/e2e/test_extensions_panel.py tests/e2e/test_files_panel.py tests/e2e/test_import_ui.py tests/e2e/test_infra_panel.py tests/e2e/test_link_cards.py tests/e2e/test_links_in_the_page.py tests/e2e/test_midi_panel.py tests/e2e/test_models_pull_callers_consent.py tests/e2e/test_p1_12_transcript_notice.py tests/e2e/test_p3_15_skills_ui.py tests/e2e/test_p5_ui_autofill.py tests/e2e/test_providers_panel.py tests/e2e/test_server_output.py tests/e2e/test_turn_badges.py tests/e2e/test_ux_invariants.py tests/e2e/test_voice_browser.py tests/e2e/test_voice_cockpit.py tests/e2e/test_voice_dock.py
+          - shard: 3
+            files: >-
+              tests/e2e/test_approval_cards.py tests/e2e/test_attach_modal.py tests/e2e/test_decision_authority.py tests/e2e/test_default_model_consent.py tests/e2e/test_fake_provider_smoke.py tests/e2e/test_git_panel.py tests/e2e/test_images_in_the_page.py tests/e2e/test_link_card_activation.py tests/e2e/test_module_extraction_regressions.py tests/e2e/test_p1_13_charts.py tests/e2e/test_p3_15_skills_editor.py tests/e2e/test_p5_ui_point1.py tests/e2e/test_p5_ui_polish.py tests/e2e/test_p5_ui_voice.py tests/e2e/test_pane_restore.py tests/e2e/test_panel_groups.py tests/e2e/test_single_instance.py tests/e2e/test_tool_card_result.py tests/e2e/test_tool_images_in_message.py tests/e2e/test_typography_scale.py tests/e2e/test_uhb_state_badge.py tests/e2e/test_workspace_panel.py
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install with the web extra (Playwright is test-only)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[web,dev]"
+          pip install playwright
+
+      - name: Install Playwright Browsers
+        run: python -m playwright install --with-deps chromium
+
+      - name: End-to-end suite (shard ${{ matrix.shard }} of 3)
+        # Calibrage : `--durations=0` imprime les 285 durées dans le journal, et
+        # le JUnit les porte en artefact exploitable. Les listes seront rééquilibrées
+        # sur ces mesures, pas sur le modèle.
+        # `matrix.files` est une liste de chemins séparés par des espaces, sur une
+        # seule ligne (scalaire `>-`) : l'expansion donne des arguments séparés.
+        # `--junit-xml` est le nom documenté par pytest 9.2.0 (`--junitxml` reste
+        # accepté comme alias mais n'apparaît plus dans `--help`).
+        run: pytest -o addopts="" -m e2e -q --durations=0 --junit-xml=e2e-windows-shard-${{ matrix.shard }}.xml ${{ matrix.files }}
+
+      - name: Upload the calibration report (JUnit)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-windows-shard-${{ matrix.shard }}-junit
+          path: e2e-windows-shard-${{ matrix.shard }}.xml
+          if-no-files-found: ignore
+
+      - name: Upload the turn journal on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uh-web-log-windows-latest-shard-${{ matrix.shard }}
           path: |
             **/uh-web.log
             **/uh-web.log.*
