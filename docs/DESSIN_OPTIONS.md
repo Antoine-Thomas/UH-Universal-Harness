@@ -49,8 +49,14 @@ que `flux-1-schnell` n'accepte pas `seed` : **non vérifié sur la doc officiell
 donc à confirmer avant de coder.
 
 Le consentement cloud que UH demande déjà (`uh/router/policy.py`) couvre le départ
-du prompt ; il ne couvre pas la conservation de l'image par le fournisseur, qui
-relève de ses conditions.
+du prompt. Pour FLUX.1 schnell (`@cf/black-forest-labs/flux-1-schnell`), Cloudflare
+documente une garantie Zero Data Retention : en inférence standard, sans
+fonctionnalité avec état, les entrées et sorties ne sont pas conservées après la
+réponse et ne servent pas à l'entraînement. Cette garantie ne couvre pas ce que l'on
+active soi-même (logs, cache ou AI Gateway, stockage R2/KV/Durable Objects/Vectorize,
+traitements asynchrones ou avec état), ni les exceptions légales et opérationnelles ;
+des métadonnées de service sont conservées à part. UH doit donc distinguer la garantie
+du fournisseur de la configuration effective des services utilisés.
 
 ### 3. Diffusion locale
 
