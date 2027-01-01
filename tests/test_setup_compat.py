@@ -625,7 +625,7 @@ def test_runtime_refusal_refuses_an_already_running_old_server(
 def test_runtime_refusal_allows_a_running_compatible_server_without_any_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    status = _StatusAnswer(200, {"status": "ok", "version": "0.4.0"})
+    status = _StatusAnswer(200, {"status": "ok", "version": "0.4.0", "approval_policy": 2})
     calls = _loopback_gate(monkeypatch, port_open=True, status=status)
     monkeypatch.setattr("uh.uhb_spawn.find_checkout", lambda: None)
     monkeypatch.setattr(
@@ -1133,7 +1133,7 @@ def test_setup_treats_a_compatible_checkout_as_compatible_despite_old_package(
 def test_setup_prefers_a_running_compatible_server_over_checkout_and_package(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    status = _StatusAnswer(200, {"status": "ok", "version": "0.4.0"})
+    status = _StatusAnswer(200, {"status": "ok", "version": "0.4.0", "approval_policy": 2})
     calls = _loopback_gate(monkeypatch, port_open=True, status=status)
     monkeypatch.setattr(
         setup_mod,

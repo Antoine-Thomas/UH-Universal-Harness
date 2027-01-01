@@ -3065,6 +3065,24 @@ def create_app(
         payload = await asyncio.to_thread(lambda: Uhbtoolset(url, timeout=1.0).status())
         state, sentence = uhb_state_of(url, payload)
         if state != UHB_STATE_OK:
+            error_text = str(payload.get("error") or "unreachable")
+            if "politique d'approbation" in error_text:
+                # GO98 : cause structurée pour le badge — même refus que le gate
+                # de mint, la politique publiée ne couvre pas celle que UH exige.
+                return {
+                    "connected": False,
+                    "state": UHB_STATE_ERROR,
+                    "sentence": error_text,
+                    "reason": "approval_policy_missing",
+                    "approval_policy_required": uh_contract.APPROVAL_POLICY,
+                    "uh_contract": {
+                        "name": uh_contract.WIRE_NAME,
+                        "version": uh_contract.WIRE_VERSION,
+                    },
+                    "log": uhb_spawn.log_tail(),
+                    "checkout": str(uhb_spawn.find_checkout() or ""),
+                    "owned": uhb_spawn.running() is not None,
+                }
             return {
                 "connected": False,
                 "state": state,
@@ -3094,6 +3112,32 @@ def create_app(
                 "checkout": str(uhb_spawn.find_checkout() or ""),
                 "owned": uhb_spawn.running() is not None,
             }
+        # GO98 : la politique d'approbation publiée doit couvrir celle que UH
+        # exige, sinon aucun nonce ne peut être honnêtement émis. On le dit ici,
+        # avant le premier outil, avec la même rigueur que le gate de mint
+        # (uh/toolsets/uhb.py) — qui reste seul juge au moment d'exécuter.
+        published_policy = uh_contract.approval_policy(payload)
+        if published_policy is None or published_policy < uh_contract.APPROVAL_POLICY:
+            return {
+                "connected": False,
+                "state": UHB_STATE_ERROR,
+                "sentence": (
+                    f"UHB publie la politique d'approbation {published_policy!r} "
+                    f"mais UH en exige {uh_contract.APPROVAL_POLICY} : aucun outil "
+                    "ne sera exécuté tant que UH et UHB ne sont pas mis à jour ensemble."
+                ),
+                "reason": "approval_policy_missing",
+                "contract": contract_state,
+                "uh_contract": {
+                    "name": uh_contract.WIRE_NAME,
+                    "version": uh_contract.WIRE_VERSION,
+                },
+                "approval_policy": published_policy,
+                "approval_policy_required": uh_contract.APPROVAL_POLICY,
+                "log": uhb_spawn.log_tail(),
+                "checkout": str(uhb_spawn.find_checkout() or ""),
+                "owned": uhb_spawn.running() is not None,
+            }
         return {
             **payload,
             "connected": True,
@@ -3103,6 +3147,12 @@ def create_app(
             # calculé doit gagner sur lui.
             "contract": contract_state,
             "contract_sentence": contract_sentence,
+            "uh_contract": {
+                "name": uh_contract.WIRE_NAME,
+                "version": uh_contract.WIRE_VERSION,
+            },
+            "approval_policy": published_policy,
+            "approval_policy_required": uh_contract.APPROVAL_POLICY,
             "owned": uhb_spawn.running() is not None,
         }
 

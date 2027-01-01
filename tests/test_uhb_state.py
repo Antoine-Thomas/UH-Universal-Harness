@@ -33,6 +33,7 @@ STATUS_OK = {
     "providers": [],
     "modes": ["chat", "dev"],
     "execute": {},
+    "approval_policy": 2,
 }
 
 

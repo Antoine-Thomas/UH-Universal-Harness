@@ -37,8 +37,9 @@ READY_TIMEOUT = 5.0
 class FakeUHB:
     """Publie le contrat demandé et compte les POST reçus."""
 
-    def __init__(self, contract: dict[str, Any] | None) -> None:
+    def __init__(self, contract: dict[str, Any] | None, approval_policy: int | None = 2) -> None:
         self.contract = contract
+        self.approval_policy = approval_policy
         self.posts: list[str] = []
         outer = self
 
@@ -66,6 +67,8 @@ class FakeUHB:
                 }
                 if outer.contract is not None:
                     payload["contract"] = outer.contract
+                if outer.approval_policy is not None:
+                    payload["approval_policy"] = outer.approval_policy
                 self._send(payload)
 
             def do_POST(self) -> None:
@@ -234,6 +237,48 @@ def test_an_old_uhb_without_contract_stays_usable(monkeypatch, tmp_path) -> None
 
     assert payload["state"] == "ok", "un UHB qui marche ne doit pas être refusé"
     assert payload["contract"] == wire.STATE_UNKNOWN
+
+
+def test_a_policy_one_uhb_puts_the_badge_in_error(monkeypatch, tmp_path) -> None:
+    """GO98 : 0.4.0 publié sur PyPI annonce approval_policy 1 ; UH 1.12 exige 2."""
+    uhb = FakeUHB({"name": "uh-uhb", "version": 1}, approval_policy=1)
+    monkeypatch.setenv("UH_UHB_URL", uhb.url)
+    try:
+        payload = status_of(make_app(tmp_path, monkeypatch))
+    finally:
+        uhb.close()
+
+    assert payload["state"] == "error"
+    assert payload["reason"] == "approval_policy_missing"
+    assert payload["approval_policy_required"] == wire.APPROVAL_POLICY
+    assert payload["uh_contract"] == {"name": wire.WIRE_NAME, "version": wire.WIRE_VERSION}
+
+
+def test_an_absent_policy_puts_the_badge_in_error(monkeypatch, tmp_path) -> None:
+    uhb = FakeUHB({"name": "uh-uhb", "version": 1}, approval_policy=None)
+    monkeypatch.setenv("UH_UHB_URL", uhb.url)
+    try:
+        payload = status_of(make_app(tmp_path, monkeypatch))
+    finally:
+        uhb.close()
+
+    assert payload["state"] == "error"
+    assert payload["reason"] == "approval_policy_missing"
+    assert payload["approval_policy_required"] == wire.APPROVAL_POLICY
+
+
+def test_a_policy_two_uhb_publishes_the_expected_contract(monkeypatch, tmp_path) -> None:
+    uhb = FakeUHB({"name": "uh-uhb", "version": 1}, approval_policy=2)
+    monkeypatch.setenv("UH_UHB_URL", uhb.url)
+    try:
+        payload = status_of(make_app(tmp_path, monkeypatch))
+    finally:
+        uhb.close()
+
+    assert payload["state"] == "ok"
+    assert payload["uh_contract"] == {"name": wire.WIRE_NAME, "version": wire.WIRE_VERSION}
+    assert payload["approval_policy"] == 2
+    assert payload["approval_policy_required"] == wire.APPROVAL_POLICY
 
 
 # --- le toolset ------------------------------------------------------------ #
