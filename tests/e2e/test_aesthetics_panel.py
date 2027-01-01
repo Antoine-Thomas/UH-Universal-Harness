@@ -186,7 +186,7 @@ def test_the_tasks_panel_writes_dates_in_french(browser, server_no_triggers, mon
         )
         assert re.search(r"Aujourd'hui \d{2}:\d{2}", texte), f"pas de « Aujourd'hui » : {texte}"
         assert re.search(r"Hier \d{2}:\d{2}", texte), f"pas de « Hier » : {texte}"
-        assert re.search(r"\d{1,2} [a-zéû]+\. \d{2}:\d{2}", texte), (
+        assert re.search(r"\d{1,2} [a-zéû]+\.(?: \d{4})? \d{2}:\d{2}", texte), (
             f"pas de date au format « 12 oct. 03:25 » : {texte}"
         )
         # Les deux champs sont rendus par le même formateur : dernier passage ET prochaine.
