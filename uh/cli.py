@@ -725,6 +725,49 @@ def _provider_default_model(kind: str, omnirouter_model: str = "") -> str:
     return ""
 
 
+def _explicit_provider_is_local(kind: str) -> bool:
+    """True when an explicit ``--provider`` resolves to this machine.
+
+    ``--local-only`` must refuse a remote provider before any chain exists. A
+    loopback OmniRouter/router is still remote: ``provider_is_local`` classifies
+    those cloud gateways as non-local. Built-in providers with their own dynamic
+    resolver (Ollama, Hugging Face) must be classified on the endpoint they
+    actually resolve, not on a stored ``base_url`` they may ignore.
+    """
+    from .keys import get_provider
+    from .providers import PROVIDERS
+    from .providers.huggingface import resolve_base_url as huggingface_base_url
+    from .providers.ollama import base_url as ollama_base_url
+    from .providers_admin import CLOUD_GATEWAYS, provider_is_local
+
+    key = (kind or "").strip().lower()
+    if not key or key in CLOUD_GATEWAYS:
+        return False
+    if key in ("ollama", "huggingface"):
+        try:
+            resolved = ollama_base_url() if key == "ollama" else huggingface_base_url()
+        except Exception:  # noqa: BLE001 - unknown resolved URL means fail closed
+            return False
+        return provider_is_local(key, resolved)
+    if key in PROVIDERS:
+        # Built-in remote providers (DeepSeek, Cloudflare, ...) ignore keys.toml
+        # base_url; never let a stored loopback URL make one look local.
+        return False
+    try:
+        entry = get_provider(key)
+    except Exception:  # noqa: BLE001 - unreadable provider config means fail closed
+        return False
+    base_url = str(entry.get("base_url") or "") if isinstance(entry, dict) else ""
+    return provider_is_local(key, base_url)
+
+
+def _remote_explicit_provider_message(kind: str) -> str:
+    return (
+        f"provider '{kind}' is remote: remote providers are disabled "
+        "(local-only); no request was sent."
+    )
+
+
 def _build_chain(
     requested: str | None,
     model: str | None,
@@ -748,8 +791,17 @@ def _build_chain(
     instead of a 401.
     """
     if requested:
+        from .router import policy as router_policy
+
+        if router_policy.remote_locked() and not _explicit_provider_is_local(requested):
+            raise ProviderError(_remote_explicit_provider_message(requested))
         chosen = model or _provider_default_model(requested, omnirouter_model)
         provider = _make_provider(requested, chosen)
+        if router_policy.remote_locked() and hasattr(provider, "base_url"):
+            from .providers_admin import provider_is_local
+
+            if not provider_is_local(requested, str(getattr(provider, "base_url", "") or "")):
+                raise ProviderError(_remote_explicit_provider_message(requested))
         return [(requested, provider)], (chosen or getattr(provider, "model", "") or "")
 
     reasons: list[str] = []
@@ -1416,6 +1468,17 @@ def _build_chat_session(
     announce: bool = True,
 ) -> tuple[console.ChatSession | None, int]:
     """Resolve workspace/provider/store and build the console session."""
+    explicit_provider = str(getattr(args, "provider", "") or "").strip()
+    if (
+        explicit_provider
+        and _remote_locked_for(args)
+        and not _explicit_provider_is_local(explicit_provider)
+    ):
+        print(
+            f"uh chat: {_remote_explicit_provider_message(explicit_provider)}",
+            file=sys.stderr,
+        )
+        return None, EXIT_FAILURE
     workspace_raw = args.workspace or str(cfg.get("workspace") or "")
     workspace, _origin = _workspace_path(workspace_raw or None)
     if _origin == "system-fallback":
