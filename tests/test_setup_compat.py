@@ -17,10 +17,18 @@ from uh import setup as setup_mod
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _write_fake_uhb_package(root: Path, version: str) -> None:
+def _write_fake_uhb_package(root: Path, version: str, *, approval_policy: int | None = 2) -> None:
     """A fake importable ``uhb`` with its own dist-info, independent of site-packages."""
-    (root / "uhb").mkdir(parents=True)
+    (root / "uhb").mkdir(parents=True, exist_ok=True)
     (root / "uhb" / "__init__.py").write_text(f'__version__ = "{version}"\n', encoding="utf-8")
+    # GO103-B : la sonde lit désormais uhb.core.contract.APPROVAL_POLICY dans le
+    # sous-processus ; un faux paquet sans contrat serait justement refusé.
+    (root / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (root / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    contract = "# fake contract\n" + (
+        f"APPROVAL_POLICY = {approval_policy}\n" if approval_policy is not None else ""
+    )
+    (root / "uhb" / "core" / "contract.py").write_text(contract, encoding="utf-8")
     dist = root / f"uhb_harness-{version}.dist-info"
     dist.mkdir()
     (dist / "METADATA").write_text(
@@ -64,7 +72,7 @@ def _no_server_no_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         setup_mod,
         "probe_checkout_uhb",
-        lambda checkout=None: setup_mod.UhbStatus(present=False),
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
 
 
@@ -285,7 +293,7 @@ def test_setup_in_pipx_environment_keeps_pipx_inject_for_uh_itself(
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
-        lambda python=None: setup_mod.UhbStatus(present=False),
+        lambda python=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     called: list[Any] = []
     monkeypatch.setattr(setup_mod, "run_command", lambda *a, **k: called.append(a) or (0, "", ""))
@@ -311,28 +319,28 @@ def test_version_range_is_fail_closed() -> None:
 
 def test_assess_names_detected_and_expected_versions() -> None:
     ok, message = setup_mod.assess(
-        setup_mod.UhbStatus(present=True, version="0.4.0", source="interpreter")
+        setup_mod.UhbStatus(approval_policy=2, present=True, version="0.4.0", source="interpreter")
     )
     assert ok and "0.4.0" in message and ">=0.4.0,<1.0.0" in message
 
     ok, message = setup_mod.assess(
-        setup_mod.UhbStatus(present=True, version="0.3.9", source="interpreter")
+        setup_mod.UhbStatus(approval_policy=2, present=True, version="0.3.9", source="interpreter")
     )
     assert not ok
     assert "0.3.9" in message and "attendu" in message and ">=0.4.0,<1.0.0" in message
 
     ok, message = setup_mod.assess(
-        setup_mod.UhbStatus(present=True, version=None, source="checkout")
+        setup_mod.UhbStatus(approval_policy=2, present=True, version=None, source="checkout")
     )
     assert not ok and "illisible" in message
 
     ok, message = setup_mod.assess(
-        setup_mod.UhbStatus(present=True, version="0.4.0", source="interpreter"),
+        setup_mod.UhbStatus(approval_policy=2, present=True, version="0.4.0", source="interpreter"),
         python_version=(3, 9),
     )
     assert not ok and "Python 3.9" in message and ">=3.10" in message
 
-    ok, message = setup_mod.assess(setup_mod.UhbStatus(present=False))
+    ok, message = setup_mod.assess(setup_mod.UhbStatus(approval_policy=2, present=False))
     assert not ok and "absent" in message and ">=0.4.0,<1.0.0" in message
 
 
@@ -375,6 +383,11 @@ def test_probe_checkout_reads_the_version_without_import(tmp_path: Path) -> None
     checkout = tmp_path / "uhb-checkout"
     (checkout / "uhb").mkdir(parents=True)
     (checkout / "uhb" / "__init__.py").write_text('__version__ = "0.4.0"\n', encoding="utf-8")
+    (checkout / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (checkout / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / "uhb" / "core" / "contract.py").write_text(
+        "APPROVAL_POLICY = 2\n", encoding="utf-8"
+    )
     status = setup_mod.probe_checkout_uhb(checkout)
     assert status.present and status.source == "checkout"
     assert status.version == "0.4.0" and status.compatible
@@ -529,6 +542,9 @@ def test_probe_prefers_package_metadata_over_dunder_version(
     old = tmp_path / "metadata-old"
     (old / "uhb").mkdir(parents=True)
     (old / "uhb" / "__init__.py").write_text('__version__ = "0.4.0"\n', encoding="utf-8")
+    (old / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (old / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (old / "uhb" / "core" / "contract.py").write_text("APPROVAL_POLICY = 2\n", encoding="utf-8")
     dist = old / "uhb_harness-0.3.9.dist-info"
     dist.mkdir()
     (dist / "METADATA").write_text(
@@ -542,6 +558,9 @@ def test_probe_prefers_package_metadata_over_dunder_version(
     new = tmp_path / "metadata-new"
     (new / "uhb").mkdir(parents=True)
     (new / "uhb" / "__init__.py").write_text('__version__ = "0.3.9"\n', encoding="utf-8")
+    (new / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (new / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (new / "uhb" / "core" / "contract.py").write_text("APPROVAL_POLICY = 2\n", encoding="utf-8")
     dist_new = new / "uhb_harness-0.4.0.dist-info"
     dist_new.mkdir()
     (dist_new / "METADATA").write_text(
@@ -593,13 +612,18 @@ def test_runtime_refusal_allows_compatible_checkout_despite_old_installed_packag
     checkout = tmp_path / "uhb-new"
     (checkout / "uhb").mkdir(parents=True)
     (checkout / "uhb" / "__init__.py").write_text('__version__ = "0.4.0"\n', encoding="utf-8")
+    (checkout / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (checkout / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / "uhb" / "core" / "contract.py").write_text(
+        "APPROVAL_POLICY = 2\n", encoding="utf-8"
+    )
     monkeypatch.setattr("uh.uhb_spawn.find_checkout", lambda: checkout)
     monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", lambda: sys.executable)
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
         ),
     )
     assert setup_mod.runtime_refusal() == ""
@@ -615,7 +639,7 @@ def test_runtime_refusal_refuses_an_already_running_old_server(
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
-        lambda python=None: setup_mod.UhbStatus(present=False),
+        lambda python=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     refusal = setup_mod.runtime_refusal()
     assert "0.3.9" in refusal and "incompatible" in refusal
@@ -631,7 +655,7 @@ def test_runtime_refusal_allows_a_running_compatible_server_without_any_package(
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
-        lambda python=None: setup_mod.UhbStatus(present=False),
+        lambda python=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     assert setup_mod.runtime_refusal() == ""
     assert calls == ["http://127.0.0.1:8101/status"]
@@ -660,12 +684,18 @@ def test_runtime_cache_is_invalidated_by_setup_full_update(
     calls = _loopback_gate(monkeypatch, port_open=False)
     monkeypatch.setattr("uh.uhb_spawn.find_checkout", lambda: None)
     monkeypatch.setattr("uh.uhb_spawn.installed_interpreter", lambda: sys.executable)
-    state = {"status": setup_mod.UhbStatus(present=True, version="0.3.9", source="interpreter")}
+    state = {
+        "status": setup_mod.UhbStatus(
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
+        )
+    }
     monkeypatch.setattr(setup_mod, "probe_installed_uhb", lambda python=None: state["status"])
     assert "0.3.9" in setup_mod.runtime_refusal()  # cached refusal
 
     def fake_run(command, **kwargs):
-        state["status"] = setup_mod.UhbStatus(present=True, version="0.4.0", source="interpreter")
+        state["status"] = setup_mod.UhbStatus(
+            approval_policy=2, present=True, version="0.4.0", source="interpreter"
+        )
         return 0, "Successfully installed uhb-harness", ""
 
     monkeypatch.setattr(setup_mod, "run_command", fake_run)
@@ -687,7 +717,7 @@ def test_runtime_refusal_blocks_an_incompatible_detected_uhb(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
         ),
     )
     detail = setup_mod.runtime_refusal()
@@ -728,7 +758,7 @@ def test_spawn_refuses_an_incompatible_installed_package_without_running_it(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None, **kwargs: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
         ),
     )
     launched: list = []
@@ -747,6 +777,9 @@ def test_spawn_uses_compatible_checkout_even_if_installed_package_is_old(
     (root / "uhb" / "entrypoints").mkdir(parents=True)
     (root / "uhb" / "entrypoints" / "server.py").write_text("", encoding="utf-8")
     (root / "uhb" / "__init__.py").write_text('__version__ = "0.4.0"\n', encoding="utf-8")
+    (root / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (root / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "uhb" / "core" / "contract.py").write_text("APPROVAL_POLICY = 2\n", encoding="utf-8")
     monkeypatch.setenv(uhb_spawn.ENV_PATH, str(root))
     monkeypatch.setenv("UH_UHB_URL", "http://127.0.0.1:8101")
     monkeypatch.setenv("UH_HOME", str(tmp_path / "home"))
@@ -756,7 +789,7 @@ def test_spawn_uses_compatible_checkout_even_if_installed_package_is_old(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
         ),
     )
     setup_mod.invalidate_runtime_cache()
@@ -793,7 +826,7 @@ def test_client_never_calls_an_incompatible_uhb(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
         ),
     )
     requests: list[str] = []
@@ -823,7 +856,7 @@ def test_client_still_calls_a_compatible_uhb(monkeypatch: pytest.MonkeyPatch) ->
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.4.0", source="interpreter"
+            approval_policy=2, present=True, version="0.4.0", source="interpreter"
         ),
     )
     requests: list[str] = []
@@ -850,7 +883,7 @@ def test_other_uhb_clients_are_gated_before_http(monkeypatch: pytest.MonkeyPatch
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter"
         ),
     )
     monkeypatch.setenv("UH_UHB_URL", "http://127.0.0.1:8101")
@@ -885,13 +918,13 @@ def test_setup_reports_an_update_command_for_an_incompatible_uhb_without_install
     monkeypatch.setattr(
         setup_mod,
         "probe_checkout_uhb",
-        lambda checkout=None: setup_mod.UhbStatus(present=False),
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter", path="py"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter", path="py"
         ),
     )
     monkeypatch.setattr(
@@ -916,13 +949,13 @@ def test_setup_full_refuses_update_without_yes_or_consent(
     monkeypatch.setattr(
         setup_mod,
         "probe_checkout_uhb",
-        lambda checkout=None: setup_mod.UhbStatus(present=False),
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter", path="py"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter", path="py"
         ),
     )
     monkeypatch.setattr(setup_mod, "install_command", lambda **k: ["pip", "install", "-U", "x"])
@@ -943,10 +976,14 @@ def test_setup_full_updates_an_incompatible_uhb_after_consent(
     monkeypatch.setattr(
         setup_mod,
         "probe_checkout_uhb",
-        lambda checkout=None: setup_mod.UhbStatus(present=False),
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
-    old = setup_mod.UhbStatus(present=True, version="0.3.9", source="interpreter")
-    new = setup_mod.UhbStatus(present=True, version="0.4.0", source="interpreter")
+    old = setup_mod.UhbStatus(
+        approval_policy=2, present=True, version="0.3.9", source="interpreter"
+    )
+    new = setup_mod.UhbStatus(
+        approval_policy=2, present=True, version="0.4.0", source="interpreter"
+    )
     probes = iter([old, new])
     monkeypatch.setattr(setup_mod, "probe_installed_uhb", lambda python=None: next(probes))
     monkeypatch.setattr(
@@ -986,13 +1023,13 @@ def test_setup_full_update_declined_keeps_uh_usable(
     monkeypatch.setattr(
         setup_mod,
         "probe_checkout_uhb",
-        lambda checkout=None: setup_mod.UhbStatus(present=False),
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter", path="py"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter", path="py"
         ),
     )
     monkeypatch.setattr(setup_mod, "install_command", lambda **k: ["pip", "install", "-U", "x"])
@@ -1018,10 +1055,14 @@ def test_setup_full_non_interactive_without_yes_never_installs(
     monkeypatch.setenv("UH_HOME", str(tmp_path))
     _loopback_gate(monkeypatch, port_open=False)
     monkeypatch.setattr(
-        setup_mod, "probe_installed_uhb", lambda python=None: setup_mod.UhbStatus(present=False)
+        setup_mod,
+        "probe_installed_uhb",
+        lambda python=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
-        setup_mod, "probe_checkout_uhb", lambda checkout=None: setup_mod.UhbStatus(present=False)
+        setup_mod,
+        "probe_checkout_uhb",
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
         setup_mod, "install_command", lambda **k: ["python", "-m", "pip", "install", "x"]
@@ -1042,10 +1083,14 @@ def test_setup_full_no_answer_keeps_uh_usable(
     monkeypatch.setenv("UH_HOME", str(tmp_path))
     _loopback_gate(monkeypatch, port_open=False)
     monkeypatch.setattr(
-        setup_mod, "probe_installed_uhb", lambda python=None: setup_mod.UhbStatus(present=False)
+        setup_mod,
+        "probe_installed_uhb",
+        lambda python=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
-        setup_mod, "probe_checkout_uhb", lambda checkout=None: setup_mod.UhbStatus(present=False)
+        setup_mod,
+        "probe_checkout_uhb",
+        lambda checkout=None: setup_mod.UhbStatus(approval_policy=2, present=False),
     )
     monkeypatch.setattr(
         setup_mod, "install_command", lambda **k: ["python", "-m", "pip", "install", "x"]
@@ -1071,8 +1116,10 @@ def test_setup_full_installs_after_yes_then_verifies(
 ) -> None:
     monkeypatch.setenv("UH_HOME", str(tmp_path))
     _loopback_gate(monkeypatch, port_open=False)
-    absent = setup_mod.UhbStatus(present=False)
-    compatible = setup_mod.UhbStatus(present=True, version="0.4.0", source="interpreter")
+    absent = setup_mod.UhbStatus(approval_policy=2, present=False)
+    compatible = setup_mod.UhbStatus(
+        approval_policy=2, present=True, version="0.4.0", source="interpreter"
+    )
     monkeypatch.setattr(setup_mod, "probe_installed_uhb", lambda python=None: absent)
     monkeypatch.setattr(setup_mod, "probe_checkout_uhb", lambda checkout=None: absent)
     monkeypatch.setattr(
@@ -1106,14 +1153,14 @@ def test_setup_treats_a_compatible_checkout_as_compatible_despite_old_package(
         setup_mod,
         "probe_checkout_uhb",
         lambda checkout=None: setup_mod.UhbStatus(
-            present=True, version="0.4.0", source="checkout", path="checkout"
+            approval_policy=2, present=True, version="0.4.0", source="checkout", path="checkout"
         ),
     )
     monkeypatch.setattr(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter", path="py"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter", path="py"
         ),
     )
     monkeypatch.setattr(
@@ -1200,7 +1247,7 @@ def test_doctor_fails_on_an_incompatible_uhb(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.3.9", source="interpreter", path="py"
+            approval_policy=2, present=True, version="0.3.9", source="interpreter", path="py"
         ),
     )
     monkeypatch.setattr(cli, "_probe_ollama", lambda timeout=1.5: (False, "down"))
