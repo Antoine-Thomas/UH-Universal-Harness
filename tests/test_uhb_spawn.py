@@ -68,6 +68,9 @@ def checkout(tmp_path: Path) -> Path:
     (root / "uhb" / "entrypoints").mkdir(parents=True)
     (root / "uhb" / "entrypoints" / "server.py").write_text("", encoding="utf-8")
     (root / "uhb" / "__init__.py").write_text('__version__ = "0.4.0"\n', encoding="utf-8")
+    (root / "uhb" / "core").mkdir(parents=True, exist_ok=True)
+    (root / "uhb" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "uhb" / "core" / "contract.py").write_text("APPROVAL_POLICY = 2\n", encoding="utf-8")
     return root
 
 
@@ -567,7 +570,7 @@ def test_without_a_checkout_the_installed_package_is_started(
         setup_mod,
         "probe_installed_uhb",
         lambda python=None: setup_mod.UhbStatus(
-            present=True, version="0.4.0", source="interpreter"
+            approval_policy=2, present=True, version="0.4.0", source="interpreter"
         ),
     )
     seen: list = []

@@ -43,6 +43,9 @@ class UhbStatus:
     path: str = ""
     detail: str = ""
     compatible: bool = False
+    #: GO103-B : politique d'approbation embarquée par le candidat (APPROVAL_POLICY
+    #: de son uhb/core/contract.py). ``None`` = absente ou illisible → refus.
+    approval_policy: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,20 @@ def version_supported(raw: Optional[str]) -> bool:
     if version is None:
         return False
     return MIN_UHB_VERSION <= version < MAX_UHB_VERSION
+
+
+def parse_approval_policy_source(text: str) -> Optional[int]:
+    """Lit ``APPROVAL_POLICY = N`` dans un source Python (uhb/core/contract.py).
+
+    Strict : un entier décimal littéral, rien d'autre. Un booléen, une chaîne,
+    un flottant ou une ligne absente rendent ``None`` (politique absente ou
+    illisible), ce qui fait refuser le candidat — jamais de valeur par défaut.
+    """
+    for line in (text or "").splitlines():
+        match = re.match(r"^\s*APPROVAL_POLICY\s*=\s*(\d+)\s*(?:#.*)?$", line)
+        if match:
+            return int(match.group(1))
+    return None
 
 
 def python_label(version_info: Optional[Sequence[int]] = None) -> str:
@@ -212,6 +229,13 @@ def probe_installed_uhb(
         "except Exception:\n"
         "    _v = str(getattr(uhb, '__version__', ''))\n"
         "print('UHB_VERSION=' + _v)\n"
+        "try:\n"
+        "    from uhb.core import contract as _contract\n"
+        "    _policy = getattr(_contract, 'APPROVAL_POLICY', None)\n"
+        "    _shown = str(_policy) if isinstance(_policy, int) and not isinstance(_policy, bool) else 'NONE'\n"
+        "except Exception:\n"
+        "    _shown = 'NONE'\n"
+        "print('UHB_APPROVAL_POLICY=' + _shown)\n"
     )
     try:
         completed = subprocess.run(
@@ -240,15 +264,19 @@ def probe_installed_uhb(
             detail=detail or "uhb n'est pas importable dans l'interpréteur de UH",
         )
     version = ""
+    policy_raw = ""
     for line in (completed.stdout or "").splitlines():
         if line.startswith("UHB_VERSION="):
             version = line.partition("=")[2].strip()
+        elif line.startswith("UHB_APPROVAL_POLICY="):
+            policy_raw = line.partition("=")[2].strip()
     status = UhbStatus(
         present=True,
         version=version or None,
         source="interpreter",
         path=executable,
         detail="paquet uhb importable dans l'environnement de UH",
+        approval_policy=int(policy_raw) if policy_raw.isdigit() else None,
     )
     status.compatible = version_supported(status.version)
     return status
@@ -277,12 +305,18 @@ def probe_checkout_uhb(checkout: Optional[Path] = None) -> UhbStatus:
             detail="checkout UHB sans uhb/__init__.py",
         )
     match = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", text, re.MULTILINE)
+    contract_file = Path(path) / "uhb" / "core" / "contract.py"
+    try:
+        contract_text = contract_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        contract_text = ""
     status = UhbStatus(
         present=True,
         version=match.group(1) if match else None,
         source="checkout",
         path=str(path),
         detail="checkout UHB détecté (pas forcément importable par l'interpréteur de UH)",
+        approval_policy=parse_approval_policy_source(contract_text),
     )
     status.compatible = version_supported(status.version)
     return status
@@ -328,6 +362,15 @@ def assess(
             f"UHB {status.version} incompatible (détecté dans {status.source}) : "
             f"attendu {EXPECTED}. UH refuse tout appel à UHB ; "
             "mettez UH et UHB à jour ensemble.",
+        )
+    from . import contract as uh_contract
+
+    if status.approval_policy is None or status.approval_policy < uh_contract.APPROVAL_POLICY:
+        return (
+            False,
+            f"UHB {status.version} ({status.source}) publie la politique d'approbation "
+            f"{status.approval_policy!r} mais UH exige {uh_contract.APPROVAL_POLICY} : "
+            "refus fail-closed, aucun outil ne sera exécuté ; mettez UH et UHB à jour ensemble.",
         )
     return (
         True,
@@ -447,25 +490,15 @@ def _server_verdict(target: str) -> RuntimeVerdict:
         source=f"serveur UHB ({target})",
         path=target,
     )
+    from . import contract as uh_contract
+
+    status.approval_policy = uh_contract.approval_policy(
+        payload if isinstance(payload, dict) else {}
+    )
     status.compatible = version_supported(status.version)
     compatible, detail = assess(status)
     if not compatible:
         return RuntimeVerdict(False, "incompatible", detail, "server")
-    # GO98 : un UHB d'apparence compatible (même version de paquet) peut publier
-    # une politique d'approbation plus ancienne que celle que UH exige ; on refuse
-    # ici, avec la même cause que le gate d'exécution, sans jamais demander de nonce.
-    from . import contract as uh_contract
-
-    published_policy = uh_contract.approval_policy(payload if isinstance(payload, dict) else {})
-    if published_policy is None or published_policy < uh_contract.APPROVAL_POLICY:
-        return RuntimeVerdict(
-            False,
-            "incompatible",
-            f"serveur UHB déjà présent sur {target} mais politique d'approbation "
-            f"{published_policy!r} inférieure à {uh_contract.APPROVAL_POLICY} "
-            "exigée par UH : refus fail-closed, UH et UHB doivent être mis à jour ensemble.",
-            "server",
-        )
     return RuntimeVerdict(True, "compatible", detail, "server")
 
 
