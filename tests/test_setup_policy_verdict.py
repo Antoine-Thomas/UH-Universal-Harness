@@ -78,6 +78,19 @@ def test_a_server_without_any_policy_is_refused(monkeypatch) -> None:
         ("APPROVAL_POLICY: int = 2\n", None),
         ("# pas de politique\n", None),
         ("", None),
+        # GO105-B — valeur EFFECTIVE (dernière affectation), rejets fail-closed :
+        ("APPROVAL_POLICY = 2\nAPPROVAL_POLICY = 1\n", None),  # réassignation 2 -> 1
+        ("APPROVAL_POLICY = 1\nAPPROVAL_POLICY = 2\n", None),  # 1 -> 2 : ambiguë aussi
+        ("APPROVAL_POLICY = 2\nAPPROVAL_POLICY = 2\n", None),  # deux fois 2 : ambiguë
+        ("APPROVAL_POLICY = 2; APPROVAL_POLICY = 1\n", None),
+        ("APPROVAL_POLICY = 2 + 0\n", None),  # expression dynamique
+        ("APPROVAL_POLICY = VALUE\n", None),  # nom, pas une constante
+        ("APPROVAL_POLICY = -2\n", None),  # expression unaire
+        ("if True:\n    APPROVAL_POLICY = 2\n", None),  # conditionnelle
+        ("try:\n    APPROVAL_POLICY = 2\nexcept Exception:\n    pass\n", None),
+        ("def f():\n    APPROVAL_POLICY = 2\n", None),
+        ("APPROVAL_POLICY += 1\n", None),
+        ("APPROVAL_POLICY = (", None),  # source invalide
     ],
 )
 def test_parse_approval_policy_source_is_strict(source: str, expected: int | None) -> None:
@@ -106,6 +119,7 @@ def _make_checkout(root: Path, version: str, policy_expr: str | None) -> Path:
         ("0.4.1", "APPROVAL_POLICY = True", False),
         ("0.4.1", 'APPROVAL_POLICY = "2"', False),
         ("0.4.1", "APPROVAL_POLICY = 2.0", False),
+        ("0.4.1", "APPROVAL_POLICY = 2\nAPPROVAL_POLICY = 1", False),  # GO105-B réassignation
     ],
 )
 def test_a_checkout_candidate_is_judged_on_its_approval_policy(
