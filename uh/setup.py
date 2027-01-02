@@ -17,6 +17,7 @@ l'installateur UHB ensemble (test UHB dédié).
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -89,16 +90,66 @@ def version_supported(raw: Optional[str]) -> bool:
 
 
 def parse_approval_policy_source(text: str) -> Optional[int]:
-    """Lit ``APPROVAL_POLICY = N`` dans un source Python (uhb/core/contract.py).
+    """Lit la valeur effective de ``APPROVAL_POLICY`` dans un source Python.
 
-    Strict : un entier décimal littéral, rien d'autre. Un booléen, une chaîne,
-    un flottant ou une ligne absente rendent ``None`` (politique absente ou
-    illisible), ce qui fait refuser le candidat — jamais de valeur par défaut.
+    Analyse par ``ast.parse`` (GO105-B) : une expression régulière lisait la
+    PREMIÈRE affectation, alors que Python applique la DERNIÈRE — un
+    ``APPROVAL_POLICY = 2`` suivi de ``= 1`` passait pour compatible puis le
+    serveur refusait (finding P2 de la PR #227).
+
+    Fail-closed, sans valeur par défaut :
+    * exactement UNE affectation simple au niveau module, cible unique
+      ``APPROVAL_POLICY`` (les affectations multiples, même identiques, sont
+      ambiguës et refusées) ;
+    * valeur = constante entière littérale (``type(value) is int`` : un booléen,
+      une chaîne, un flottant, un nom ou une expression sont refusés) ;
+    * toute définition conditionnelle/dynamique (``if``, ``try``, boucle, ``with``,
+      fonction, classe) ou annotation (``APPROVAL_POLICY: int = 2``), ou
+      réassignation augmentée, rend ``None`` ;
+    * source absente, invalide syntaxiquement ou sans définition → ``None``.
     """
-    for line in (text or "").splitlines():
-        match = re.match(r"^\s*APPROVAL_POLICY\s*=\s*(\d+)\s*(?:#.*)?$", line)
-        if match:
-            return int(match.group(1))
+    try:
+        module = ast.parse(text or "")
+    except SyntaxError:
+        return None
+    definitions: list[ast.expr] = []
+    for node in module.body:
+        if isinstance(node, ast.Assign):
+            targets_policy = any(
+                isinstance(t, ast.Name) and t.id == "APPROVAL_POLICY" for t in node.targets
+            )
+            if targets_policy:
+                if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+                    return None
+                definitions.append(node.value)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            if isinstance(node.target, ast.Name) and node.target.id == "APPROVAL_POLICY":
+                return None
+        elif isinstance(
+            node,
+            (
+                ast.If,
+                ast.Try,
+                ast.For,
+                ast.While,
+                ast.With,
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+            ),
+        ):
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Name)
+                    and sub.id == "APPROVAL_POLICY"
+                    and isinstance(sub.ctx, ast.Store)
+                ):
+                    return None
+    if len(definitions) != 1:
+        return None
+    value = definitions[0]
+    if isinstance(value, ast.Constant) and type(value.value) is int:
+        return value.value
     return None
 
 
