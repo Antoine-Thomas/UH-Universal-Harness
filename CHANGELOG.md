@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.0 — 2027-01-01
+
+### Added
+
+- **`uh setup --full`** : vérifie Python/UH/UHB et installe `uhb-harness` dans l'interpréteur qui exécute réellement UH (pipx inject ou `python -m pip`), avec consentement explicite (`--yes` en non interactif) et invalidation du cache de compatibilité avant/après (#207, #208, #210).
+- **Diagnostic de compatibilité UH ↔ UHB** : la matrice de `docs/COMPATIBILITY.md` s'applique au runtime — un UHB hors plage, une version illisible, un `/status` muet ou une politique d'approbation absente/inférieure à celle que UH exige sont refusés fail-closed avec la cause nommée.
+- **Badge UHB dans le cockpit** : `GET /api/uhb/status` publie le contrat UH attendu (`uh-uhb` 1.x), la politique d'approbation requise et celle publiée par UHB ; une politique absente ou < 2 met le badge en erreur (`approval_policy_missing`) sans jamais demander de nonce.
+- Correctifs : consentement au premier lancement avant tout repli fournisseur (#201), modèle explicite conservé en `--local-only` (#202), sonde de capacités Ollama sur l'endpoint configuré (#212), bouton Recharger de la barre supérieure (#209), typographie lisible des panneaux de décision (#203, #204).
+- CI : job `e2e-windows` découpé en trois shards avec rapports JUnit par shard (#224, #225) ; filet de temps sur un test d'infrastructure MCP (#215) ; dates françaises acceptées sur l'année en cours dans un test (#223).
+
 ## 1.11.3 — 2026-12-19
 
 ### Added

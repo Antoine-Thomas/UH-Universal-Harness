@@ -1052,6 +1052,7 @@ def test_uhb_status_is_proxied_through_uh(tmp_path: Path, monkeypatch: pytest.Mo
         "harness": "uh 1.1.0",
         "providers": ["deepseek", "ollama"],
         "modes": ["chat", "dev"],
+        "approval_policy": 2,
     }
     monkeypatch.setattr(uhb_mod, "resolve_url", lambda: "http://127.0.0.1:8101")
     monkeypatch.setattr(uhb_mod.Uhbtoolset, "status", lambda self: dict(summary))

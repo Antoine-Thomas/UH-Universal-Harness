@@ -25,11 +25,20 @@ A cache miss can spawn a short Python subprocess (bounded by the probe timeout o
 gate and their synchronous UHB clients through `asyncio.to_thread`, so that probe
 never blocks the ASGI event loop.
 
-| UH | UHB (`uhb-harness`) | Python | Status |
-| --- | --- | --- | --- |
-| 1.11.x (`main`) | `>=0.4.0,<1.0.0` | 3.10–3.13 | tested |
-| 1.11.x | `<0.4.0` or unreadable | any | refused (incompatible) |
-| 1.11.x | any | `<3.10` | refused (Python too old) |
+| UH | UHB (`uhb-harness`) | approval policy UHB | Python | Status |
+| --- | --- | --- | --- | --- |
+| 1.12.x (`main`) | `>=0.4.0,<1.0.0` (premier publié : `0.4.1` ; main ≥ `80ac0ca`) | `>=2` | 3.10–3.13 | tested |
+| 1.11.x | `>=0.4.0,<1.0.0` | `>=1` | 3.10–3.13 | supported |
+| 1.12.x | `<0.4.0` or unreadable | any | any | refused (incompatible) |
+| 1.12.x | `0.4.0` ← PyPI wheel (tag `v0.4.0`, `7dc6df5`) | `1` | any | refused, `approval_policy_missing` |
+| 1.12.x | any | any | `<3.10` | refused (Python too old) |
+
+Note GO98 : le numéro de version seul ne suffisait pas — les deux artefacts « 0.4.0 »
+(tag publié et main) portaient des politiques d'approbation différentes. Depuis 0.4.1, la
+politique publiée dans `GET /status` (`approval_policy`) est vérifiée à côté du bloc
+`contract` : `uh setup`, `uh doctor`, le badge `/api/uhb/status` et le gate de mint
+refusent fail-closed une politique absente ou inférieure à celle que UH exige, avant toute
+demande de nonce.
 
 ## Sources of truth
 

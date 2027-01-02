@@ -467,6 +467,9 @@ def summarize(payload: Dict[str, Any]) -> dict:
         #: P2-9 : le contrat publié par UHB, tel quel. `summarize` ne l'interprète
         #: pas — c'est `uh.contract` qui décide, et lui seul.
         "contract": payload.get("contract") if isinstance(payload.get("contract"), dict) else None,
+        #: GO98 : la politique d'approbation publiée, à côté de `contract`, telle quelle
+        #: (un booléen ou une chaîne reste illisible pour `uh.contract.approval_policy`).
+        "approval_policy": payload.get("approval_policy"),
         "version": _scalar(payload.get("version")),
         "mode": _scalar(payload.get("mode")),
         "harness": _harness(payload.get("harness")),

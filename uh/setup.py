@@ -449,9 +449,24 @@ def _server_verdict(target: str) -> RuntimeVerdict:
     )
     status.compatible = version_supported(status.version)
     compatible, detail = assess(status)
-    return RuntimeVerdict(
-        compatible, "compatible" if compatible else "incompatible", detail, "server"
-    )
+    if not compatible:
+        return RuntimeVerdict(False, "incompatible", detail, "server")
+    # GO98 : un UHB d'apparence compatible (même version de paquet) peut publier
+    # une politique d'approbation plus ancienne que celle que UH exige ; on refuse
+    # ici, avec la même cause que le gate d'exécution, sans jamais demander de nonce.
+    from . import contract as uh_contract
+
+    published_policy = uh_contract.approval_policy(payload if isinstance(payload, dict) else {})
+    if published_policy is None or published_policy < uh_contract.APPROVAL_POLICY:
+        return RuntimeVerdict(
+            False,
+            "incompatible",
+            f"serveur UHB déjà présent sur {target} mais politique d'approbation "
+            f"{published_policy!r} inférieure à {uh_contract.APPROVAL_POLICY} "
+            "exigée par UH : refus fail-closed, UH et UHB doivent être mis à jour ensemble.",
+            "server",
+        )
+    return RuntimeVerdict(True, "compatible", detail, "server")
 
 
 def _local_launch_verdict(
