@@ -45,7 +45,7 @@ ACCENT_RGB = (0xFD, 0xC5, 0x02)
 SCRIPT_NAME = "uh-web.ps1"
 #: Stamped into the generated script. `uh web` rewrites a launcher that does not
 #: carry it, which is how an upgraded installation stops opening the old one.
-LAUNCHER_MARKER = "# uh-launcher: 2"
+LAUNCHER_MARKER = "# uh-launcher: 3"
 ICON_NAME = "uh-web.ico"
 LINK_NAME = "UH web.lnk"
 LINK_DESCRIPTION = "UH - Universal Harness web UI"
@@ -133,7 +133,7 @@ def checkout_python() -> Optional[Path]:
     return candidate if candidate.is_file() else None
 
 
-def script_text(*, from_checkout: bool = False) -> str:
+def script_text(*, from_checkout: bool = False, launcher_dir: Optional[Path] = None) -> str:
     """The PowerShell launcher, ASCII only (PowerShell 5.1 reads no BOM as ANSI)."""
     if from_checkout:
         python = checkout_python()
@@ -142,16 +142,33 @@ def script_text(*, from_checkout: bool = False) -> str:
                 "no checkout interpreter: .venv/Scripts/python.exe is missing from "
                 f"{checkout_root() or 'this folder'}"
             )
-        lookup = [
-            "# The interpreter is PINNED in this file: the shortcut runs the checkout,",
-            "# not the installed copy the PATH finds first.",
-            f"$uhPython = {_ps_quote(str(python))}",
-            "if (-not (Test-Path -LiteralPath $uhPython)) {",
-            "  Show-UhError ('the interpreter this shortcut names is gone: ' + $uhPython +",
-            "    '. Re-run: uh install-shortcut --from-checkout')",
-            "  exit 1",
-            "}",
-        ]
+        base = launcher_dir or home_directory()
+        relative = _relative_python(python, base)
+        if relative is not None:
+            lookup = [
+                "# The interpreter is named RELATIVE to this script: no user path is",
+                "# baked into the launcher, so it still resolves when the shortcut is",
+                "# started from any working directory.",
+                f"$uhPython = [System.IO.Path]::GetFullPath("
+                f"(Join-Path $PSScriptRoot {_ps_quote(relative)}))",
+                "if (-not (Test-Path -LiteralPath $uhPython)) {",
+                "  Show-UhError ('the interpreter this shortcut names is gone: ' + $uhPython +",
+                "    '. Re-run: uh install-shortcut --from-checkout')",
+                "  exit 1",
+                "}",
+            ]
+        else:
+            lookup = [
+                "# The interpreter is PINNED in this file: the shortcut runs the checkout,",
+                "# not the installed copy the PATH finds first. (Different drive from",
+                "# this script: no relative path exists, the absolute one is kept.)",
+                f"$uhPython = {_ps_quote(str(python))}",
+                "if (-not (Test-Path -LiteralPath $uhPython)) {",
+                "  Show-UhError ('the interpreter this shortcut names is gone: ' + $uhPython +",
+                "    '. Re-run: uh install-shortcut --from-checkout')",
+                "  exit 1",
+                "}",
+            ]
         launch = ["& $uhPython -m uh.cli web --app @args"]
     else:
         lookup = [
@@ -441,7 +458,11 @@ def write_launcher(directory: Path, *, from_checkout: bool = False) -> tuple[Pat
     directory.mkdir(parents=True, exist_ok=True)
     script = directory / SCRIPT_NAME
     icon = directory / ICON_NAME
-    script.write_text(script_text(from_checkout=from_checkout), encoding="ascii", newline="\r\n")
+    script.write_text(
+        script_text(from_checkout=from_checkout, launcher_dir=directory),
+        encoding="ascii",
+        newline="\r\n",
+    )
     icon.write_bytes(icon_bytes())
     return script, icon
 
@@ -449,6 +470,25 @@ def write_launcher(directory: Path, *, from_checkout: bool = False) -> tuple[Pat
 def _ps_quote(value: str) -> str:
     """A PowerShell single-quoted literal (doubling the quote is the only escape)."""
     return "'" + value.replace("'", "''") + "'"
+
+
+def _relative_python(python: Path, base: Path) -> Optional[str]:
+    """``python`` relative to ``base`` when both live on the same drive, else ``None``.
+
+    The launcher sits in ``$UH_HOME`` and the checkout beside it: a relative path
+    from ``$PSScriptRoot`` keeps the shortcut portable (another user folder, a
+    moved home) and independent of the working directory it is started from.
+    ``os.path.relpath`` raises ``ValueError`` across drives on Windows; that is
+    the only case where an absolute path is kept.
+    """
+    try:
+        python_drive = os.path.splitdrive(str(python))[0]
+        base_drive = os.path.splitdrive(str(base))[0]
+        if python_drive.lower() != base_drive.lower():
+            return None
+        return os.path.relpath(str(python), str(base))
+    except ValueError:
+        return None
 
 
 def link_command(link: Path, script: Path, icon: Path, workdir: Path) -> str:
@@ -525,13 +565,19 @@ def refresh_launcher_if_stale() -> Optional[Path]:
         return None
     if LAUNCHER_MARKER in text:
         return None
-    # Only the exact line we generate: a launcher edited by hand (say `--port 9000`)
-    # is the user's, and rewriting it would throw their edit away.
-    if "& $uh.Source web @args" not in text:
+    # Only the exact forms we generate: a launcher edited by hand (say
+    # `--port 9000`) is the user's, and rewriting it would throw their edit away.
+    pinned = "$uhPython" in text and "& $uhPython -m uh.cli web --app @args" in text
+    dynamic = "& $uh.Source web @args" in text
+    if not (pinned or dynamic):
         return None
+    # A pinned launcher pointed at the checkout that installed it; rewriting it
+    # here re-resolves relative to this checkout when we still have one, and
+    # falls back to the PATH form when the running copy is an installed wheel.
+    from_checkout = pinned and checkout_python() is not None
     try:
-        write_launcher(directory)
-    except OSError:
+        write_launcher(directory, from_checkout=from_checkout)
+    except (OSError, ShortcutError):
         return None
     return path
 

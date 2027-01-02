@@ -77,6 +77,28 @@ _MARKER = Path("uhb") / "entrypoints" / "server.py"
 
 #: ``CREATE_NO_WINDOW``: no console for the child (Windows only, 0 elsewhere).
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_IS_WINDOWS = os.name == "nt"
+
+
+def windowless_interpreter(python: str) -> str:
+    """Prefer ``pythonw.exe`` beside ``python.exe`` on Windows (GO112).
+
+    A virtualenv built by ``uv`` ships ``python.exe`` as a launcher trampoline
+    that re-spawns the base interpreter as a child process. ``CREATE_NO_WINDOW``
+    applies to the trampoline, not to the grandchild it creates, so the second
+    brain UHB opened a visible console window at startup. ``pythonw.exe`` exists
+    beside it and is GUI-subsystem on both hops: Windows never allocates a
+    console for it. Logs are unaffected - the spawn redirects stdout/stderr to
+    ``$UH_HOME/uhb.log`` through explicit handles, which pythonw honours.
+    """
+    if not _IS_WINDOWS:
+        return python
+    path = Path(python)
+    if path.name.lower() != "python.exe":
+        return python
+    windowless = path.with_name("pythonw.exe")
+    return str(windowless) if windowless.is_file() else python
+
 
 StatusCheck = Callable[[str, float], bool]
 
@@ -753,7 +775,7 @@ def _spawn(command: List[str], cwd: Path, log: Path) -> subprocess.Popen:
     handle = open(log, "ab")
     try:
         process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-            command,
+            [windowless_interpreter(command[0]), *command[1:]],
             cwd=str(cwd),
             stdout=handle,
             stderr=subprocess.STDOUT,

@@ -705,3 +705,76 @@ def test_every_child_capture_is_decoded_explicitly() -> None:
         if isinstance(text, ast.Constant) and text.value is True and "encoding" not in keywords:
             offenders.append(node.lineno)
     assert offenders == [], f"subprocess.run(text=True) sans encoding= aux lignes {offenders}"
+
+
+# --------------------------------------------------------------------------- #
+# GO112 : le second cerveau ne doit pas ouvrir de console Windows
+# --------------------------------------------------------------------------- #
+def test_windowless_interpreter_prefers_pythonw_beside_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """uv livrait python.exe comme lanceur : pythonw.exe évite la console du petit-fils."""
+    monkeypatch.setattr(uhb_spawn, "_IS_WINDOWS", True)
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    python = scripts / "python.exe"
+    python.write_text("", encoding="utf-8")
+    assert uhb_spawn.windowless_interpreter(str(python)) == str(python), "pas de pythonw : repli"
+
+    windowless = scripts / "pythonw.exe"
+    windowless.write_text("", encoding="utf-8")
+    assert uhb_spawn.windowless_interpreter(str(python)) == str(windowless)
+    assert uhb_spawn.windowless_interpreter(str(windowless)) == str(windowless)
+    assert uhb_spawn.windowless_interpreter("C:/autre/python3.exe") == "C:/autre/python3.exe"
+
+
+def test_windowless_interpreter_is_a_noop_off_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(uhb_spawn, "_IS_WINDOWS", False)
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    python = scripts / "python.exe"
+    python.write_text("", encoding="utf-8")
+    (scripts / "pythonw.exe").write_text("", encoding="utf-8")
+
+    assert uhb_spawn.windowless_interpreter(str(python)) == str(python)
+
+
+def test_spawn_starts_uhb_with_pythonw_and_no_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le processus du second cerveau est lancé sans console, logs toujours redirigés."""
+    monkeypatch.setattr(uhb_spawn, "_NO_WINDOW", 0x08000000)
+    monkeypatch.setattr(
+        uhb_spawn, "windowless_interpreter", lambda p: str(Path(p).with_name("pythonw.exe"))
+    )
+    seen: dict[str, object] = {}
+
+    class FakeProcess:
+        pid = 4242
+
+    def fake_popen(argv: list[str], **kwargs: object) -> FakeProcess:
+        seen["argv"] = argv
+        seen["kwargs"] = kwargs
+        return FakeProcess()
+
+    monkeypatch.setattr(uhb_spawn.subprocess, "Popen", fake_popen)
+    log = tmp_path / "uhb.log"
+
+    process = uhb_spawn._spawn(
+        ["C:/venv/Scripts/python.exe", "-m", "uhb.entrypoints.cli", "run"],
+        tmp_path,
+        log,
+    )
+
+    assert process.pid == 4242
+    argv = seen["argv"]
+    kwargs = seen["kwargs"]
+    assert isinstance(argv, list) and isinstance(kwargs, dict)
+    assert Path(argv[0]) == Path("C:/venv/Scripts/pythonw.exe")
+    assert argv[1:] == ["-m", "uhb.entrypoints.cli", "run"]
+    assert kwargs["creationflags"] == 0x08000000
+    assert kwargs["stderr"] == subprocess.STDOUT, "les erreurs restent dans le journal"
+    assert kwargs["stdout"] is not None, "la sortie reste redirigée vers uhb.log"
+    assert kwargs["close_fds"] is True

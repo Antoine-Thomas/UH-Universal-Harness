@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -291,19 +292,109 @@ def test_the_launcher_clears_a_previous_web_before_starting() -> None:
 # --------------------------------------------------------------------------- #
 # the checkout launcher: pinning the interpreter, not hoping for the PATH
 # --------------------------------------------------------------------------- #
-def test_the_checkout_launcher_pins_the_interpreter_it_names() -> None:
-    """Le lanceur nomme un interpréteur : il ne le cherche pas dans le PATH."""
+def _checkout_relative(text: str) -> str:
+    line = next((row for row in text.splitlines() if row.startswith("$uhPython = ")), "")
+    match = re.search(r"Join-Path \$PSScriptRoot '([^']+)'", line)
+    assert match, "le lanceur doit nommer l'interpréteur relativement à $PSScriptRoot"
+    return match.group(1).replace("''", "'")
+
+
+def test_the_checkout_launcher_names_the_interpreter_relative_to_the_script() -> None:
+    """GO112 : le lanceur nomme l'interpréteur sans chemin utilisateur codé en dur."""
     python = shortcut.checkout_python()
     if python is None:
         pytest.skip("pas de .venv dans ce dépôt")
 
     text = shortcut.script_text(from_checkout=True)
 
-    assert f"$uhPython = '{python}'" in text
+    assert "$uhPython = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot " in text
+    relative = _checkout_relative(text)
+    assert not os.path.isabs(relative), "un chemin relatif, pas une racine absolue"
+    assert str(python) not in text, "aucun chemin utilisateur absolu dans le script"
+    assert (shortcut.home_directory() / relative).resolve() == python.resolve()
     assert "& $uhPython -m uh.cli web --app @args" in text
     assert "Get-Command uh" not in text, "aucune résolution par le PATH : le dépôt est épinglé"
     assert shortcut.LAUNCHER_MARKER in text
     text.encode("ascii")  # PowerShell 5.1 lit un BOM comme de l'ANSI
+
+
+def test_the_relative_launcher_resolves_from_any_working_directory(tmp_path: Path) -> None:
+    """GO112 : $PSScriptRoot, jamais le dossier courant, dans le calcul du chemin."""
+    if not shortcut.windows():
+        pytest.skip("PowerShell n'existe que sur Windows")
+    python = shortcut.checkout_python()
+    if python is None:
+        pytest.skip("pas de .venv dans ce dépôt")
+    launcher_dir = tmp_path / "home" / ".uh"
+    launcher_dir.mkdir(parents=True)
+    text = shortcut.script_text(from_checkout=True, launcher_dir=launcher_dir)
+    relative = _checkout_relative(text)
+
+    for cwd in (tmp_path, tmp_path / "a" / "b", Path.cwd()):
+        cwd.mkdir(parents=True, exist_ok=True)
+        command = (
+            f"Set-Location -LiteralPath '{cwd}'; "
+            f"[System.IO.Path]::GetFullPath((Join-Path '{launcher_dir}' '{relative}'))"
+        )
+        done = subprocess.run(
+            [str(shortcut._powershell()), "-NoProfile", "-Command", command],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+        assert done.returncode == 0, done.stderr
+        assert Path(done.stdout.strip()).resolve() == python.resolve(), cwd
+
+
+def test_an_absolute_pinned_launcher_is_refreshed_relative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un ancien lanceur qui épinglait un chemin absolu est réécrit en relatif."""
+    monkeypatch.setattr(shortcut, "windows", lambda: True)
+    monkeypatch.setattr(shortcut, "home_directory", lambda: tmp_path)
+    python = shortcut.checkout_python()
+    if python is None:
+        pytest.skip("pas de .venv dans ce dépôt")
+    launcher = tmp_path / shortcut.SCRIPT_NAME
+    launcher.write_text(
+        "# old\n# uh-launcher: 2\n"
+        "$uhPython = 'C:\\Users\\someone\\old\\.venv\\Scripts\\python.exe'\n"
+        "& $uhPython -m uh.cli web --app @args\n",
+        encoding="utf-8",
+    )
+
+    refreshed = shortcut.refresh_launcher_if_stale()
+
+    assert refreshed == launcher
+    body = launcher.read_text(encoding="utf-8")
+    assert shortcut.LAUNCHER_MARKER in body
+    assert "Join-Path $PSScriptRoot" in body
+    assert "C:\\Users\\someone" not in body, "l'ancien chemin absolu a disparu"
+    assert (tmp_path / _checkout_relative(body)).resolve() == python.resolve()
+
+
+def test_a_pinned_launcher_without_a_checkout_falls_back_to_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shortcut, "windows", lambda: True)
+    monkeypatch.setattr(shortcut, "home_directory", lambda: tmp_path)
+    monkeypatch.setattr(shortcut, "checkout_python", lambda: None)
+    launcher = tmp_path / shortcut.SCRIPT_NAME
+    launcher.write_text(
+        "# old\n# uh-launcher: 2\n"
+        "$uhPython = 'C:\\Users\\someone\\old\\.venv\\Scripts\\python.exe'\n"
+        "& $uhPython -m uh.cli web --app @args\n",
+        encoding="utf-8",
+    )
+
+    refreshed = shortcut.refresh_launcher_if_stale()
+
+    assert refreshed == launcher
+    body = launcher.read_text(encoding="utf-8")
+    assert "Get-Command uh" in body and "& $uh.Source web --app @args" in body
+    assert "$uhPython" not in body
 
 
 def test_the_pinned_interpreter_loads_this_checkout(tmp_path: Path) -> None:
